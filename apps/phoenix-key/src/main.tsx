@@ -258,7 +258,7 @@ function App() {
   return (
     <main className="app-shell flagship-shell" data-theme={theme}>
       <aside className="sidebar">
-        <div className="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48" width="34" height="34"><path d="M24 4C29 15 38 17 37 28C36 38 29 43 24 44C10 39 8 29 14 21C14 27 18 30 21 30C16 18 23 13 24 4Z" fill="currentColor"/><path d="M24 25C31 32 28 37 24 39C19 37 18 32 24 25Z" fill="#ffe2b0"/></svg></div>
+        <div className="brand-mark" aria-hidden="true">A</div>
         <div className="brand-copy"><span>ARCWYRE Drive</span><small>PhoenixCore · powered by libbootforge</small></div>
         <nav aria-label="Primary">
           <p className="nav-section-label">WORKSPACES</p>
