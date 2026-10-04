@@ -120,7 +120,7 @@ function App() {
       return;
     }
     if (!isDesktopRuntime()) {
-      setMessage("Live USB scanning is unavailable in a browser. Open Phoenix Key Desktop.");
+      setMessage("Live USB scanning is unavailable in a browser. Open ARCWYRE Drive Desktop.");
       return;
     }
     setBusy(true);
@@ -147,7 +147,7 @@ function App() {
       return;
     }
     if (!isDesktopRuntime()) {
-      setMessage("Live media scanning is unavailable in a browser. Open Phoenix Key Desktop.");
+      setMessage("Live media scanning is unavailable in a browser. Open ARCWYRE Drive Desktop.");
       return;
     }
     setBusy(true);
@@ -259,7 +259,7 @@ function App() {
     <main className="app-shell flagship-shell" data-theme={theme}>
       <aside className="sidebar">
         <div className="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48" width="34" height="34"><path d="M24 4C29 15 38 17 37 28C36 38 29 43 24 44C10 39 8 29 14 21C14 27 18 30 21 30C16 18 23 13 24 4Z" fill="currentColor"/><path d="M24 25C31 32 28 37 24 39C19 37 18 32 24 25Z" fill="#ffe2b0"/></svg></div>
-        <div className="brand-copy"><span>Phoenix Key</span><small>Boot It Back · powered by BootForge</small></div>
+        <div className="brand-copy"><span>ARCWYRE Drive</span><small>PhoenixCore · powered by libbootforge</small></div>
         <nav aria-label="Primary">
           <p className="nav-section-label">WORKSPACES</p>
           <button aria-current={view === "overview" ? "page" : undefined} className={`nav-item ${view === "overview" ? "active" : ""}`} onClick={() => setView("overview")} disabled={busy}><span>▦</span> Command Center</button>
@@ -286,7 +286,7 @@ function App() {
               : "Only live-verified external USB, SD, or MMC targets can write. Boot, system, internal, ambiguous, or changed devices remain blocked."}
           </p>
         </div>
-        <footer>Reignite · Rebuild · Reboot</footer>
+        <footer>Inspect · Forge · Recover</footer>
       </aside>
 
       <section className="workspace">
@@ -305,7 +305,7 @@ function App() {
 
         {(view === "devices" || view === "media") && (
           <div className="hero-panel">
-            <div role="status"><span className="status-label">SYSTEM STATUS</span><h2>{busy ? "Reading the signal…" : "Phoenix Key is standing by."}</h2><p>{message}</p></div>
+            <div role="status"><span className="status-label">SYSTEM STATUS</span><h2>{busy ? "Reading the signal…" : "ARCWYRE Drive is standing by."}</h2><p>{message}</p></div>
             <button className="scan-button" onClick={view === "devices" ? scanDevices : scanMedia} disabled={busy}>{busy ? "Scanning…" : view === "devices" ? "Scan Connected Devices" : "Scan Media Targets"}</button>
           </div>
         )}
@@ -333,7 +333,7 @@ function App() {
               <Inventory title="Media targets" count={media.length} empty="Connect a removable USB drive, then scan media targets.">
                 {media.map((item, index) => <button className={`item-row ${selectedMedia === index ? "selected" : ""}`} key={item.drive_path} onClick={() => { setSelectedMedia(index); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); }}><span className="device-orb">M</span><span><strong>{item.display_name}</strong><small>{item.drive_path} · {item.size_human}</small></span><b className={item.is_eligible ? "good" : "blocked"}>{item.is_eligible ? "Eligible" : "Blocked"}</b></button>)}
               </Inventory>
-              <section className="details panel"><PanelHeading eyebrow="BUILD CONTRACT" title="Verified media writer" />{activeMedia ? <div className="detail-body"><dl><Detail label="Target" value={activeMedia.drive_path} /><Detail label="Capacity" value={activeMedia.size_human} /><Detail label="Confidence" value={activeMedia.confidence} /><Detail label="Protocol" value={activeMedia.bus_protocol || "Unknown"} /></dl>{activeMedia.block_reasons.length > 0 && <div className="warning-box"><strong>Target blocked</strong>{activeMedia.block_reasons.map(reason => <p key={reason}>{reason}</p>)}</div>}<label className="path-field"><span>Image path</span><input value={imagePath} onChange={(event) => { setImagePath(event.target.value); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); }} placeholder="C:\\images\\phoenix.iso" /></label><button className="plan-button" onClick={buildPlan} disabled={busy || !activeMedia.is_eligible || !imagePath.trim()}>Generate Dry-Run Plan</button>{plan && <><pre className="plan-output">{JSON.stringify(plan, null, 2)}</pre><button className="prepare-button" onClick={prepareWrite} disabled={busy || distributionProfile?.physical_media_write !== true}>Prepare Safe-Device Write</button></>}{writePreparation && <div className="write-gate"><strong>Permanent erasure warning</strong><p>Phoenix Key will overwrite {writePreparation.target}. Identity: {writePreparation.target_identity_sha256}</p><code>{writePreparation.authorization_phrase}</code><label className="path-field"><span>Type the exact authorization phrase</span><input value={authorization} onChange={(event) => setAuthorization(event.target.value)} /></label><label className="acknowledgement"><input type="checkbox" checked={destructiveAcknowledgement} onChange={(event) => setDestructiveAcknowledgement(event.target.checked)} /><span>I confirm this is the selected removable test device and understand all existing data will be destroyed.</span></label><button className="write-button" onClick={executeWrite} disabled={busy || distributionProfile?.physical_media_write !== true || authorization !== writePreparation.authorization_phrase || !destructiveAcknowledgement}>Erase, Write and Verify</button></div>}{writeReceipt && <pre className="receipt-output">{JSON.stringify(writeReceipt, null, 2)}</pre>}</div> : <Empty text="Select a scanned removable target to prepare a verified media write." />}</section>
+              <section className="details panel"><PanelHeading eyebrow="BUILD CONTRACT" title="Verified media writer" />{activeMedia ? <div className="detail-body"><dl><Detail label="Target" value={activeMedia.drive_path} /><Detail label="Capacity" value={activeMedia.size_human} /><Detail label="Confidence" value={activeMedia.confidence} /><Detail label="Protocol" value={activeMedia.bus_protocol || "Unknown"} /></dl>{activeMedia.block_reasons.length > 0 && <div className="warning-box"><strong>Target blocked</strong>{activeMedia.block_reasons.map(reason => <p key={reason}>{reason}</p>)}</div>}<label className="path-field"><span>Image path</span><input value={imagePath} onChange={(event) => { setImagePath(event.target.value); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); }} placeholder="C:\\images\\phoenix.iso" /></label><button className="plan-button" onClick={buildPlan} disabled={busy || !activeMedia.is_eligible || !imagePath.trim()}>Generate Dry-Run Plan</button>{plan && <><pre className="plan-output">{JSON.stringify(plan, null, 2)}</pre><button className="prepare-button" onClick={prepareWrite} disabled={busy || distributionProfile?.physical_media_write !== true}>Prepare Safe-Device Write</button></>}{writePreparation && <div className="write-gate"><strong>Permanent erasure warning</strong><p>ARCWYRE Drive will overwrite {writePreparation.target}. Identity: {writePreparation.target_identity_sha256}</p><code>{writePreparation.authorization_phrase}</code><label className="path-field"><span>Type the exact authorization phrase</span><input value={authorization} onChange={(event) => setAuthorization(event.target.value)} /></label><label className="acknowledgement"><input type="checkbox" checked={destructiveAcknowledgement} onChange={(event) => setDestructiveAcknowledgement(event.target.checked)} /><span>I confirm this is the selected removable test device and understand all existing data will be destroyed.</span></label><button className="write-button" onClick={executeWrite} disabled={busy || distributionProfile?.physical_media_write !== true || authorization !== writePreparation.authorization_phrase || !destructiveAcknowledgement}>Erase, Write and Verify</button></div>}{writeReceipt && <pre className="receipt-output">{JSON.stringify(writeReceipt, null, 2)}</pre>}</div> : <Empty text="Select a scanned removable target to prepare a verified media write." />}</section>
             </div>
           </>
         ) : (
