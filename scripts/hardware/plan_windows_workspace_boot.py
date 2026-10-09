@@ -113,8 +113,17 @@ def plan_workspace_boot(
     unique = volume_facts.get("disk_unique_id")
     if not isinstance(unique, str) or not unique.strip():
         raise error("VHD disk identity is missing")
+    selected_image = receipt.get("selected_image")
+    if not isinstance(selected_image, dict):
+        raise error("Selected image metadata is missing from the application receipt")
+    selected_index = selected_image.get("index")
+    if type(selected_index) is not int or selected_index <= 0:
+        raise error("Selected image index is missing or invalid")
+    if selected_image.get("metadata_complete") is not True:
+        raise error("Selected image metadata must be complete before boot planning")
     binding = {
         "source_sha256": source_sha,
+        "selected_image": dict(selected_image),
         "applied_manifest_sha256": manifest["manifest_sha256"],
         "applied_artifact_sha256": applied_artifact_sha256,
         "vhdx_sha256": vhd_sha,
