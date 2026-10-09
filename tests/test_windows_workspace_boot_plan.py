@@ -40,6 +40,13 @@ class WorkspaceBootPlanTests(unittest.TestCase):
             "workspace_directory": str(self.root),
             "applied_directory": str(applied),
             "raw_disk_operations_performed": False,
+            "selected_image": {
+                "index": 1,
+                "name": "Windows",
+                "architecture": "x64",
+                "edition": "Professional",
+                "metadata_complete": True,
+            },
             "source_sha256": module.application._hash(image),
             "applied_manifest": module.application.preparation.media.capture_media_manifest(
                 applied
@@ -115,6 +122,21 @@ class WorkspaceBootPlanTests(unittest.TestCase):
             },
         )
         self.assertTrue(all(len(value) == 64 for value in hashes.values()))
+
+    def test_selected_image_metadata_is_bound_and_required(self):
+        plan = module.plan_workspace_boot(self.receipt, self.vhd, self.facts)
+        self.assertEqual(1, plan["binding"]["selected_image"]["index"])
+        self.assertTrue(plan["binding"]["selected_image"]["metadata_complete"])
+
+        missing = dict(self.receipt)
+        missing.pop("selected_image")
+        with self.assertRaises(RuntimeError):
+            module.plan_workspace_boot(missing, self.vhd, self.facts)
+
+        incomplete = dict(self.receipt)
+        incomplete["selected_image"] = {"index": 1, "metadata_complete": False}
+        with self.assertRaises(RuntimeError):
+            module.plan_workspace_boot(incomplete, self.vhd, self.facts)
 
     def test_missing_or_empty_required_applied_artifact_rejected(self):
         kernel = self.root / "applied-files/Windows/System32/ntoskrnl.exe"

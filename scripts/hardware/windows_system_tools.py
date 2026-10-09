@@ -10,6 +10,7 @@ def system_tool_path(name: str) -> str:
     allowed = {
         "powershell": ("WindowsPowerShell", "v1.0", "powershell.exe"),
         "diskpart": ("diskpart.exe",),
+        "bcdboot": ("bcdboot.exe",),
     }
     if name not in allowed:
         raise ValueError("Unsupported Windows system tool")
