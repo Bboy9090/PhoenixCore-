@@ -61,9 +61,24 @@ def plan_workspace_boot(
     source_sha = application._hash(workspace / "source.wim")
     if source_sha != receipt.get("source_sha256"):
         raise error("Workspace image no longer matches the application source")
-    # Verify required boot template from actual applied bytes, not a receipt flag.
-    template = applied / "Windows/System32/config/BCD-Template"
-    template_sha = application._hash(template)
+    # Qualify the applied tree from actual bytes, not receipt flags. These
+    # artifacts are the minimum evidence needed before boot planning can even
+    # be described; their presence still does not prove bootability.
+    required_applied_artifacts = (
+        "Windows/System32/ntoskrnl.exe",
+        "Windows/System32/config/SYSTEM",
+        "Windows/System32/config/SOFTWARE",
+        "Windows/System32/config/BCD-Template",
+    )
+    applied_artifact_sha256 = {}
+    for relative in required_applied_artifacts:
+        candidate = applied / relative
+        info = application.preparation.media._regular_file_info_nofollow(candidate)
+        if info is None:
+            raise error(f"Required applied artifact is missing: {relative}")
+        if info.st_size <= 0:
+            raise error(f"Required applied artifact is empty: {relative}")
+        applied_artifact_sha256[relative] = application._hash(candidate)
     vhd_path = vhd_path.absolute()
     if vhd_path.parent != workspace or vhd_path.suffix.lower() != ".vhdx":
         raise error("VHDX must be directly inside the application workspace")
@@ -101,7 +116,7 @@ def plan_workspace_boot(
     binding = {
         "source_sha256": source_sha,
         "applied_manifest_sha256": manifest["manifest_sha256"],
-        "bcd_template_sha256": template_sha,
+        "applied_artifact_sha256": applied_artifact_sha256,
         "vhdx_sha256": vhd_sha,
         "volume_facts": dict(volume_facts),
     }
