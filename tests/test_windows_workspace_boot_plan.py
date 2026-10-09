@@ -21,9 +21,16 @@ class WorkspaceBootPlanTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         applied = self.root / "applied-files"
-        template = applied / "Windows/System32/config/BCD-Template"
-        template.parent.mkdir(parents=True)
-        template.write_bytes(b"fixture template")
+        required = {
+            "Windows/System32/ntoskrnl.exe": b"fixture kernel",
+            "Windows/System32/config/SYSTEM": b"fixture system hive",
+            "Windows/System32/config/SOFTWARE": b"fixture software hive",
+            "Windows/System32/config/BCD-Template": b"fixture template",
+        }
+        for relative, payload in required.items():
+            artifact = applied / relative
+            artifact.parent.mkdir(parents=True, exist_ok=True)
+            artifact.write_bytes(payload)
         image = self.root / "source.wim"
         image.write_bytes(b"fixture source")
         self.vhd = self.root / "workspace.vhdx"
@@ -92,6 +99,40 @@ class WorkspaceBootPlanTests(unittest.TestCase):
     def test_changed_applied_bytes_rejected(self):
         template = self.root / "applied-files/Windows/System32/config/BCD-Template"
         template.write_bytes(b"changed")
+        with self.assertRaises(RuntimeError):
+            module.plan_workspace_boot(self.receipt, self.vhd, self.facts)
+
+    def test_required_applied_artifacts_are_bound_into_plan(self):
+        plan = module.plan_workspace_boot(self.receipt, self.vhd, self.facts)
+        hashes = plan["binding"]["applied_artifact_sha256"]
+        self.assertEqual(
+            set(hashes),
+            {
+                "Windows/System32/ntoskrnl.exe",
+                "Windows/System32/config/SYSTEM",
+                "Windows/System32/config/SOFTWARE",
+                "Windows/System32/config/BCD-Template",
+            },
+        )
+        self.assertTrue(all(len(value) == 64 for value in hashes.values()))
+
+    def test_missing_or_empty_required_applied_artifact_rejected(self):
+        kernel = self.root / "applied-files/Windows/System32/ntoskrnl.exe"
+        kernel.unlink()
+        self.receipt["applied_manifest"] = (
+            module.application.preparation.media.capture_media_manifest(
+                self.root / "applied-files"
+            )
+        )
+        with self.assertRaises((RuntimeError, OSError)):
+            module.plan_workspace_boot(self.receipt, self.vhd, self.facts)
+
+        kernel.write_bytes(b"")
+        self.receipt["applied_manifest"] = (
+            module.application.preparation.media.capture_media_manifest(
+                self.root / "applied-files"
+            )
+        )
         with self.assertRaises(RuntimeError):
             module.plan_workspace_boot(self.receipt, self.vhd, self.facts)
 
