@@ -1,4 +1,6 @@
+import hashlib
 import importlib.util
+import json
 import unittest
 from pathlib import Path
 
@@ -80,6 +82,51 @@ class ResultReportTests(unittest.TestCase):
         )
         self.assertTrue(result["unresolved_reasons"])
         self.assertIsNone(result["reported_staging_verified_bytes"])
+
+    def vm_certificate(self):
+        cert = {
+            "schema": "arcwyre.windows_workspace_boot_certificate.v1",
+            "vm_boot_result_sha256": "1" * 64,
+            "plan_sha256": "2" * 64,
+            "vhdx_sha256": "3" * 64,
+            "boot_execution_receipt_sha256": "4" * 64,
+            "boot_proven": True,
+            "physical_disk_write_performed": False,
+            "host_nvram_updates": False,
+            "scope": "isolated-vhdx-vm-only",
+            "portable_hardware_boot_proven": False,
+            "windows_to_go_ready": False,
+            "next_required_action": "physical-hardware-boot-certification-if-supported-and-approved",
+        }
+        cert["certificate_sha256"] = hashlib.sha256(
+            json.dumps(cert, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        return cert
+
+    def test_verified_vm_certificate_promotes_only_isolated_boot(self):
+        result = module.build_result_report(vm_boot_certificate=self.vm_certificate())
+        self.assertTrue(result["boot_proven"])
+        self.assertTrue(result["isolated_vm_boot_proven"])
+        self.assertFalse(result["portable_hardware_boot_proven"])
+        self.assertFalse(result["write_authorized"])
+        self.assertIn("physical hardware boot not proven", result["text"])
+
+    def test_tampered_or_overclaiming_vm_certificate_is_rejected(self):
+        tampered = self.vm_certificate()
+        tampered["vhdx_sha256"] = "9" * 64
+        result = module.build_result_report(vm_boot_certificate=tampered)
+        self.assertFalse(result["boot_proven"])
+        self.assertTrue(result["unresolved_reasons"])
+
+        overclaim = self.vm_certificate()
+        overclaim["portable_hardware_boot_proven"] = True
+        overclaim.pop("certificate_sha256")
+        overclaim["certificate_sha256"] = hashlib.sha256(
+            json.dumps(overclaim, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        result = module.build_result_report(vm_boot_certificate=overclaim)
+        self.assertFalse(result["boot_proven"])
+        self.assertTrue(result["unresolved_reasons"])
 
     def test_preparation_bytes_do_not_prove_image_integrity(self):
         prepared = self.staging()

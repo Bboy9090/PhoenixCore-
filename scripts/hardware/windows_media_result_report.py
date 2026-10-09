@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 from typing import Any
 
 SCHEMAS = {
@@ -20,6 +23,7 @@ def build_result_report(
     compatibility: Any = None,
     rehearsal: Any = None,
     resume: Any = None,
+    vm_boot_certificate: Any = None,
     failure: Any = None,
 ) -> dict[str, Any]:
     """Report supplied results without upgrading them to trusted boot evidence."""
@@ -109,6 +113,39 @@ def build_result_report(
         if type(done) is not int or type(total) is not int or not 0 <= done <= total:
             failures.append("resume: invalid byte counts")
 
+    vm_boot_proven = False
+    portable_hardware_boot_proven = False
+    if vm_boot_certificate is not None:
+        if not isinstance(vm_boot_certificate, dict):
+            failures.append("vm_boot_certificate: malformed certificate")
+        elif vm_boot_certificate.get("schema") != "arcwyre.windows_workspace_boot_certificate.v1":
+            failures.append("vm_boot_certificate: unsupported certificate schema")
+        else:
+            expected = vm_boot_certificate.get("certificate_sha256")
+            body = dict(vm_boot_certificate)
+            body.pop("certificate_sha256", None)
+            actual = hashlib.sha256(
+                json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest()
+            if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+                failures.append("vm_boot_certificate: invalid certificate SHA-256")
+            elif actual != expected:
+                failures.append("vm_boot_certificate: certificate contents do not match SHA-256")
+            elif vm_boot_certificate.get("scope") != "isolated-vhdx-vm-only":
+                failures.append("vm_boot_certificate: unsupported certification scope")
+            elif vm_boot_certificate.get("boot_proven") is not True:
+                failures.append("vm_boot_certificate: isolated VM boot is not proven")
+            elif vm_boot_certificate.get("physical_disk_write_performed") is not False:
+                failures.append("vm_boot_certificate: physical disk write claim is forbidden")
+            elif vm_boot_certificate.get("host_nvram_updates") is not False:
+                failures.append("vm_boot_certificate: host NVRAM update claim is forbidden")
+            elif vm_boot_certificate.get("portable_hardware_boot_proven") is not False:
+                failures.append("vm_boot_certificate: portable hardware boot cannot be inferred")
+            elif vm_boot_certificate.get("windows_to_go_ready") is not False:
+                failures.append("vm_boot_certificate: Windows To Go readiness cannot be inferred")
+            else:
+                vm_boot_proven = True
+
     if failure is not None:
         if not isinstance(failure, dict) or not isinstance(failure.get("message"), str):
             failures.append("operation: malformed failure result")
@@ -118,13 +155,14 @@ def build_result_report(
             if isinstance(partial, str) and partial.strip():
                 output_path = partial
 
-    if not sections and failure is None:
+    if not sections and failure is None and not vm_boot_proven:
         failures.append("operation: no valid assessment supplied")
-    next_step = (
-        "Resolve the reported failures; preserve partial output for inspection."
-        if failures
-        else "Review the media preparation plan; a real boot test is still required."
-    )
+    if failures:
+        next_step = "Resolve the reported failures; preserve partial output for inspection."
+    elif vm_boot_proven:
+        next_step = "Isolated VM boot is proven; physical hardware boot remains unverified."
+    else:
+        next_step = "Review the media preparation plan; a real boot test is still required."
     lines = ["Windows media operation report"]
     if reported_bytes is not None:
         lines.append(f"Reported staging file readback: {reported_bytes} bytes.")
@@ -137,7 +175,12 @@ def build_result_report(
     lines.extend(f"Unresolved: {reason}" for reason in failures)
     lines.extend(
         [
-            "Boot verification: not proven. Data rescue: not verified.",
+            (
+                "Boot verification: isolated VM boot proven; physical hardware boot not proven."
+                if vm_boot_proven
+                else "Boot verification: not proven."
+            ),
+            "Data rescue: not verified.",
             f"Next step: {next_step}",
         ]
     )
@@ -145,11 +188,13 @@ def build_result_report(
         "schema": "arcwyre.windows_media_result_report.v1",
         "reported_staging_verified_bytes": reported_bytes,
         "reported_preparation_verified_bytes": preparation_bytes,
-        "evidence_scope": "supplied_assessments_not_independently_verified",
+        "evidence_scope": "supplied_assessments_and_verified_vm_certificate",
         "output_path": output_path,
         "output_requires_review": output_path is not None,
         "unresolved_reasons": failures,
-        "boot_proven": False,
+        "boot_proven": vm_boot_proven,
+        "isolated_vm_boot_proven": vm_boot_proven,
+        "portable_hardware_boot_proven": portable_hardware_boot_proven,
         "data_rescue_verified": False,
         "write_authorized": False,
         "next_step": next_step,
