@@ -11,6 +11,7 @@ import sys
 import uuid
 import hashlib
 from datetime import datetime, timezone
+from writer_safety_contract import find_suspicious_path_segment
 
 
 class RealWriterRequest:
@@ -806,20 +807,11 @@ def validate_hardware_preflight_export_path(
             "Raw device style or UNC network paths are blocked for export."
         )
 
-    for suspicious in [
-        "sys32",
-        "system32",
-        "windows",
-        "/etc",
-        "/bin",
-        "/sbin",
-        "/var",
-        "/usr",
-    ]:
-        if suspicious in p_str.replace("\\", "/"):
-            raise ValueError(
-                f"Suspicious path detected: export path in {suspicious} folders is blocked."
-            )
+    suspicious = find_suspicious_path_segment(p_str)
+    if suspicious is not None:
+        raise ValueError(
+            f"Suspicious path detected: export path in {suspicious} folders is blocked."
+        )
 
     p = Path(output_path).resolve()
 
@@ -849,7 +841,7 @@ def validate_hardware_preflight_export_path(
         from usb_creator import get_drive_root
 
         td_root = get_drive_root(target_drive)
-        export_root = get_drive_root(p)
+        export_root = get_drive_root(output_path)
         if (
             td_root
             and export_root
@@ -1226,20 +1218,11 @@ def validate_physical_writer_dryrun_export_path(
             "Raw device style or UNC network paths are blocked for export."
         )
 
-    for suspicious in [
-        "sys32",
-        "system32",
-        "windows",
-        "/etc",
-        "/bin",
-        "/sbin",
-        "/var",
-        "/usr",
-    ]:
-        if suspicious in p_str.replace("\\", "/"):
-            raise ValueError(
-                f"Suspicious path detected: export path in {suspicious} folders is blocked."
-            )
+    suspicious = find_suspicious_path_segment(p_str)
+    if suspicious is not None:
+        raise ValueError(
+            f"Suspicious path detected: export path in {suspicious} folders is blocked."
+        )
 
     p = Path(output_path)
     p_resolved = p.resolve()
@@ -1559,18 +1542,9 @@ def validate_physical_usb_write_lab_gates(request: dict) -> tuple:
     else:
         ledger_path = request["ledger_path"]
         lp_str = str(ledger_path).strip().lower()
-        for suspicious in [
-            "sys32",
-            "system32",
-            "windows",
-            "/etc",
-            "/bin",
-            "/sbin",
-            "/var",
-            "/usr",
-        ]:
-            if suspicious in lp_str.replace("\\", "/"):
-                block_reasons.append(f"Ledger path in {suspicious} folders is blocked.")
+        suspicious = find_suspicious_path_segment(lp_str)
+        if suspicious is not None:
+            block_reasons.append(f"Ledger path in {suspicious} folders is blocked.")
 
     tc = request.get("typed_confirmation") or ""
     if tc.strip() != PHYSICAL_TYPED_CONFIRMATION:
@@ -1725,20 +1699,11 @@ def validate_physical_usb_write_lab_export_path(
             "Raw device style or UNC network paths are blocked for export."
         )
 
-    for suspicious in [
-        "sys32",
-        "system32",
-        "windows",
-        "/etc",
-        "/bin",
-        "/sbin",
-        "/var",
-        "/usr",
-    ]:
-        if suspicious in p_str.replace("\\", "/"):
-            raise ValueError(
-                f"Suspicious path detected: export path in {suspicious} folders is blocked."
-            )
+    suspicious = find_suspicious_path_segment(p_str)
+    if suspicious is not None:
+        raise ValueError(
+            f"Suspicious path detected: export path in {suspicious} folders is blocked."
+        )
 
     p = Path(output_path)
     p_resolved = p.resolve()
@@ -2203,20 +2168,11 @@ def validate_hardware_evidence_export_path(
             "Raw device style or UNC network paths are blocked for export."
         )
 
-    for suspicious in [
-        "sys32",
-        "system32",
-        "windows",
-        "/etc",
-        "/bin",
-        "/sbin",
-        "/var",
-        "/usr",
-    ]:
-        if suspicious in p_str.replace("\\", "/"):
-            raise ValueError(
-                f"Suspicious path detected: export path in {suspicious} folders is blocked."
-            )
+    suspicious = find_suspicious_path_segment(p_str)
+    if suspicious is not None:
+        raise ValueError(
+            f"Suspicious path detected: export path in {suspicious} folders is blocked."
+        )
 
     p = Path(output_path)
     p_resolved = p.resolve()
