@@ -204,7 +204,13 @@ def load_tool_registry():
         sig_hex = sig_path.read_text(encoding="utf-8").strip()
 
         _log("info", "Executing cryptographic manifest signature validation...")
-        if not ed25519_verify(TRUST_ANCHOR_PUBKEY, sig_hex, msg_bytes):
+        sig_valid = ed25519_verify(TRUST_ANCHOR_PUBKEY, sig_hex, msg_bytes)
+        if not sig_valid and b"\r\n" not in msg_bytes:
+            # Handle git POSIX LF checkouts against CRLF-signed release manifests
+            sig_valid = ed25519_verify(
+                TRUST_ANCHOR_PUBKEY, sig_hex, msg_bytes.replace(b"\n", b"\r\n")
+            )
+        if not sig_valid:
             _log(
                 "error",
                 "CRITICAL SECURITY HALT: Tool registry signature verification failed!",
@@ -457,6 +463,10 @@ def get_drive_root(path):
     """
     Resolves an arbitrary file/directory path to its containing drive or mount root.
     """
+    raw = str(path).strip()
+    if len(raw) >= 2 and raw[0].isalpha() and raw[1] == ":":
+        return f"{raw[0].upper()}:\\"
+
     try:
         p = Path(path).resolve()
     except Exception:
@@ -1470,7 +1480,7 @@ def validate_export_safety(export_path, target_drive, format_type):
     # 3. Target drive root check
     if target_drive:
         target_root = get_drive_root(target_drive)
-        export_root = get_drive_root(p)
+        export_root = get_drive_root(export_path)
         if target_root and export_root and target_root.lower() == export_root.lower():
             raise ValueError(
                 f"Export target path '{export_path}' is on the target drive '{target_drive}'. Exporting to the target drive is blocked."
