@@ -13,6 +13,9 @@ dist/
 build/
 .eslintcache
 
+# Rust / Tauri
+target/
+
 # Local configuration
 .env
 .env.local
