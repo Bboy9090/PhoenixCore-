@@ -145,6 +145,28 @@ jobs:
         env:
           RUST_BACKTRACE: full
         run: cargo test --bin phoenix-key -- --test-threads=1 --nocapture
+      - name: Isolate Windows boot-contract crash across executable boundaries
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RUST_BACKTRACE: full
+        run: |
+          $test = 'boot_repair_contract::tests::healthy_snapshot_does_not_invent_a_repair'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
+          Write-Host "=== Toolchain ==="
+          rustc -vV
+          cargo -V
+          Write-Host "=== Isolated desktop test ==="
+          cargo test --bin phoenix-key -- $test --exact --nocapture --test-threads=1
+          $desktop = $LASTEXITCODE
+          Write-Host "DESKTOP_ISOLATED_EXIT=$desktop"
+          Write-Host "=== Same test in recovery probe ==="
+          cargo test --example windows_recovery_probe -- $test --exact --nocapture --test-threads=1
+          $probe = $LASTEXITCODE
+          Write-Host "PROBE_ISOLATED_EXIT=$probe"
+          Write-Host "Original full-suite failure remains a blocking failure."
+          exit 1
       - name: Recovery unit tests
         run: cargo test --example windows_recovery_probe
       - name: Recovery probe build
