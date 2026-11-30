@@ -253,6 +253,26 @@ mod tests {
         assert!(plan("MacBookAir6,2","--disable_sip","macos").is_err());
     }
     #[test]
+    fn windows_markers_do_not_establish_bootability() {
+        let dir=std::env::temp_dir().join(format!("phoenix-windows-fixture-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&dir).unwrap();
+        let dir=fs::canonicalize(dir).unwrap();
+        fs::create_dir_all(dir.join("EFI/Microsoft/Boot")).unwrap();
+        fs::write(dir.join("EFI/Microsoft/Boot/BCD"),b"regf").unwrap();
+        let a=inspect(&dir,"windows-esp").unwrap();
+        assert_eq!(a.observations[0].status,"missing");
+        assert_eq!(a.observations[1].status,"header_observed");
+        assert!(!a.bootability_proven && !a.executable);
+        let b=inspect(&dir,"windows-system").unwrap();
+        assert!(b.observations.iter().all(|o|o.status=="missing"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join("EFI/Microsoft/Boot/BCD"),dir.join("EFI/Microsoft/Boot/bootmgfw.efi")).unwrap();
+            assert_eq!(inspect(&dir,"windows-esp").unwrap().observations[0].status,"blocked");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
     fn inspect_missing_and_real_fixture_headers() {
         let dir=std::env::temp_dir().join(format!("phoenix-boot-fixture-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir(&dir).unwrap();

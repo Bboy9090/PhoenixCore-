@@ -81,6 +81,12 @@ if (!desk.includes('invoke<UsbRecord[]>("scan_bootforge_inventory")') || !desk.i
 if (desk.includes("demoDevices") || desk.includes("DEMO-DEVICE")) failures.push("Boot It Back has fabricated hardware");
 if (!rust.includes("capture_source_identity(path)?")) failures.push("Boot It Back integrity does not reuse the source identity engine");
 if (!ui.includes("setSelectedMedia(null); // Operator must explicitly choose")) failures.push("physical media is not explicitly selected");
+const studio = normalizeNewlines(readFileSync(new URL("../src/BootStudio.tsx", import.meta.url), "utf8"));
+for (const name of ["boot_workspace_catalog", "plan_opencore_target", "inspect_boot_workspace"]) {
+  if (!studio.includes('"'+name+'"') || !rust.slice(directStart).includes(name)) failures.push("Boot workspace missing native wiring: "+name);
+  if (rust.slice(storeSafeStart, directStart).includes(name)) failures.push("Boot workspace command exposed to store-safe: "+name);
+}
+if (!ui.includes("<BootStudio") || !studio.includes("No writes")) failures.push("Boot workspace read-only interface missing");
 if (failures.length) {
   console.error(failures.join("\n"));
   process.exit(1);
