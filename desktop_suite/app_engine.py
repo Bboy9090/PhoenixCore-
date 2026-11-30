@@ -1,4 +1,5 @@
 """Serves Bobby's ACTUAL compiled production SPA bundle + live OS-exclusive APIs."""
+
 from __future__ import annotations
 import mimetypes
 from pathlib import Path
@@ -11,11 +12,12 @@ mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("model/gltf-binary", ".glb")
 mimetypes.add_type("application/wasm", ".wasm")
 
+
 def _resolve_spa_dir(bundle_root: Path) -> Path:
     cand = bundle_root / "real_app"
     if (cand / "index.html").exists():
         return cand
-    disk_rel = 'PhoenixCore-/dashboard/dist'
+    disk_rel = "PhoenixCore-/dashboard/dist"
     if disk_rel:
         for base in [
             Path(r"C:\Users\hareb\Desktop\Bobbys-Apps"),
@@ -28,6 +30,7 @@ def _resolve_spa_dir(bundle_root: Path) -> Path:
                 return p
     return bundle_root / "ui"
 
+
 def start_server(port: int, bundle_root: Path, meta: dict):
     app = Flask(__name__)
     spa_dir = _resolve_spa_dir(bundle_root)
@@ -35,7 +38,14 @@ def start_server(port: int, bundle_root: Path, meta: dict):
 
     @app.route("/api/health")
     def health():
-        return jsonify({"ok": True, "app": meta["title"], "spa_dir": str(spa_dir), "real_bundle": (spa_dir / "index.html").exists()})
+        return jsonify(
+            {
+                "ok": True,
+                "app": meta["title"],
+                "spa_dir": str(spa_dir),
+                "real_bundle": (spa_dir / "index.html").exists(),
+            }
+        )
 
     @app.route("/api/platform")
     def plat():

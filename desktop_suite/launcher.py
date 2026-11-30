@@ -44,7 +44,9 @@ def _setup_windowed_stdio(app_slug: str) -> Path:
 def _show_fatal_error(title: str, message: str) -> None:
     if platform_exclusive.current_os() == "windows":
         try:
-            ctypes.windll.user32.MessageBoxW(0, message, f"{title} — Startup Error", 0x10)
+            ctypes.windll.user32.MessageBoxW(
+                0, message, f"{title} — Startup Error", 0x10
+            )
         except Exception:
             pass
     print(f"[FATAL] {title}: {message}", file=sys.stderr)
@@ -92,6 +94,7 @@ class NativeBridge:
 
     def pick_file(self) -> str:
         import webview
+
         w = self._win_ref[0]
         res = w.create_file_dialog(webview.OPEN_DIALOG)
         if res and len(res) > 0:
@@ -103,17 +106,26 @@ class NativeBridge:
         return True
 
 
-def run_self_test(port: int, meta: dict, server_error: list[str], out_path: str | None = None) -> int:
+def run_self_test(
+    port: int, meta: dict, server_error: list[str], out_path: str | None = None
+) -> int:
     ok, err = wait_for_server(port, timeout=12.0)
     if not ok or server_error:
-        payload = {"ok": False, "error": server_error[0] if server_error else f"Server failed to start: {err}"}
+        payload = {
+            "ok": False,
+            "error": (
+                server_error[0] if server_error else f"Server failed to start: {err}"
+            ),
+        }
         if out_path:
             Path(out_path).write_text(json.dumps(payload, indent=2), encoding="utf-8")
         print(json.dumps(payload))
         return 1
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=5) as r:
         health = json.loads(r.read().decode("utf-8"))
-    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/platform", timeout=5) as r:
+    with urllib.request.urlopen(
+        f"http://127.0.0.1:{port}/api/platform", timeout=5
+    ) as r:
         plat = json.loads(r.read().decode("utf-8"))
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
         html_bytes = r.read()
@@ -144,8 +156,17 @@ def main():
     log_path = _setup_windowed_stdio(meta.get("slug", "nextwave-app"))
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--self-test", action="store_true", help="Run automated headless verification and exit")
-    parser.add_argument("--self-test-out", type=str, default=None, help="Write self-test JSON output to file")
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="Run automated headless verification and exit",
+    )
+    parser.add_argument(
+        "--self-test-out",
+        type=str,
+        default=None,
+        help="Write self-test JSON output to file",
+    )
     args, _ = parser.parse_known_args()
 
     import app_engine
@@ -170,8 +191,15 @@ def main():
 
     ready, err = wait_for_server(port, timeout=14.0)
     if not ready or server_error:
-        detail = server_error[0] if server_error else f"Local backend did not respond on port {port}: {err}"
-        _show_fatal_error(title, f"Backend failed to start truthfully.\n\n{detail[:600]}\n\nFull log: {log_path}")
+        detail = (
+            server_error[0]
+            if server_error
+            else f"Local backend did not respond on port {port}: {err}"
+        )
+        _show_fatal_error(
+            title,
+            f"Backend failed to start truthfully.\n\n{detail[:600]}\n\nFull log: {log_path}",
+        )
         sys.exit(1)
 
     url = f"http://127.0.0.1:{port}/"
@@ -202,7 +230,10 @@ def main():
         tb = traceback.format_exc()
         with open(log_path, "a", encoding="utf-8") as lf:
             lf.write(f"\n[WEBVIEW FATAL]\n{tb}\n")
-        _show_fatal_error(title, f"Native desktop window (Edge WebView2) failed to initialize.\n\n{tb[:600]}\n\nFull log: {log_path}")
+        _show_fatal_error(
+            title,
+            f"Native desktop window (Edge WebView2) failed to initialize.\n\n{tb[:600]}\n\nFull log: {log_path}",
+        )
         sys.exit(1)
 
 

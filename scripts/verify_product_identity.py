@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check the declared public name and compatibility metadata; not release certification."""
+
 import argparse
 import json
 from pathlib import Path
@@ -27,24 +28,31 @@ def read_json(root, relative):
             raise ValueError("Symlink metadata rejected")
     if not target.resolve().is_relative_to(root) or not target.is_file():
         raise ValueError(f"Missing metadata: {relative}")
-    return json.loads(target.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    return json.loads(
+        target.read_text(encoding="utf-8"), object_pairs_hook=unique_object
+    )
 
 
 def verify(root):
     root = root.resolve()
     contract = read_json(root, "product-identity.json")
-    if contract["schema_version"] != 1 or contract["repository"] != "Bboy9090/PhoenixCore-":
+    if (
+        contract["schema_version"] != 1
+        or contract["repository"] != "Bboy9090/PhoenixCore-"
+    ):
         raise ValueError("Wrong repository contract")
     if contract["status"] != "recorded" or contract["public_name"] != "Phoenix Key":
         raise ValueError("Unresolved or changed public identity; owner review required")
-    required = {"title": ("Phoenix Key", "public_name"),
-                "slug": ("phoenix-key", "internal_identifier"),
-                "exe_name": ("PhoenixKey", "internal_identifier")}
+    required = {
+        "title": ("Phoenix Key", "public_name"),
+        "slug": ("phoenix-key", "internal_identifier"),
+        "exe_name": ("PhoenixKey", "internal_identifier"),
+    }
     seen = set()
     for check in contract["checks"]:
         if check["path"] != "desktop_suite/app_meta.json" or check["format"] != "json":
             raise ValueError("Unexpected metadata source")
-        key, = check["key"]
+        (key,) = check["key"]
         if key not in required or key in seen:
             raise ValueError("Unexpected or duplicate check")
         expected, role = required[key]
@@ -61,14 +69,18 @@ def verify(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument(
+        "--root", type=Path, default=Path(__file__).resolve().parents[1]
+    )
     args = parser.parse_args()
     try:
         count = verify(args.root)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         print(f"IDENTITY CHECK FAILED: {exc}", file=sys.stderr)
         return 1
-    print(f"SOURCE METADATA MATCH: {count} fields; installed UI, binary and store NOT VERIFIED")
+    print(
+        f"SOURCE METADATA MATCH: {count} fields; installed UI, binary and store NOT VERIFIED"
+    )
     return 0
 
 

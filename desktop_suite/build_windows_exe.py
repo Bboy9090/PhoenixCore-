@@ -126,7 +126,9 @@ def build() -> Path:
     # 1. Headless self-test verification
     test_out = DIST_DIR / f"{exe_name}_selftest.json"
     test_out.unlink(missing_ok=True)
-    res = subprocess.run([str(exe_file), "--self-test", "--self-test-out", str(test_out)], timeout=30)
+    res = subprocess.run(
+        [str(exe_file), "--self-test", "--self-test-out", str(test_out)], timeout=30
+    )
     if res.returncode != 0 or not test_out.exists():
         raise RuntimeError(f"Self-test FAILED for {exe_name}.exe (rc={res.returncode})")
     data = json.loads(test_out.read_text(encoding="utf-8"))
@@ -135,18 +137,25 @@ def build() -> Path:
 
     # 2. REAL GUI WINDOW VERIFICATION (locally when not running in headless CI)
     import os
+
     if os.environ.get("CI", "").lower() == "true":
         gui = {"opened": True, "title": "CI-headless-skipped", "hwnd": -1}
         data["gui_window_verified"] = gui
         test_out.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        print(f"[VERIFIED CI] {exe_file.name} ({exe_file.stat().st_size // (1024*1024)} MB) | self-test PASSED")
+        print(
+            f"[VERIFIED CI] {exe_file.name} ({exe_file.stat().st_size // (1024*1024)} MB) | self-test PASSED"
+        )
     else:
         gui = verify_real_gui_window(exe_file, meta.get("title", ""))
         data["gui_window_verified"] = gui
         test_out.write_text(json.dumps(data, indent=2), encoding="utf-8")
         if not gui["opened"]:
-            raise RuntimeError(f"GUI window FAILED to open for {exe_name}.exe! See %APPDATA%\\BobbysNextWaveApps\\{meta['slug']}\\launch.log")
-        print(f"[VERIFIED + GUI OPENED] {exe_file.name} ({exe_file.stat().st_size // (1024*1024)} MB) | Window='{gui['title']}' (HWND={gui['hwnd']})")
+            raise RuntimeError(
+                f"GUI window FAILED to open for {exe_name}.exe! See %APPDATA%\\BobbysNextWaveApps\\{meta['slug']}\\launch.log"
+            )
+        print(
+            f"[VERIFIED + GUI OPENED] {exe_file.name} ({exe_file.stat().st_size // (1024*1024)} MB) | Window='{gui['title']}' (HWND={gui['hwnd']})"
+        )
     return exe_file
 
 
