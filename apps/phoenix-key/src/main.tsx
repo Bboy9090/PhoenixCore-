@@ -3,10 +3,11 @@ import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/tauri";
 import RecoveryCenter from "./RecoveryCenter";
 import RecoveryDesk from "./RecoveryDesk";
+import BootStudio from "./BootStudio";
 import "./styles.css";
 import "./unified-shell.css";
 
-type View = "overview" | "devices" | "media" | "recovery" | "inspection";
+type View = "overview" | "devices" | "media" | "recovery" | "inspection" | "opencore" | "portable";
 type DeviceMode = "Normal" | "Recovery" | "Dfu" | "Bootloader" | "Fastboot" | "Adb" | "MassStorage" | "Unknown";
 
 interface DeviceInfo {
@@ -241,6 +242,8 @@ function App() {
 
   const heading = view === "overview"
     ? { eyebrow: "UNIFIED RECOVERY WORKSPACE", title: "Recover with confidence." }
+    : view === "opencore" ? { eyebrow: "OPENCORE STUDIO", title: "Target-specific EFI evidence." }
+    : view === "portable" ? { eyebrow: "PORTABLE WINDOWS", title: "Inspect the existing boot chain." }
     : view === "inspection"
       ? { eyebrow: "BOOT IT BACK", title: "Hardware signals and image integrity." }
       : view === "devices"
@@ -262,8 +265,8 @@ function App() {
           <button className={`nav-item ${view === "media" ? "active" : ""}`} onClick={() => setView("media")} disabled={busy || distributionProfile?.media_planning === false}><span>◇</span> Media Builder</button>
           <button className={`nav-item ${view === "recovery" ? "active" : ""}`} onClick={() => setView("recovery")} disabled={busy}><span>↻</span> Recovery Center</button>
           <p className="nav-section-label nav-roadmap-label">DEVELOPMENT ROADMAP</p>
-          <div className="suite-roadmap-label">OpenCore Studio · planned</div>
-          <div className="suite-roadmap-label">Portable Windows · planned</div>
+          <button className={`nav-item ${view === "opencore" ? "active" : ""}`} onClick={() => setView("opencore")} disabled={busy || distributionProfile?.store_safe === true}>OpenCore Studio</button>
+          <button className={`nav-item ${view === "portable" ? "active" : ""}`} onClick={() => setView("portable")} disabled={busy || distributionProfile?.store_safe === true}>Portable Windows</button>
           <div className="suite-roadmap-label">Boot Doctor · planning only</div>
         </nav>
         <div className="safety-card">
@@ -299,6 +302,8 @@ function App() {
 
         {view === "overview" ? (
           <CommandCenter navigate={setView} hardwareAvailable={distributionProfile?.hardware_scan !== false} mediaAvailable={distributionProfile?.media_planning !== false} />
+        ) : view === "opencore" || view === "portable" ? (
+          <BootStudio key={view} mode={view} available={isDesktopRuntime() && distributionProfile?.hardware_scan === true} />
         ) : view === "inspection" ? (
           <RecoveryDesk available={isDesktopRuntime() && distributionProfile?.hardware_scan === true} />
         ) : view === "devices" ? (
@@ -334,6 +339,8 @@ function CommandCenter({ navigate, hardwareAvailable, mediaAvailable }: { naviga
     { view: "inspection", title: "Boot It Back", label: "INSPECT & VERIFY", detail: "USB bus inventory and local image SHA-256 evidence.", icon: "◎", enabled: hardwareAvailable },
     { view: "devices", title: "Device Forge", label: "HARDWARE DISCOVERY", detail: "Identify service devices and inspect actual hardware signals.", icon: "⌁", enabled: hardwareAvailable },
     { view: "media", title: "Media Builder", label: "GUARDED DEPLOYMENT", detail: "Inspect removable media, plan and explicitly authorize qualified writes.", icon: "◇", enabled: mediaAvailable },
+    { view: "opencore", title: "OpenCore Studio", label: "TARGET MODEL & EFI", detail: "Select a pinned upstream model and inspect mounted EFI headers.", icon: "◇", enabled: hardwareAvailable },
+    { view: "portable", title: "Portable Windows", label: "OFFLINE BOOT EVIDENCE", detail: "Inspect existing EFI and Windows system markers without modifying files.", icon: "↻", enabled: hardwareAvailable },
     { view: "recovery", title: "Recovery Center", label: "PRESERVE BEFORE REPAIR", detail: "Inspect Windows recovery sources, rollback requirements and repair plans.", icon: "↻", enabled: true },
   ];
   return <section className="command-center" aria-label="Recovery command center">
@@ -344,7 +351,7 @@ function CommandCenter({ navigate, hardwareAvailable, mediaAvailable }: { naviga
     <div className="suite-section-heading"><p className="eyebrow">OPERATIONAL WORKSPACES</p><h3>Select your mission</h3><p>Available interfaces; execution depends on the installed distribution and actual evidence.</p></div>
     <div className="station-grid">{stations.map(s=><button key={s.view} className="station-card" disabled={!s.enabled} onClick={()=>navigate(s.view)}><span className="station-icon" aria-hidden="true">{s.icon}</span><span className="station-label">{s.label}</span><strong>{s.title}</strong><p>{s.detail}</p><span className="station-link">{s.enabled?"Open workspace →":"Unavailable in this distribution"}</span></button>)}</div>
     <div className="suite-section-heading"><p className="eyebrow">FUTURE CAPABILITY LEDGER</p><h3>Under development</h3><p>These are roadmap entries, not executable tools.</p></div>
-    <div className="roadmap-grid">{[["OpenCore Studio","Target-specific Mac EFI and compatibility"],["Portable Windows","External Windows creation and boot repair"],["Boot Doctor","Non-reinstall boot-chain repair"],["Recovery Vault","Disk imaging, cloning and backup restoration"]].map(([title,detail])=><div className="roadmap-card" key={title}><span>PLANNED</span><strong>{title}</strong><p>{detail}</p></div>)}</div>
+    <div className="roadmap-grid">{[["OpenCore execution","Build, validate, install and rollback EFI"],["Portable Windows execution","Create or repair with verified offline tools"],["Boot Doctor","Non-reinstall boot-chain repair"],["Recovery Vault","Disk imaging, cloning and backup restoration"]].map(([title,detail])=><div className="roadmap-card" key={title}><span>PLANNED</span><strong>{title}</strong><p>{detail}</p></div>)}</div>
   </section>;
 }
 

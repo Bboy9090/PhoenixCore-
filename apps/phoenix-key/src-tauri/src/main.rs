@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod boot_repair_contract;
+mod boot_workspace;
 mod data_preservation;
 mod data_preservation_proof;
 mod intel_mac_restore_gate;
@@ -1974,6 +1975,20 @@ fn execute_media_write(
     result
 }
 
+
+#[tauri::command]
+fn boot_workspace_catalog() -> serde_json::Value {
+    serde_json::json!({"models": boot_workspace::MODELS, "version": boot_workspace::OCLP_VERSION, "revision": boot_workspace::OCLP_REVISION})
+}
+#[tauri::command]
+fn plan_opencore_target(model: String, mode: String) -> Result<boot_workspace::BuildPlan, String> {
+    boot_workspace::plan(&model, &mode, std::env::consts::OS)
+}
+#[tauri::command]
+fn inspect_boot_workspace(path: String, kind: String) -> Result<boot_workspace::BootInspection, String> {
+    boot_workspace::inspect(Path::new(&path), &kind)
+}
+
 fn main() {
     match run_smoke_mode_if_requested() {
         Ok(true) => return,
@@ -1994,6 +2009,9 @@ fn main() {
     #[cfg(not(feature = "store-safe"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         distribution_profile,
+        boot_workspace_catalog,
+        plan_opencore_target,
+        inspect_boot_workspace,
         scan_connected_devices,
         scan_bootforge_inventory,
         inspect_bootforge_file,

@@ -73,3 +73,6 @@ One frontend, capability registry, and policy engine; separate read-only discove
 5. Multiboot, recovery engines and full restore after adapter gates; qualify packaging and hardware before any store or release claims.
 
 Each row must acquire commit, exact-head test, evidence type, hardware identifier (redacted), artifact hash and blocker status before promotion. This document creates no hardware or CI evidence and grants no mutation authority.
+
+## Boot workspaces candidate (2026-11-30)
+U10–U13 and U22–U25: 83 exact target models from OCLP 2.5.1 (f40057a5292f4804b51bcfe78d5047c7302a6434); non-executable argument-vector planning; bounded read-only header observations from selected mounted EFI/Windows roots. No OCLP binary execution, EFI config parse, signing/boot verification, OS-specific compatibility conclusion, partition mutation, repair or installer creation. Separate direct desktop IPC only. Actual hardware/CI qualification outstanding. Upstream license retained in docs/third-party/OCLP-2.5.1-LICENSE.txt.
