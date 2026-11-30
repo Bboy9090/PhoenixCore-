@@ -76,3 +76,6 @@ Each row must acquire commit, exact-head test, evidence type, hardware identifie
 
 ## Boot workspaces candidate (2026-11-30)
 U10–U13 and U22–U25: 83 exact target models from OCLP 2.5.1 (f40057a5292f4804b51bcfe78d5047c7302a6434); non-executable argument-vector planning; bounded read-only header observations from selected mounted EFI/Windows roots. No OCLP binary execution, EFI config parse, signing/boot verification, OS-specific compatibility conclusion, partition mutation, repair or installer creation. Separate direct desktop IPC only. Actual hardware/CI qualification outstanding. Upstream license retained in docs/third-party/OCLP-2.5.1-LICENSE.txt.
+
+## Flagship interface candidate
+Independent theme tokens (Obsidian, Arctic, Titanium), responsive recovery workspace, keyboard command palette for navigation only, native profile availability guard and reduced-motion support. No new physical operation enabled. In-browser preview remains non-executing. Requires actual browser/desktop keyboard, contrast, scaling and interaction qualification; FPS and latency are design targets only.

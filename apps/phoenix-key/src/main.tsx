@@ -6,6 +6,8 @@ import RecoveryDesk from "./RecoveryDesk";
 import BootStudio from "./BootStudio";
 import "./styles.css";
 import "./unified-shell.css";
+import StudioPalette from "./StudioPalette";
+import "./obsidian-studio.css";
 
 type View = "overview" | "devices" | "media" | "recovery" | "inspection" | "opencore" | "portable";
 type DeviceMode = "Normal" | "Recovery" | "Dfu" | "Bootloader" | "Fastboot" | "Adb" | "MassStorage" | "Unknown";
@@ -75,6 +77,7 @@ const isDesktopRuntime = () => "__TAURI__" in window;
 
 function App() {
   const [view, setView] = useState<View>("overview");
+  const [theme, setTheme] = useState<"obsidian" | "arctic" | "titanium">("obsidian");
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [media, setMedia] = useState<MediaTarget[]>([]);
   const [selectedDevice, setSelectedDevice] = useState<number | null>(null);
@@ -253,22 +256,28 @@ function App() {
       : { eyebrow: "WINDOWS RECOVERY FORGE", title: "Understand the backup before recovery changes anything." };
 
   return (
-    <main className="app-shell">
+    <main className="app-shell flagship-shell" data-theme={theme}>
       <aside className="sidebar">
         <div className="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48" width="34" height="34"><path d="M24 4C29 15 38 17 37 28C36 38 29 43 24 44C10 39 8 29 14 21C14 27 18 30 21 30C16 18 23 13 24 4Z" fill="currentColor"/><path d="M24 25C31 32 28 37 24 39C19 37 18 32 24 25Z" fill="#ffe2b0"/></svg></div>
         <div className="brand-copy"><span>Phoenix Key</span><small>Boot It Back · powered by BootForge</small></div>
         <nav aria-label="Primary">
           <p className="nav-section-label">WORKSPACES</p>
           <button aria-current={view === "overview" ? "page" : undefined} className={`nav-item ${view === "overview" ? "active" : ""}`} onClick={() => setView("overview")} disabled={busy}><span>▦</span> Command Center</button>
-          <button aria-current={view === "inspection" ? "page" : undefined} className={`nav-item ${view === "inspection" ? "active" : ""}`} onClick={() => setView("inspection")} disabled={busy || distributionProfile?.hardware_scan === false}><span>◎</span> Boot It Back</button>
-          <button className={`nav-item ${view === "devices" ? "active" : ""}`} onClick={() => setView("devices")} disabled={busy || distributionProfile?.hardware_scan === false}><span>⌁</span> Device Forge</button>
-          <button className={`nav-item ${view === "media" ? "active" : ""}`} onClick={() => setView("media")} disabled={busy || distributionProfile?.media_planning === false}><span>◇</span> Media Builder</button>
+          <button aria-current={view === "inspection" ? "page" : undefined} className={`nav-item ${view === "inspection" ? "active" : ""}`} onClick={() => setView("inspection")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}><span>◎</span> Boot It Back</button>
+          <button className={`nav-item ${view === "devices" ? "active" : ""}`} onClick={() => setView("devices")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}><span>⌁</span> Device Forge</button>
+          <button className={`nav-item ${view === "media" ? "active" : ""}`} onClick={() => setView("media")} disabled={busy || (isDesktopRuntime() && distributionProfile?.media_planning !== true)}><span>◇</span> Media Builder</button>
           <button className={`nav-item ${view === "recovery" ? "active" : ""}`} onClick={() => setView("recovery")} disabled={busy}><span>↻</span> Recovery Center</button>
-          <p className="nav-section-label nav-roadmap-label">DEVELOPMENT ROADMAP</p>
-          <button className={`nav-item ${view === "opencore" ? "active" : ""}`} onClick={() => setView("opencore")} disabled={busy || distributionProfile?.store_safe === true}>OpenCore Studio</button>
-          <button className={`nav-item ${view === "portable" ? "active" : ""}`} onClick={() => setView("portable")} disabled={busy || distributionProfile?.store_safe === true}>Portable Windows</button>
+          <p className="nav-section-label nav-roadmap-label">BOOT SPECIALISTS</p>
+          <button className={`nav-item ${view === "opencore" ? "active" : ""}`} onClick={() => setView("opencore")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}>OpenCore Studio</button>
+          <button className={`nav-item ${view === "portable" ? "active" : ""}`} onClick={() => setView("portable")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}>Portable Windows</button>
           <div className="suite-roadmap-label">Boot Doctor · planning only</div>
         </nav>
+        <div className="studio-preferences">
+          <label htmlFor="studio-theme">Appearance</label>
+          <select id="studio-theme" value={theme} onChange={e=>setTheme(e.target.value as typeof theme)}>
+            <option value="obsidian">Obsidian</option><option value="arctic">Arctic</option><option value="titanium">Titanium</option>
+          </select>
+        </div>
         <div className="safety-card">
           <strong>{distributionProfile?.store_safe ? "Store-safe recovery inspector" : "Safe-device writer"}</strong>
           <p>
@@ -283,14 +292,15 @@ function App() {
       <section className="workspace">
         <header className="topbar">
           <div><p className="eyebrow">{heading.eyebrow}</p><h1>{heading.title}</h1></div>
+          <div className="studio-toolbar"><StudioPalette busy={busy} current={view} navigate={setView} hardwareAvailable={distributionProfile?.hardware_scan === true || !isDesktopRuntime()} mediaAvailable={distributionProfile?.media_planning === true || !isDesktopRuntime()} />
           <div className="runtime-pill">
-            <i className={isDesktopRuntime() ? "online" : ""} />
+            <i className={isDesktopRuntime() && distributionProfile ? "online" : ""} />
             {distributionProfile?.store_safe
               ? "Store-safe desktop"
               : isDesktopRuntime()
-                ? "Desktop engine"
+                ? distributionProfile ? "Desktop profile loaded" : "Desktop profile unavailable"
                 : "Browser shell only"}
-          </div>
+          </div></div>
         </header>
 
         {(view === "devices" || view === "media") && (
@@ -301,7 +311,7 @@ function App() {
         )}
 
         {view === "overview" ? (
-          <CommandCenter navigate={setView} hardwareAvailable={distributionProfile?.hardware_scan !== false} mediaAvailable={distributionProfile?.media_planning !== false} />
+          <CommandCenter navigate={setView} hardwareAvailable={distributionProfile?.hardware_scan === true || !isDesktopRuntime()} mediaAvailable={distributionProfile?.media_planning === true || !isDesktopRuntime()} />
         ) : view === "opencore" || view === "portable" ? (
           <BootStudio key={view} mode={view} available={isDesktopRuntime() && distributionProfile?.hardware_scan === true} />
         ) : view === "inspection" ? (
@@ -345,8 +355,8 @@ function CommandCenter({ navigate, hardwareAvailable, mediaAvailable }: { naviga
   ];
   return <section className="command-center" aria-label="Recovery command center">
     <div className="command-hero">
-      <div className="command-copy"><p className="eyebrow">REIGNITE / REBUILD / REBOOT</p><h2>One recovery console.<br/><em>Every operation accountable.</em></h2><p>Choose a workspace to inspect evidence, prepare recovery media or plan a repair. Physical operations require the native engine and its existing authorization gates.</p><button className="scan-button" onClick={()=>navigate("recovery")}>Open Recovery Center <span aria-hidden="true">→</span></button></div>
-      <div className="command-orbit" aria-hidden="true"><div className="orbit-ring orbit-outer"/><div className="orbit-ring orbit-middle"/><div className="orbit-ring orbit-inner"/><div className="orbit-core"><svg viewBox="0 0 100 100"><path d="M50 8C60 30 78 34 76 56C74 77 63 88 50 92C24 83 18 62 29 44C29 56 39 62 43 61C33 42 48 27 50 8Z" fill="currentColor"/><path d="M50 53C64 67 57 77 50 81C39 76 40 65 50 53Z" fill="#ffe0a3"/></svg></div></div>
+      <div className="command-copy"><p className="eyebrow">REIGNITE / REBUILD / REBOOT</p><h2>Recovery, reimagined.<br/><em>Precision at every step.</em></h2><p>Choose a workspace to inspect evidence, prepare recovery media or plan a repair. Physical operations require the native engine and its existing authorization gates.</p><button className="scan-button" onClick={()=>navigate("recovery")}>Open Recovery Center <span aria-hidden="true">→</span></button></div>
+      <div className="command-orbit" aria-hidden="true"><svg className="studio-reticle" viewBox="0 0 280 280"><circle cx="140" cy="140" r="132" fill="none" stroke="currentColor" strokeDasharray="1 8"/><path d="M140 0v20M140 260v20M0 140h20M260 140h20M43 43l12 12m170 170 12 12m0-194-12 12M55 225l-12 12" stroke="currentColor" fill="none"/><circle cx="140" cy="140" r="111" fill="none" stroke="currentColor" strokeOpacity=".22"/></svg><div className="orbit-ring orbit-outer"/><div className="orbit-ring orbit-middle"/><div className="orbit-ring orbit-inner"/><div className="orbit-core"><svg viewBox="0 0 100 100"><path d="M50 8C60 30 78 34 76 56C74 77 63 88 50 92C24 83 18 62 29 44C29 56 39 62 43 61C33 42 48 27 50 8Z" fill="currentColor"/><path d="M50 53C64 67 57 77 50 81C39 76 40 65 50 53Z" fill="#ffe0a3"/></svg></div></div>
     </div>
     <div className="suite-section-heading"><p className="eyebrow">OPERATIONAL WORKSPACES</p><h3>Select your mission</h3><p>Available interfaces; execution depends on the installed distribution and actual evidence.</p></div>
     <div className="station-grid">{stations.map(s=><button key={s.view} className="station-card" disabled={!s.enabled} onClick={()=>navigate(s.view)}><span className="station-icon" aria-hidden="true">{s.icon}</span><span className="station-label">{s.label}</span><strong>{s.title}</strong><p>{s.detail}</p><span className="station-link">{s.enabled?"Open workspace →":"Unavailable in this distribution"}</span></button>)}</div>
