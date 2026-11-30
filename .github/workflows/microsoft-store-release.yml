@@ -37,6 +37,9 @@ jobs:
           cache: npm
           cache-dependency-path: apps/phoenix-key/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          # Retain the Windows reference compiler until the native regression is resolved.
+          toolchain: '1.99.1'
       - run: npm ci
       - run: cargo test --manifest-path src-tauri/Cargo.toml
 
@@ -89,6 +92,9 @@ jobs:
           cache: npm
           cache-dependency-path: apps/phoenix-key/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          # Retain the Windows reference compiler until the native regression is resolved.
+          toolchain: '1.99.1'
 
       - name: Require Microsoft Store and signing credentials
         shell: pwsh

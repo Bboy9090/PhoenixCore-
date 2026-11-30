@@ -136,6 +136,8 @@ jobs:
             patchelf
       - uses: dtolnay/rust-toolchain@stable
         with:
+          # Windows 1.100.1 crashes on the locked source; 1.99.1 passed all 165 tests.
+          toolchain: ${{ runner.os == 'Windows' && '1.99.1' || 'stable' }}
           components: clippy
       - name: Phoenix Key recovery binary unit tests
         if: runner.os != 'Windows'
