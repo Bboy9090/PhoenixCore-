@@ -138,7 +138,13 @@ jobs:
         with:
           components: clippy
       - name: Phoenix Key recovery binary unit tests
+        if: runner.os != 'Windows'
         run: cargo test --bin phoenix-key
+      - name: Phoenix Key recovery binary unit tests (Windows crash isolation)
+        if: runner.os == 'Windows'
+        env:
+          RUST_BACKTRACE: full
+        run: cargo test --bin phoenix-key -- --test-threads=1 --nocapture
       - name: Recovery unit tests
         run: cargo test --example windows_recovery_probe
       - name: Recovery probe build
