@@ -139,13 +139,24 @@ fn link_or_reparse(m: &fs::Metadata) -> bool {
 
 fn check_components(path: &Path) -> Result<(), String> {
     if !path.is_absolute() { return Err("An absolute mounted directory path is required".into()); }
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        if !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))) {
+            return Err("Only local DOS drive paths are admitted; device and network namespaces are not supported".into());
+        }
+    }
     let mut prefix = PathBuf::new();
     for c in path.components() {
         if matches!(c, Component::ParentDir) { return Err("Parent traversal is not admitted".into()); }
         prefix.push(c.as_os_str());
-        // A Windows drive prefix by itself is not an absolute path.
+        // A DOS volume root is a namespace anchor, not a child filesystem
+        // entry. Windows symlink_metadata may reject the volume-root handle
+        // with ERROR_INVALID_FUNCTION. Inspect every subsequent component.
+        #[cfg(windows)]
+        if matches!(c, Component::Prefix(_) | Component::RootDir) { continue; }
         if !prefix.is_absolute() { continue; }
-        let m = fs::symlink_metadata(&prefix).map_err(|e| format!("Cannot inspect selected path: {e}"))?;
+        let m = fs::symlink_metadata(&prefix).map_err(|e| format!("Cannot inspect selected path {}: {e}", prefix.display()))?;
         if link_or_reparse(&m) { return Err("Symbolic links and reparse points are not admitted".into()); }
     }
     Ok(())
@@ -153,6 +164,8 @@ fn check_components(path: &Path) -> Result<(), String> {
 
 fn root(path: &Path) -> Result<PathBuf, String> {
     check_components(path)?;
+    // The selected root itself must be a directory. A bare drive root is
+    // checked through metadata rather than a reparse-point handle.
     if !fs::metadata(path).map_err(|e| e.to_string())?.is_dir() { return Err("Select an existing mounted directory".into()); }
     fs::canonicalize(path).map_err(|e| e.to_string())
 }
