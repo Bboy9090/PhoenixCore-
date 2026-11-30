@@ -28,6 +28,8 @@ if (storeSafeStart === -1 || directStart === -1 || directStart <= storeSafeStart
   const storeSafeSurface = rust.slice(storeSafeStart, directStart);
   for (const forbidden of [
     "scan_connected_devices",
+    "scan_bootforge_inventory",
+    "inspect_bootforge_file",
     "scan_media_targets",
     "prepare_media_write",
     "execute_media_write",
@@ -73,6 +75,12 @@ if (!recoveryUi.includes("target_stable_identity_sha256")) failures.push("Recove
 if (!recoveryUi.includes('"verify_windows_recovery_target_identity"')) failures.push("Recovery Center fresh target revalidation is not wired");
 if (!recoveryUi.includes("Freshly Re-Verify Exact Target")) failures.push("Recovery Center revalidation action is missing");
 
+const desk = normalizeNewlines(readFileSync(new URL("../src/RecoveryDesk.tsx", import.meta.url), "utf8"));
+if (!ui.includes('view === "inspection"') || !ui.includes("<RecoveryDesk available=")) failures.push("Boot It Back inspection workspace is not integrated");
+if (!desk.includes('invoke<UsbRecord[]>("scan_bootforge_inventory")') || !desk.includes('invoke<FileIdentity>("inspect_bootforge_file"')) failures.push("Boot It Back native commands are not wired");
+if (desk.includes("demoDevices") || desk.includes("DEMO-DEVICE")) failures.push("Boot It Back has fabricated hardware");
+if (!rust.includes("capture_source_identity(path)?")) failures.push("Boot It Back integrity does not reuse the source identity engine");
+if (!ui.includes("setSelectedMedia(null); // Operator must explicitly choose")) failures.push("physical media is not explicitly selected");
 if (failures.length) {
   console.error(failures.join("\n"));
   process.exit(1);

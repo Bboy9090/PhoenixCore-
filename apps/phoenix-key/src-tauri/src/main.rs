@@ -267,6 +267,41 @@ fn scan_connected_devices() -> Result<Vec<DeviceInfo>, String> {
         .map_err(|error| error.to_string())
 }
 
+// Boot It Back inventory: the unfiltered read-only engine is separate from
+// Device Forge's service-device allowlist. Store-safe builds expose neither.
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn scan_bootforge_inventory() -> Result<Vec<DeviceInfo>, String> {
+    tauri::async_runtime::spawn_blocking(|| scan_devices().map_err(|error| error.to_string()))
+        .await
+        .map_err(|error| format!("USB inventory worker failed: {error}"))?
+}
+
+#[cfg(not(feature = "store-safe"))]
+fn inspect_bootforge_file_inner(path: &Path) -> Result<source_identity::RecoverySourceIdentity, String> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| format!("cannot inspect selected file: {error}"))?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err("select a regular local file, not a directory or device".to_string());
+    }
+    let identity = capture_source_identity(path)?;
+    if identity.source_kind != "file_sha256" || !identity.complete || identity.scan_limited {
+        return Err("complete regular-file SHA-256 evidence is required".to_string());
+    }
+    Ok(identity)
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn inspect_bootforge_file(file_path: String) -> Result<source_identity::RecoverySourceIdentity, String> {
+    if file_path.trim().is_empty() {
+        return Err("a local file path is required".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || inspect_bootforge_file_inner(Path::new(&file_path)))
+        .await
+        .map_err(|error| format!("file integrity worker failed: {error}"))?
+}
+
 fn is_actionable_device(device: &DeviceInfo) -> bool {
     matches!(
         device.mode,
@@ -1960,6 +1995,8 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         distribution_profile,
         scan_connected_devices,
+        scan_bootforge_inventory,
+        inspect_bootforge_file,
         scan_media_targets,
         inspect_linux_media_target,
         plan_media_build,
@@ -2029,6 +2066,27 @@ mod tests {
             error,
             "external helper execution is disabled in the store-safe distribution"
         );
+    }
+
+    #[cfg(not(feature = "store-safe"))]
+    #[test]
+    fn bootforge_file_inspection_hashes_known_bytes_and_rejects_non_files() {
+        let root = std::env::temp_dir().join(format!(
+            "phoenix-integrity-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("known.img");
+        std::fs::write(&file, b"abc").unwrap();
+        let result = super::inspect_bootforge_file_inner(&file).unwrap();
+        assert_eq!(result.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(result.size_bytes, 3);
+        assert_eq!(result.source_kind, "file_sha256");
+        assert!(super::inspect_bootforge_file_inner(&root).is_err());
+        assert!(super::inspect_bootforge_file_inner(&root.join("missing")).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"abc");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
