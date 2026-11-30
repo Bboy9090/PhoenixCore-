@@ -91,6 +91,15 @@ pub const MODELS: &[&str] = &[
     "Xserve3,1",
 ];
 
+pub fn model_facts() -> Result<serde_json::Value,String> {
+    let value: serde_json::Value=serde_json::from_str(include_str!("oclp_model_facts.json")).map_err(|e|e.to_string())?;
+    let rows=value.get("rows").and_then(serde_json::Value::as_array).ok_or("Missing upstream facts")?;
+    if value.get("revision").and_then(serde_json::Value::as_str)!=Some(OCLP_REVISION) || rows.len()!=MODELS.len() || !MODELS.iter().zip(rows).all(|(model,row)|row.get("model").and_then(serde_json::Value::as_str)==Some(*model)) {
+        return Err("Pinned model facts do not match catalog".into());
+    }
+    Ok(serde_json::Value::Array(rows.clone()))
+}
+
 #[derive(Debug, Serialize)]
 pub struct BuildPlan {
     pub target_model: String,
@@ -258,6 +267,12 @@ mod tests {
     #[test]
     fn catalog_and_plan_are_exact_and_nonexecuting() {
         assert_eq!(MODELS.len(), 83);
+        let facts=model_facts().unwrap();
+        let row=facts.as_array().unwrap().iter().find(|row|row["model"]=="MacBookAir6,1").unwrap();
+        assert_eq!(row["max_native_os"],"big_sur");
+        assert_eq!(row["cpu_generation"],"haswell");
+        let imac=facts.as_array().unwrap().iter().find(|row|row["model"]=="iMac7,1").unwrap();
+        assert_eq!(imac["cpu_note"],"Stock models shipped with Conroe");
         let p=plan("MacBookAir6,2","Moderate","windows").unwrap();
         assert_eq!(p.proposed_arguments,["--build","--model","MacBookAir6,2","--smbios_spoof","Moderate"]);
         assert_eq!(p.host_route,"macos_build_host_required");

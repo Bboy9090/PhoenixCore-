@@ -1977,8 +1977,9 @@ fn execute_media_write(
 
 
 #[tauri::command]
-fn boot_workspace_catalog() -> serde_json::Value {
-    serde_json::json!({"models": boot_workspace::MODELS, "version": boot_workspace::OCLP_VERSION, "revision": boot_workspace::OCLP_REVISION})
+fn boot_workspace_catalog() -> Result<serde_json::Value, String> {
+    let facts=boot_workspace::model_facts()?;
+    Ok(serde_json::json!({"models": boot_workspace::MODELS, "version": boot_workspace::OCLP_VERSION, "revision": boot_workspace::OCLP_REVISION, "facts": facts}))
 }
 #[tauri::command]
 fn plan_opencore_target(model: String, mode: String) -> Result<boot_workspace::BuildPlan, String> {
