@@ -165,6 +165,20 @@ jobs:
           cargo test --example windows_recovery_probe -- $test --exact --nocapture --test-threads=1
           $probe = $LASTEXITCODE
           Write-Host "PROBE_ISOLATED_EXIT=$probe"
+          Write-Host "=== Reference compiler comparison (same source and lockfile) ==="
+          rustup toolchain install 1.99.1 --profile minimal
+          $install = $LASTEXITCODE
+          Write-Host "REFERENCE_TOOLCHAIN_INSTALL_EXIT=$install"
+          if ($install -eq 0) {
+            rustc +1.99.1 -vV
+            cargo +1.99.1 test --locked --bin phoenix-key -- $test --exact --nocapture --test-threads=1
+            $reference = $LASTEXITCODE
+            Write-Host "REFERENCE_DESKTOP_ISOLATED_EXIT=$reference"
+            if ($reference -eq 0) {
+              cargo +1.99.1 test --locked --bin phoenix-key -- --test-threads=1 --nocapture
+              Write-Host "REFERENCE_DESKTOP_FULL_EXIT=$LASTEXITCODE"
+            }
+          }
           Write-Host "Original full-suite failure remains a blocking failure."
           exit 1
       - name: Recovery unit tests
