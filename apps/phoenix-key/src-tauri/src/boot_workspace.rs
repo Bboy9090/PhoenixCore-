@@ -106,24 +106,53 @@ pub struct BuildPlan {
     pub upstream_version: &'static str,
     pub upstream_revision: &'static str,
     pub compatibility_mode: String,
+    pub requested_os_family: String,
+    pub native_maximum_os: String,
+    pub assessment: &'static str,
     pub proposed_arguments: Vec<String>,
     pub host_route: &'static str,
     pub executable: bool,
     pub hardware_qualified: bool,
 }
 
-pub fn plan(model: &str, mode: &str, host: &str) -> Result<BuildPlan, String> {
+pub fn plan(model: &str, mode: &str, host: &str, os_family: &str) -> Result<BuildPlan, String> {
     if !MODELS.contains(&model) {
         return Err("Select an exact model listed by the pinned upstream release; unknown or native-only models are not admitted.".into());
     }
     if !matches!(mode, "Minimal" | "Moderate" | "Advanced") {
         return Err("Select a documented compatibility mode.".into());
     }
+    let requested = match os_family {
+        "11 Big Sur" => 20,
+        "12 Monterey" => 21,
+        "13 Ventura" => 22,
+        "14 Sonoma" => 23,
+        "15 Sequoia" => 24,
+        _ => return Err("Requested macOS family is outside the pinned upstream advertised range".into()),
+    };
+    let facts = model_facts()?;
+    let row = facts.as_array().and_then(|rows| rows.iter().find(|row| row["model"].as_str()==Some(model))).ok_or("Model facts missing")?;
+    let max = row["max_native_os"].as_str().ok_or("Native OS ceiling missing")?;
+    let ceiling = match max {
+        "lion" => 11, "el_capitan" => 15, "high_sierra" => 17, "mojave" => 18,
+        "catalina" => 19, "big_sur" => 20, "monterey" => 21, "ventura" => 22,
+        _ => return Err("Unrecognized upstream native OS ceiling".into()),
+    };
+    let assessment = if requested == 24 {
+        "sequoia_upstream_scope_discrepancy_requires_review"
+    } else if requested > ceiling {
+        "above_native_os_ceiling_patch_qualification_required"
+    } else {
+        "at_or_below_native_os_ceiling_not_installability_proof"
+    };
     Ok(BuildPlan {
         target_model: model.into(),
         upstream_version: OCLP_VERSION,
         upstream_revision: OCLP_REVISION,
         compatibility_mode: mode.into(),
+        requested_os_family: os_family.into(),
+        native_maximum_os: max.into(),
+        assessment,
         proposed_arguments: vec!["--build".into(), "--model".into(), model.into(), "--smbios_spoof".into(), mode.into()],
         host_route: if host == "macos" { "macos_build_adapter_not_qualified" } else { "macos_build_host_required" },
         executable: false,
@@ -273,12 +302,19 @@ mod tests {
         assert_eq!(row["cpu_generation"],"haswell");
         let imac=facts.as_array().unwrap().iter().find(|row|row["model"]=="iMac7,1").unwrap();
         assert_eq!(imac["cpu_note"],"Stock models shipped with Conroe");
-        let p=plan("MacBookAir6,2","Moderate","windows").unwrap();
+        let p=plan("MacBookAir6,2","Moderate","windows","14 Sonoma").unwrap();
         assert_eq!(p.proposed_arguments,["--build","--model","MacBookAir6,2","--smbios_spoof","Moderate"]);
         assert_eq!(p.host_route,"macos_build_host_required");
         assert!(!p.executable && !p.hardware_qualified);
-        for m in ["MacBookAir8,1","MacBookPro18,3","MacBookAir6,2 --disk disk0",""] { assert!(plan(m,"Minimal","macos").is_err()); }
-        assert!(plan("MacBookAir6,2","--disable_sip","macos").is_err());
+        assert_eq!(p.requested_os_family,"14 Sonoma");
+        assert_eq!(p.native_maximum_os,"big_sur");
+        assert_eq!(p.assessment,"above_native_os_ceiling_patch_qualification_required");
+        assert!(plan("MacBookAir6,2","Minimal","macos","26 Tahoe").is_err());
+        assert!(plan("MacBookAir6,2","Minimal","macos","").is_err());
+        assert_eq!(plan("MacBookAir6,2","Minimal","macos","11 Big Sur").unwrap().assessment,"at_or_below_native_os_ceiling_not_installability_proof");
+        assert_eq!(plan("MacBookAir6,2","Minimal","macos","15 Sequoia").unwrap().assessment,"sequoia_upstream_scope_discrepancy_requires_review");
+        for m in ["MacBookAir8,1","MacBookPro18,3","MacBookAir6,2 --disk disk0",""] { assert!(plan(m,"Minimal","macos","14 Sonoma").is_err()); }
+        assert!(plan("MacBookAir6,2","--disable_sip","macos","14 Sonoma").is_err());
     }
     #[test]
     fn windows_markers_do_not_establish_bootability() {

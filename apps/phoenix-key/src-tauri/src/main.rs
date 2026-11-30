@@ -1982,8 +1982,8 @@ fn boot_workspace_catalog() -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({"models": boot_workspace::MODELS, "version": boot_workspace::OCLP_VERSION, "revision": boot_workspace::OCLP_REVISION, "facts": facts}))
 }
 #[tauri::command]
-fn plan_opencore_target(model: String, mode: String) -> Result<boot_workspace::BuildPlan, String> {
-    boot_workspace::plan(&model, &mode, std::env::consts::OS)
+fn plan_opencore_target(model: String, mode: String, os_family: String) -> Result<boot_workspace::BuildPlan, String> {
+    boot_workspace::plan(&model, &mode, std::env::consts::OS, &os_family)
 }
 #[tauri::command]
 fn inspect_boot_workspace(path: String, kind: String) -> Result<boot_workspace::BootInspection, String> {
