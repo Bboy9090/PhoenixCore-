@@ -46,46 +46,46 @@ pub fn build_boot_repair_contract(
         format!("restore_source_available={source_restore_candidate}"),
     ];
 
-    let (route, repair_candidate, proposed_operations) = if has_esp && !bcd_ok {
-        (
-            "boot_chain_repair_assessment",
-            true,
-            vec![
-                "restore_or_rebuild_bcd_from_verified_windows_installation".to_string(),
-                "verify_signed_windows_boot_manager_after_repair".to_string(),
-            ],
-        )
-    } else if has_esp && bcd_ok && !winre_ok {
-        (
-            "winre_repair_assessment",
-            true,
-            vec![
-                "repair_winre_registration_from_verified_recovery_image".to_string(),
-                "verify_winre_registration_after_repair".to_string(),
-            ],
-        )
-    } else if !has_esp && source_restore_candidate {
-        (
-            "partition_or_full_restore_assessment",
-            true,
-            vec![
-                "assess_efi_system_partition_reconstruction".to_string(),
-                "assess_full_system_restore_against_partition_manifest".to_string(),
-            ],
-        )
-    } else if !has_esp {
-        (
-            "partition_recovery_blocked_without_verified_source",
-            false,
-            Vec::new(),
-        )
-    } else {
-        (
-            "diagnostic_no_boot_state_fault_proven",
-            false,
-            Vec::new(),
-        )
-    };
+    // Select an immutable operation list before allocating owned strings.
+    // The diagnostic routes have no operations, including a healthy snapshot.
+    let (route, repair_candidate, operations): (&str, bool, &[&str]) =
+        match (has_esp, bcd_ok, winre_ok, source_restore_candidate) {
+            (true, false, _, _) => (
+                "boot_chain_repair_assessment",
+                true,
+                &[
+                    "restore_or_rebuild_bcd_from_verified_windows_installation",
+                    "verify_signed_windows_boot_manager_after_repair",
+                ],
+            ),
+            (true, true, false, _) => (
+                "winre_repair_assessment",
+                true,
+                &[
+                    "repair_winre_registration_from_verified_recovery_image",
+                    "verify_winre_registration_after_repair",
+                ],
+            ),
+            (false, _, _, true) => (
+                "partition_or_full_restore_assessment",
+                true,
+                &[
+                    "assess_efi_system_partition_reconstruction",
+                    "assess_full_system_restore_against_partition_manifest",
+                ],
+            ),
+            (false, _, _, false) => (
+                "partition_recovery_blocked_without_verified_source",
+                false,
+                &[],
+            ),
+            (true, true, true, _) => (
+                "diagnostic_no_boot_state_fault_proven",
+                false,
+                &[],
+            ),
+        };
+    let proposed_operations = operations.iter().map(|operation| (*operation).to_owned()).collect();
 
     if !repair_candidate {
         evidence_summary.push(
@@ -199,6 +199,32 @@ mod tests {
             "partition_recovery_blocked_without_verified_source"
         );
         assert!(!contract.repair_candidate);
+    }
+
+    #[test]
+    fn all_boot_snapshot_combinations_preserve_diagnostic_boundaries() {
+        for has_esp in [false, true] {
+            for bcd_code in [0, 1] {
+                for winre_code in [0, 1] {
+                    for source in [false, true] {
+                        let contract = build_boot_repair_contract(
+                            &snapshot(has_esp, bcd_code, winre_code),
+                            source,
+                        ).unwrap();
+                        let expected_candidate = if has_esp {
+                            bcd_code != 0 || winre_code != 0
+                        } else {
+                            source
+                        };
+                        assert_eq!(contract.repair_candidate, expected_candidate);
+                        assert_eq!(contract.proposed_operations.is_empty(), !expected_candidate);
+                        assert!(!contract.executable);
+                        assert!(!contract.system_mutations_performed);
+                        assert_eq!(contract.blocked_operations.len(), 5);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

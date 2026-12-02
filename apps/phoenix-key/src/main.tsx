@@ -2,9 +2,14 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/tauri";
 import RecoveryCenter from "./RecoveryCenter";
+import RecoveryDesk from "./RecoveryDesk";
+import BootStudio from "./BootStudio";
 import "./styles.css";
+import "./unified-shell.css";
+import StudioPalette from "./StudioPalette";
+import "./obsidian-studio.css";
 
-type View = "devices" | "media" | "recovery";
+type View = "overview" | "devices" | "media" | "recovery" | "inspection" | "opencore" | "portable";
 type DeviceMode = "Normal" | "Recovery" | "Dfu" | "Bootloader" | "Fastboot" | "Adb" | "MassStorage" | "Unknown";
 
 interface DeviceInfo {
@@ -71,7 +76,8 @@ const hex = (value: number) => value.toString(16).padStart(4, "0").toUpperCase()
 const isDesktopRuntime = () => "__TAURI__" in window;
 
 function App() {
-  const [view, setView] = useState<View>("devices");
+  const [view, setView] = useState<View>("overview");
+  const [theme, setTheme] = useState<"obsidian" | "arctic" | "titanium">("obsidian");
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [media, setMedia] = useState<MediaTarget[]>([]);
   const [selectedDevice, setSelectedDevice] = useState<number | null>(null);
@@ -109,7 +115,7 @@ function App() {
   );
 
   async function scanDevices() {
-    if (distributionProfile?.hardware_scan === false) {
+    if (isDesktopRuntime() && distributionProfile?.hardware_scan !== true) {
       setMessage("Hardware scanning is disabled in this store-safe distribution.");
       return;
     }
@@ -136,7 +142,7 @@ function App() {
   }
 
   async function scanMedia() {
-    if (distributionProfile?.media_planning === false) {
+    if (isDesktopRuntime() && distributionProfile?.media_planning !== true) {
       setMessage("Media planning is disabled in this store-safe distribution.");
       return;
     }
@@ -152,7 +158,7 @@ function App() {
     try {
       const result = await invoke<MediaScan>("scan_media_targets");
       setMedia(result.devices);
-      setSelectedMedia(result.devices.length ? 0 : null);
+      setSelectedMedia(null); // Operator must explicitly choose a physical target.
       setMessage(`${result.device_count} storage target${result.device_count === 1 ? "" : "s"} inspected.`);
     } catch (error) {
       setMedia([]);
@@ -187,7 +193,7 @@ function App() {
   }
 
   async function prepareWrite() {
-    if (distributionProfile?.physical_media_write === false) {
+    if (distributionProfile?.physical_media_write !== true) {
       setMessage("Physical media writing is disabled in this store-safe distribution.");
       return;
     }
@@ -213,7 +219,7 @@ function App() {
   }
 
   async function executeWrite() {
-    if (distributionProfile?.physical_media_write === false) {
+    if (distributionProfile?.physical_media_write !== true) {
       setMessage("Physical media writing is disabled in this store-safe distribution.");
       return;
     }
@@ -237,23 +243,41 @@ function App() {
     }
   }
 
-  const heading = view === "devices"
+  const heading = view === "overview"
+    ? { eyebrow: "UNIFIED RECOVERY WORKSPACE", title: "Recover with confidence." }
+    : view === "opencore" ? { eyebrow: "OPENCORE STUDIO", title: "Target-specific EFI evidence." }
+    : view === "portable" ? { eyebrow: "PORTABLE WINDOWS", title: "Inspect the existing boot chain." }
+    : view === "inspection"
+      ? { eyebrow: "BOOT IT BACK", title: "Hardware signals and image integrity." }
+      : view === "devices"
     ? { eyebrow: "CONNECTED DEVICE FORGE", title: "Know what is connected before a tool acts." }
     : view === "media"
       ? { eyebrow: "PHOENIX MEDIA BUILDER", title: "Prove the target and image before a byte moves." }
       : { eyebrow: "WINDOWS RECOVERY FORGE", title: "Understand the backup before recovery changes anything." };
 
   return (
-    <main className="app-shell">
+    <main className="app-shell flagship-shell" data-theme={theme}>
       <aside className="sidebar">
-        <div className="brand-mark" aria-hidden="true">P</div>
-        <div className="brand-copy"><span>Phoenix Key</span><small>PhoenixCore · powered by BootForge</small></div>
+        <div className="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48" width="34" height="34"><path d="M24 4C29 15 38 17 37 28C36 38 29 43 24 44C10 39 8 29 14 21C14 27 18 30 21 30C16 18 23 13 24 4Z" fill="currentColor"/><path d="M24 25C31 32 28 37 24 39C19 37 18 32 24 25Z" fill="#ffe2b0"/></svg></div>
+        <div className="brand-copy"><span>Phoenix Key</span><small>Boot It Back · powered by BootForge</small></div>
         <nav aria-label="Primary">
-          <button className={`nav-item ${view === "devices" ? "active" : ""}`} onClick={() => setView("devices")} disabled={distributionProfile?.hardware_scan === false}><span>⌁</span> Device Forge</button>
-          <button className={`nav-item ${view === "media" ? "active" : ""}`} onClick={() => setView("media")} disabled={distributionProfile?.media_planning === false}><span>◇</span> Media Builder</button>
-          <button className={`nav-item ${view === "recovery" ? "active" : ""}`} onClick={() => setView("recovery")}><span>↻</span> Recovery Center</button>
-          <button className="nav-item" disabled><span>▦</span> Session History</button>
+          <p className="nav-section-label">WORKSPACES</p>
+          <button aria-current={view === "overview" ? "page" : undefined} className={`nav-item ${view === "overview" ? "active" : ""}`} onClick={() => setView("overview")} disabled={busy}><span>▦</span> Command Center</button>
+          <button aria-current={view === "inspection" ? "page" : undefined} className={`nav-item ${view === "inspection" ? "active" : ""}`} onClick={() => setView("inspection")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}><span>◎</span> Boot It Back</button>
+          <button className={`nav-item ${view === "devices" ? "active" : ""}`} onClick={() => setView("devices")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}><span>⌁</span> Device Forge</button>
+          <button className={`nav-item ${view === "media" ? "active" : ""}`} onClick={() => setView("media")} disabled={busy || (isDesktopRuntime() && distributionProfile?.media_planning !== true)}><span>◇</span> Media Builder</button>
+          <button className={`nav-item ${view === "recovery" ? "active" : ""}`} onClick={() => setView("recovery")} disabled={busy}><span>↻</span> Recovery Center</button>
+          <p className="nav-section-label nav-roadmap-label">BOOT SPECIALISTS</p>
+          <button className={`nav-item ${view === "opencore" ? "active" : ""}`} onClick={() => setView("opencore")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}>OpenCore Studio</button>
+          <button className={`nav-item ${view === "portable" ? "active" : ""}`} onClick={() => setView("portable")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}>Portable Windows</button>
+          <div className="suite-roadmap-label">Boot Doctor · planning only</div>
         </nav>
+        <div className="studio-preferences">
+          <label htmlFor="studio-theme">Appearance</label>
+          <select id="studio-theme" value={theme} onChange={e=>setTheme(e.target.value as typeof theme)}>
+            <option value="obsidian">Obsidian</option><option value="arctic">Arctic</option><option value="titanium">Titanium</option>
+          </select>
+        </div>
         <div className="safety-card">
           <strong>{distributionProfile?.store_safe ? "Store-safe recovery inspector" : "Safe-device writer"}</strong>
           <p>
@@ -268,24 +292,31 @@ function App() {
       <section className="workspace">
         <header className="topbar">
           <div><p className="eyebrow">{heading.eyebrow}</p><h1>{heading.title}</h1></div>
+          <div className="studio-toolbar"><StudioPalette busy={busy} current={view} navigate={setView} hardwareAvailable={distributionProfile?.hardware_scan === true || !isDesktopRuntime()} mediaAvailable={distributionProfile?.media_planning === true || !isDesktopRuntime()} />
           <div className="runtime-pill">
-            <i className={isDesktopRuntime() ? "online" : ""} />
+            <i className={isDesktopRuntime() && distributionProfile ? "online" : ""} />
             {distributionProfile?.store_safe
               ? "Store-safe desktop"
               : isDesktopRuntime()
-                ? "Desktop engine"
+                ? distributionProfile ? "Desktop profile loaded" : "Desktop profile unavailable"
                 : "Browser shell only"}
-          </div>
+          </div></div>
         </header>
 
-        {view !== "recovery" && (
+        {(view === "devices" || view === "media") && (
           <div className="hero-panel">
-            <div><span className="status-label">SYSTEM STATUS</span><h2>{busy ? "Reading the signal…" : "Phoenix Key is standing by."}</h2><p>{message}</p></div>
+            <div role="status"><span className="status-label">SYSTEM STATUS</span><h2>{busy ? "Reading the signal…" : "Phoenix Key is standing by."}</h2><p>{message}</p></div>
             <button className="scan-button" onClick={view === "devices" ? scanDevices : scanMedia} disabled={busy}>{busy ? "Scanning…" : view === "devices" ? "Scan Connected Devices" : "Scan Media Targets"}</button>
           </div>
         )}
 
-        {view === "devices" ? (
+        {view === "overview" ? (
+          <CommandCenter navigate={setView} hardwareAvailable={distributionProfile?.hardware_scan === true || !isDesktopRuntime()} mediaAvailable={distributionProfile?.media_planning === true || !isDesktopRuntime()} />
+        ) : view === "opencore" || view === "portable" ? (
+          <BootStudio key={view} mode={view} available={isDesktopRuntime() && distributionProfile?.hardware_scan === true} />
+        ) : view === "inspection" ? (
+          <RecoveryDesk available={isDesktopRuntime() && distributionProfile?.hardware_scan === true} />
+        ) : view === "devices" ? (
           <>
             <div className="metric-grid"><Metric label="Actionable" value={devices.length.toString()} detail="phones and service devices" /><Metric label="Special modes" value={specialModes.toString()} detail="recovery, DFU, ADB or fastboot" /><Metric label="Engine" value="BOOTFORGE" detail="low-level detection boundary" accent /></div>
             <div className="content-grid">
@@ -302,7 +333,7 @@ function App() {
               <Inventory title="Media targets" count={media.length} empty="Connect a removable USB drive, then scan media targets.">
                 {media.map((item, index) => <button className={`item-row ${selectedMedia === index ? "selected" : ""}`} key={item.drive_path} onClick={() => { setSelectedMedia(index); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); }}><span className="device-orb">M</span><span><strong>{item.display_name}</strong><small>{item.drive_path} · {item.size_human}</small></span><b className={item.is_eligible ? "good" : "blocked"}>{item.is_eligible ? "Eligible" : "Blocked"}</b></button>)}
               </Inventory>
-              <section className="details panel"><PanelHeading eyebrow="BUILD CONTRACT" title="Verified media writer" />{activeMedia ? <div className="detail-body"><dl><Detail label="Target" value={activeMedia.drive_path} /><Detail label="Capacity" value={activeMedia.size_human} /><Detail label="Confidence" value={activeMedia.confidence} /><Detail label="Protocol" value={activeMedia.bus_protocol || "Unknown"} /></dl>{activeMedia.block_reasons.length > 0 && <div className="warning-box"><strong>Target blocked</strong>{activeMedia.block_reasons.map(reason => <p key={reason}>{reason}</p>)}</div>}<label className="path-field"><span>Image path</span><input value={imagePath} onChange={(event) => { setImagePath(event.target.value); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); }} placeholder="C:\\images\\phoenix.iso" /></label><button className="plan-button" onClick={buildPlan} disabled={busy || !activeMedia.is_eligible || !imagePath.trim()}>Generate Dry-Run Plan</button>{plan && <><pre className="plan-output">{JSON.stringify(plan, null, 2)}</pre><button className="prepare-button" onClick={prepareWrite} disabled={busy}>Prepare Safe-Device Write</button></>}{writePreparation && <div className="write-gate"><strong>Permanent erasure warning</strong><p>Phoenix Key will overwrite {writePreparation.target}. Identity: {writePreparation.target_identity_sha256}</p><code>{writePreparation.authorization_phrase}</code><label className="path-field"><span>Type the exact authorization phrase</span><input value={authorization} onChange={(event) => setAuthorization(event.target.value)} /></label><label className="acknowledgement"><input type="checkbox" checked={destructiveAcknowledgement} onChange={(event) => setDestructiveAcknowledgement(event.target.checked)} /><span>I confirm this is the selected removable test device and understand all existing data will be destroyed.</span></label><button className="write-button" onClick={executeWrite} disabled={busy || authorization !== writePreparation.authorization_phrase || !destructiveAcknowledgement}>Erase, Write and Verify</button></div>}{writeReceipt && <pre className="receipt-output">{JSON.stringify(writeReceipt, null, 2)}</pre>}</div> : <Empty text="Select a scanned removable target to prepare a verified media write." />}</section>
+              <section className="details panel"><PanelHeading eyebrow="BUILD CONTRACT" title="Verified media writer" />{activeMedia ? <div className="detail-body"><dl><Detail label="Target" value={activeMedia.drive_path} /><Detail label="Capacity" value={activeMedia.size_human} /><Detail label="Confidence" value={activeMedia.confidence} /><Detail label="Protocol" value={activeMedia.bus_protocol || "Unknown"} /></dl>{activeMedia.block_reasons.length > 0 && <div className="warning-box"><strong>Target blocked</strong>{activeMedia.block_reasons.map(reason => <p key={reason}>{reason}</p>)}</div>}<label className="path-field"><span>Image path</span><input value={imagePath} onChange={(event) => { setImagePath(event.target.value); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); }} placeholder="C:\\images\\phoenix.iso" /></label><button className="plan-button" onClick={buildPlan} disabled={busy || !activeMedia.is_eligible || !imagePath.trim()}>Generate Dry-Run Plan</button>{plan && <><pre className="plan-output">{JSON.stringify(plan, null, 2)}</pre><button className="prepare-button" onClick={prepareWrite} disabled={busy || distributionProfile?.physical_media_write !== true}>Prepare Safe-Device Write</button></>}{writePreparation && <div className="write-gate"><strong>Permanent erasure warning</strong><p>Phoenix Key will overwrite {writePreparation.target}. Identity: {writePreparation.target_identity_sha256}</p><code>{writePreparation.authorization_phrase}</code><label className="path-field"><span>Type the exact authorization phrase</span><input value={authorization} onChange={(event) => setAuthorization(event.target.value)} /></label><label className="acknowledgement"><input type="checkbox" checked={destructiveAcknowledgement} onChange={(event) => setDestructiveAcknowledgement(event.target.checked)} /><span>I confirm this is the selected removable test device and understand all existing data will be destroyed.</span></label><button className="write-button" onClick={executeWrite} disabled={busy || distributionProfile?.physical_media_write !== true || authorization !== writePreparation.authorization_phrase || !destructiveAcknowledgement}>Erase, Write and Verify</button></div>}{writeReceipt && <pre className="receipt-output">{JSON.stringify(writeReceipt, null, 2)}</pre>}</div> : <Empty text="Select a scanned removable target to prepare a verified media write." />}</section>
             </div>
           </>
         ) : (
@@ -311,6 +342,27 @@ function App() {
       </section>
     </main>
   );
+}
+
+function CommandCenter({ navigate, hardwareAvailable, mediaAvailable }: { navigate: (view: View) => void; hardwareAvailable: boolean; mediaAvailable: boolean }) {
+  const stations: { view: View; title: string; label: string; detail: string; icon: string; enabled: boolean }[] = [
+    { view: "inspection", title: "Boot It Back", label: "INSPECT & VERIFY", detail: "USB bus inventory and local image SHA-256 evidence.", icon: "◎", enabled: hardwareAvailable },
+    { view: "devices", title: "Device Forge", label: "HARDWARE DISCOVERY", detail: "Identify service devices and inspect actual hardware signals.", icon: "⌁", enabled: hardwareAvailable },
+    { view: "media", title: "Media Builder", label: "GUARDED DEPLOYMENT", detail: "Inspect removable media, plan and explicitly authorize qualified writes.", icon: "◇", enabled: mediaAvailable },
+    { view: "opencore", title: "OpenCore Studio", label: "TARGET MODEL & EFI", detail: "Select a pinned upstream model and inspect mounted EFI headers.", icon: "◇", enabled: hardwareAvailable },
+    { view: "portable", title: "Portable Windows", label: "OFFLINE BOOT EVIDENCE", detail: "Inspect existing EFI and Windows system markers without modifying files.", icon: "↻", enabled: hardwareAvailable },
+    { view: "recovery", title: "Recovery Center", label: "PRESERVE BEFORE REPAIR", detail: "Inspect Windows recovery sources, rollback requirements and repair plans.", icon: "↻", enabled: true },
+  ];
+  return <section className="command-center" aria-label="Recovery command center">
+    <div className="command-hero">
+      <div className="command-copy"><p className="eyebrow">REIGNITE / REBUILD / REBOOT</p><h2>Recovery, reimagined.<br/><em>Precision at every step.</em></h2><p>Choose a workspace to inspect evidence, prepare recovery media or plan a repair. Physical operations require the native engine and its existing authorization gates.</p><button className="scan-button" onClick={()=>navigate("recovery")}>Open Recovery Center <span aria-hidden="true">→</span></button></div>
+      <div className="command-orbit" aria-hidden="true"><svg className="studio-reticle" viewBox="0 0 280 280"><circle cx="140" cy="140" r="132" fill="none" stroke="currentColor" strokeDasharray="1 8"/><path d="M140 0v20M140 260v20M0 140h20M260 140h20M43 43l12 12m170 170 12 12m0-194-12 12M55 225l-12 12" stroke="currentColor" fill="none"/><circle cx="140" cy="140" r="111" fill="none" stroke="currentColor" strokeOpacity=".22"/></svg><div className="orbit-ring orbit-outer"/><div className="orbit-ring orbit-middle"/><div className="orbit-ring orbit-inner"/><div className="orbit-core"><svg viewBox="0 0 100 100"><path d="M50 8C60 30 78 34 76 56C74 77 63 88 50 92C24 83 18 62 29 44C29 56 39 62 43 61C33 42 48 27 50 8Z" fill="currentColor"/><path d="M50 53C64 67 57 77 50 81C39 76 40 65 50 53Z" fill="#ffe0a3"/></svg></div></div>
+    </div>
+    <div className="suite-section-heading"><p className="eyebrow">OPERATIONAL WORKSPACES</p><h3>Select your mission</h3><p>Available interfaces; execution depends on the installed distribution and actual evidence.</p></div>
+    <div className="station-grid">{stations.map(s=><button key={s.view} className="station-card" disabled={!s.enabled} onClick={()=>navigate(s.view)}><span className="station-icon" aria-hidden="true">{s.icon}</span><span className="station-label">{s.label}</span><strong>{s.title}</strong><p>{s.detail}</p><span className="station-link">{s.enabled?"Open workspace →":"Unavailable in this distribution"}</span></button>)}</div>
+    <div className="suite-section-heading"><p className="eyebrow">FUTURE CAPABILITY LEDGER</p><h3>Under development</h3><p>These are roadmap entries, not executable tools.</p></div>
+    <div className="roadmap-grid">{[["OpenCore execution","Build, validate, install and rollback EFI"],["Portable Windows execution","Create or repair with verified offline tools"],["Boot Doctor","Non-reinstall boot-chain repair"],["Recovery Vault","Disk imaging, cloning and backup restoration"]].map(([title,detail])=><div className="roadmap-card" key={title}><span>PLANNED</span><strong>{title}</strong><p>{detail}</p></div>)}</div>
+  </section>;
 }
 
 function Metric({ label, value, detail, accent = false }: { label: string; value: string; detail: string; accent?: boolean }) { return <article className={`metric ${accent ? "accent" : ""}`}><span>{label}</span><strong>{value}</strong><p>{detail}</p></article>; }

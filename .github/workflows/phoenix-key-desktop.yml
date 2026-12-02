@@ -53,6 +53,9 @@ jobs:
           cache-dependency-path: apps/phoenix-key/package-lock.json
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          # Retain the Windows reference compiler until the native regression is resolved.
+          toolchain: '1.99.1'
       - run: npm ci
       - name: Run Phoenix Key Rust tests
         env:

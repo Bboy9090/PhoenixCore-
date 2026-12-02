@@ -1,3 +1,6 @@
+#[cfg(test)]
+#[path = "../src/boot_workspace.rs"]
+mod boot_workspace;
 #[path = "../src/windows_recovery.rs"]
 mod windows_recovery;
 #[path = "../src/windows_recovery_guard.rs"]

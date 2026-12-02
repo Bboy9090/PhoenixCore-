@@ -40,7 +40,9 @@ def local_data_dir(app_slug: str) -> Path:
     elif os_name == "macos":
         base = Path.home() / "Library" / "Application Support"
     else:
-        base = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share")))
+        base = Path(
+            os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))
+        )
     d = base / "BobbysNextWaveApps" / app_slug
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -75,7 +77,15 @@ def _run_ps_json(ps_script: str, timeout: int = 12) -> Tuple[bool, Any, Optional
     if current_os() != "windows":
         return False, None, "Windows PowerShell probe invoked on non-Windows host"
     ok, out, err = _run_cmd(
-        ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+        [
+            "powershell",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            ps_script,
+        ],
         timeout=timeout,
     )
     if not ok:
@@ -98,7 +108,7 @@ def sha256_file(path: str | Path) -> str:
 
 def get_system_overview() -> Dict[str, Any]:
     os_name = current_os()
-    mem_gb = round(psutil.virtual_memory().total / (1024 ** 3), 2) if psutil else None
+    mem_gb = round(psutil.virtual_memory().total / (1024**3), 2) if psutil else None
     mem_pct = psutil.virtual_memory().percent if psutil else None
     cpu_pct = psutil.cpu_percent(interval=0.1) if psutil else None
     disk = shutil.disk_usage(Path.home())
@@ -114,8 +124,8 @@ def get_system_overview() -> Dict[str, Any]:
         "cpu_percent": cpu_pct,
         "memory_total_gb": mem_gb,
         "memory_percent": mem_pct,
-        "disk_total_gb": round(disk.total / (1024 ** 3), 2),
-        "disk_free_gb": round(disk.free / (1024 ** 3), 2),
+        "disk_total_gb": round(disk.total / (1024**3), 2),
+        "disk_free_gb": round(disk.free / (1024**3), 2),
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "exclusive_capabilities": {
             "windows": [
@@ -152,33 +162,74 @@ def scan_usb_hardware() -> Dict[str, Any]:
             "| Select-Object -First 60 Name,DeviceID,Manufacturer,Status,PNPClass | ConvertTo-Json -Compress"
         )
         if not ok:
-            return {"ok": False, "os": "windows", "backend": "Win32_PnPEntity / WMI", "error": err, "devices": None}
+            return {
+                "ok": False,
+                "os": "windows",
+                "backend": "Win32_PnPEntity / WMI",
+                "error": err,
+                "devices": None,
+            }
         items = data if isinstance(data, list) else ([data] if data else [])
         parsed = []
         for it in items:
             did = str(it.get("DeviceID") or "")
             vid = did.split("VID_")[1][:4] if "VID_" in did else None
             pid = did.split("PID_")[1][:4] if "PID_" in did else None
-            parsed.append({
-                "name": it.get("Name"),
-                "vid": vid,
-                "pid": pid,
-                "manufacturer": it.get("Manufacturer"),
-                "status": it.get("Status"),
-                "class": it.get("PNPClass"),
-                "device_id": did,
-            })
-        return {"ok": True, "evidence_status": "REAL — LIVE HOST", "os": "windows", "backend": "Win32_PnPEntity / WMI", "error": None, "devices": parsed}
+            parsed.append(
+                {
+                    "name": it.get("Name"),
+                    "vid": vid,
+                    "pid": pid,
+                    "manufacturer": it.get("Manufacturer"),
+                    "status": it.get("Status"),
+                    "class": it.get("PNPClass"),
+                    "device_id": did,
+                }
+            )
+        return {
+            "ok": True,
+            "evidence_status": "REAL — LIVE HOST",
+            "os": "windows",
+            "backend": "Win32_PnPEntity / WMI",
+            "error": None,
+            "devices": parsed,
+        }
 
     if os_name == "macos":
-        ok, out, err = _run_cmd(["system_profiler", "SPUSBDataType", "-json"], timeout=10)
-        return {"ok": ok, "os": "macos", "backend": "IOKit / system_profiler", "error": err, "raw": out[:4000] if ok else None, "devices": None}
+        ok, out, err = _run_cmd(
+            ["system_profiler", "SPUSBDataType", "-json"], timeout=10
+        )
+        return {
+            "ok": ok,
+            "os": "macos",
+            "backend": "IOKit / system_profiler",
+            "error": err,
+            "raw": out[:4000] if ok else None,
+            "devices": None,
+        }
 
     ok, out, err = _run_cmd(["lsusb"], timeout=8)
     if not ok:
-        return {"ok": False, "os": "linux", "backend": "lsusb", "error": err, "devices": None}
-    devs = [{"name": line, "vid": None, "pid": None, "status": "PRESENT", "class": "USB"} for line in out.splitlines() if line.strip()]
-    return {"ok": True, "evidence_status": "REAL — LIVE HOST", "os": "linux", "backend": "lsusb", "error": None, "devices": devs}
+        return {
+            "ok": False,
+            "os": "linux",
+            "backend": "lsusb",
+            "error": err,
+            "devices": None,
+        }
+    devs = [
+        {"name": line, "vid": None, "pid": None, "status": "PRESENT", "class": "USB"}
+        for line in out.splitlines()
+        if line.strip()
+    ]
+    return {
+        "ok": True,
+        "evidence_status": "REAL — LIVE HOST",
+        "os": "linux",
+        "backend": "lsusb",
+        "error": None,
+        "devices": devs,
+    }
 
 
 def scan_physical_disks() -> Dict[str, Any]:
@@ -191,17 +242,34 @@ def scan_physical_disks() -> Dict[str, Any]:
             "Get-CimInstance Win32_LogicalDisk | Select-Object DeviceID,VolumeName,FileSystem,Size,FreeSpace,DriveType | ConvertTo-Json -Compress"
         )
         if not ok1 and not ok2:
-            return {"ok": False, "os": "windows", "backend": "WMI DiskDrive", "error": f"{err1}; {err2}", "disks": None, "volumes": None}
-        dlist = (disks if isinstance(disks, list) else ([disks] if disks else [])) if ok1 else []
-        vlist = (vols if isinstance(vols, list) else ([vols] if vols else [])) if ok2 else []
+            return {
+                "ok": False,
+                "os": "windows",
+                "backend": "WMI DiskDrive",
+                "error": f"{err1}; {err2}",
+                "disks": None,
+                "volumes": None,
+            }
+        dlist = (
+            (disks if isinstance(disks, list) else ([disks] if disks else []))
+            if ok1
+            else []
+        )
+        vlist = (
+            (vols if isinstance(vols, list) else ([vols] if vols else []))
+            if ok2
+            else []
+        )
         for d in dlist:
             sz = d.get("Size")
-            d["size_gb"] = round(int(sz) / (1024 ** 3), 2) if sz is not None else None
-            d["removable"] = "USB" in str(d.get("InterfaceType") or "").upper() or "Removable" in str(d.get("MediaType") or "")
+            d["size_gb"] = round(int(sz) / (1024**3), 2) if sz is not None else None
+            d["removable"] = "USB" in str(
+                d.get("InterfaceType") or ""
+            ).upper() or "Removable" in str(d.get("MediaType") or "")
         for v in vlist:
             sz, fr = v.get("Size"), v.get("FreeSpace")
-            v["size_gb"] = round(int(sz) / (1024 ** 3), 2) if sz is not None else None
-            v["free_gb"] = round(int(fr) / (1024 ** 3), 2) if fr is not None else None
+            v["size_gb"] = round(int(sz) / (1024**3), 2) if sz is not None else None
+            v["free_gb"] = round(int(fr) / (1024**3), 2) if fr is not None else None
         return {
             "ok": ok1 and ok2,
             "evidence_status": "REAL — LIVE HOST",
@@ -214,16 +282,48 @@ def scan_physical_disks() -> Dict[str, Any]:
 
     if os_name == "macos":
         ok, out, err = _run_cmd(["diskutil", "list"], timeout=8)
-        return {"ok": ok, "os": "macos", "backend": "diskutil", "error": err, "raw": out if ok else None, "disks": None, "volumes": None}
+        return {
+            "ok": ok,
+            "os": "macos",
+            "backend": "diskutil",
+            "error": err,
+            "raw": out if ok else None,
+            "disks": None,
+            "volumes": None,
+        }
 
-    ok, out, err = _run_cmd(["lsblk", "-J", "-o", "NAME,SIZE,TYPE,MOUNTPOINT,MODEL,TRAN"], timeout=8)
+    ok, out, err = _run_cmd(
+        ["lsblk", "-J", "-o", "NAME,SIZE,TYPE,MOUNTPOINT,MODEL,TRAN"], timeout=8
+    )
     if not ok:
-        return {"ok": False, "os": "linux", "backend": "lsblk", "error": err, "disks": None, "volumes": None}
+        return {
+            "ok": False,
+            "os": "linux",
+            "backend": "lsblk",
+            "error": err,
+            "disks": None,
+            "volumes": None,
+        }
     try:
         parsed = json.loads(out)
-        return {"ok": True, "evidence_status": "REAL — LIVE HOST", "os": "linux", "backend": "lsblk", "error": None, "disks": parsed.get("blockdevices", []), "volumes": []}
+        return {
+            "ok": True,
+            "evidence_status": "REAL — LIVE HOST",
+            "os": "linux",
+            "backend": "lsblk",
+            "error": None,
+            "disks": parsed.get("blockdevices", []),
+            "volumes": [],
+        }
     except Exception as exc:
-        return {"ok": False, "os": "linux", "backend": "lsblk", "error": f"JSON parse error: {exc}", "disks": None, "volumes": None}
+        return {
+            "ok": False,
+            "os": "linux",
+            "backend": "lsblk",
+            "error": f"JSON parse error: {exc}",
+            "disks": None,
+            "volumes": None,
+        }
 
 
 def scan_security_telemetry() -> Dict[str, Any]:
@@ -235,24 +335,40 @@ def scan_security_telemetry() -> Dict[str, Any]:
         for p in psutil.process_iter(["pid", "name", "cpu_percent", "memory_percent"]):
             try:
                 info = p.info
-                procs.append({
-                    "pid": info["pid"],
-                    "name": info["name"],
-                    "cpu": round(info["cpu_percent"], 1) if info.get("cpu_percent") is not None else None,
-                    "mem": round(info["memory_percent"], 2) if info.get("memory_percent") is not None else None,
-                })
+                procs.append(
+                    {
+                        "pid": info["pid"],
+                        "name": info["name"],
+                        "cpu": (
+                            round(info["cpu_percent"], 1)
+                            if info.get("cpu_percent") is not None
+                            else None
+                        ),
+                        "mem": (
+                            round(info["memory_percent"], 2)
+                            if info.get("memory_percent") is not None
+                            else None
+                        ),
+                    }
+                )
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
-        procs.sort(key=lambda x: (x["mem"] if x["mem"] is not None else -1), reverse=True)
+        procs.sort(
+            key=lambda x: (x["mem"] if x["mem"] is not None else -1), reverse=True
+        )
         procs = procs[:25]
         try:
             for c in psutil.net_connections(kind="inet")[:25]:
-                conns.append({
-                    "laddr": f"{c.laddr.ip}:{c.laddr.port}" if c.laddr else None,
-                    "raddr": f"{c.raddr.ip}:{c.raddr.port}" if c.raddr else "LISTEN",
-                    "status": c.status,
-                    "pid": c.pid,
-                })
+                conns.append(
+                    {
+                        "laddr": f"{c.laddr.ip}:{c.laddr.port}" if c.laddr else None,
+                        "raddr": (
+                            f"{c.raddr.ip}:{c.raddr.port}" if c.raddr else "LISTEN"
+                        ),
+                        "status": c.status,
+                        "pid": c.pid,
+                    }
+                )
         except Exception as exc:
             errors.append(f"net_connections: {exc}")
     else:
@@ -282,8 +398,20 @@ def scan_security_telemetry() -> Dict[str, Any]:
             "backend": "Windows Defender + HKCU Run Keys + WinEvent Log",
             "errors": errors,
             "defender": defender if (ok_d and isinstance(defender, dict)) else None,
-            "startup_items": (run_keys if isinstance(run_keys, list) else ([run_keys] if run_keys else [])) if ok_r else None,
-            "recent_events": (events if isinstance(events, list) else ([events] if events else [])) if ok_e else None,
+            "startup_items": (
+                (
+                    run_keys
+                    if isinstance(run_keys, list)
+                    else ([run_keys] if run_keys else [])
+                )
+                if ok_r
+                else None
+            ),
+            "recent_events": (
+                (events if isinstance(events, list) else ([events] if events else []))
+                if ok_e
+                else None
+            ),
             "top_processes": procs,
             "network_connections": conns,
         }
@@ -292,12 +420,31 @@ def scan_security_telemetry() -> Dict[str, Any]:
         ok_s, sip, err_s = _run_cmd(["csrutil", "status"])
         if not ok_s:
             errors.append(f"csrutil: {err_s}")
-        return {"ok": len(errors) == 0, "os": "macos", "backend": "SIP / psutil", "errors": errors, "sip_status": sip if ok_s else None, "top_processes": procs, "network_connections": conns}
+        return {
+            "ok": len(errors) == 0,
+            "os": "macos",
+            "backend": "SIP / psutil",
+            "errors": errors,
+            "sip_status": sip if ok_s else None,
+            "top_processes": procs,
+            "network_connections": conns,
+        }
 
-    ok_u, units, err_u = _run_cmd(["systemctl", "list-units", "--type=service", "--state=running", "--no-pager"], timeout=6)
+    ok_u, units, err_u = _run_cmd(
+        ["systemctl", "list-units", "--type=service", "--state=running", "--no-pager"],
+        timeout=6,
+    )
     if not ok_u:
         errors.append(f"systemctl: {err_u}")
-    return {"ok": len(errors) == 0, "os": "linux", "backend": "systemd / psutil", "errors": errors, "running_services": units.splitlines()[:15] if ok_u else None, "top_processes": procs, "network_connections": conns}
+    return {
+        "ok": len(errors) == 0,
+        "os": "linux",
+        "backend": "systemd / psutil",
+        "errors": errors,
+        "running_services": units.splitlines()[:15] if ok_u else None,
+        "top_processes": procs,
+        "network_connections": conns,
+    }
 
 
 def scan_storage_exclusive() -> Dict[str, Any]:
@@ -335,7 +482,13 @@ def scan_storage_exclusive() -> Dict[str, Any]:
         }
     if os_name == "macos":
         icloud = Path.home() / "Library" / "Mobile Documents" / "com~apple~CloudDocs"
-        return {"ok": True, "evidence_status": "REAL — LIVE HOST", "os": "macos", "backend": "APFS / iCloud", "icloud_present": icloud.exists()}
+        return {
+            "ok": True,
+            "evidence_status": "REAL — LIVE HOST",
+            "os": "macos",
+            "backend": "APFS / iCloud",
+            "icloud_present": icloud.exists(),
+        }
     return {
         "ok": True,
         "evidence_status": "REAL — LIVE HOST",
@@ -353,16 +506,51 @@ def scan_audio_endpoints() -> Dict[str, Any]:
             "Get-CimInstance Win32_SoundDevice | Select-Object Name,Manufacturer,Status,ProductName | ConvertTo-Json -Compress"
         )
         if not ok:
-            return {"ok": False, "os": "windows", "backend": "Win32_SoundDevice", "error": err, "devices": None}
+            return {
+                "ok": False,
+                "os": "windows",
+                "backend": "Win32_SoundDevice",
+                "error": err,
+                "devices": None,
+            }
         dlist = devs if isinstance(devs, list) else ([devs] if devs else [])
-        return {"ok": True, "evidence_status": "REAL — LIVE HOST", "os": "windows", "backend": "WASAPI / Win32_SoundDevice", "error": None, "devices": dlist}
+        return {
+            "ok": True,
+            "evidence_status": "REAL — LIVE HOST",
+            "os": "windows",
+            "backend": "WASAPI / Win32_SoundDevice",
+            "error": None,
+            "devices": dlist,
+        }
     if os_name == "macos":
         ok, out, err = _run_cmd(["system_profiler", "SPAudioDataType"])
-        return {"ok": ok, "os": "macos", "backend": "CoreAudio", "error": err, "raw": out[:3000] if ok else None, "devices": None}
+        return {
+            "ok": ok,
+            "os": "macos",
+            "backend": "CoreAudio",
+            "error": err,
+            "raw": out[:3000] if ok else None,
+            "devices": None,
+        }
     ok, out, err = _run_cmd(["pactl", "list", "short", "sinks"])
     if not ok:
-        return {"ok": False, "os": "linux", "backend": "PipeWire / PulseAudio", "error": err, "devices": None}
-    return {"ok": True, "evidence_status": "REAL — LIVE HOST", "os": "linux", "backend": "PipeWire / PulseAudio", "error": None, "devices": [{"name": ln, "status": "PRESENT"} for ln in out.splitlines() if ln.strip()]}
+        return {
+            "ok": False,
+            "os": "linux",
+            "backend": "PipeWire / PulseAudio",
+            "error": err,
+            "devices": None,
+        }
+    return {
+        "ok": True,
+        "evidence_status": "REAL — LIVE HOST",
+        "os": "linux",
+        "backend": "PipeWire / PulseAudio",
+        "error": None,
+        "devices": [
+            {"name": ln, "status": "PRESENT"} for ln in out.splitlines() if ln.strip()
+        ],
+    }
 
 
 def scan_virtualization_status() -> Dict[str, Any]:
@@ -379,14 +567,22 @@ def scan_virtualization_status() -> Dict[str, Any]:
             "os": "windows",
             "backend": "Windows Hypervisor Platform (WHPX) / Hyper-V / WSL2",
             "error": err,
-            "hypervisor_present": hv.get("HypervisorPresent") if (ok and isinstance(hv, dict)) else None,
+            "hypervisor_present": (
+                hv.get("HypervisorPresent") if (ok and isinstance(hv, dict)) else None
+            ),
             "wsl_installed": wsl is not None,
             "qemu_path": qemu,
             "host_model": hv.get("Model") if (ok and isinstance(hv, dict)) else None,
         }
     if os_name == "macos":
         ok, hvf, err = _run_cmd(["sysctl", "-n", "kern.hv_support"])
-        return {"ok": ok, "os": "macos", "backend": "Hypervisor.framework", "error": err, "hypervisor_present": (hvf == "1") if ok else None}
+        return {
+            "ok": ok,
+            "os": "macos",
+            "backend": "Hypervisor.framework",
+            "error": err,
+            "hypervisor_present": (hvf == "1") if ok else None,
+        }
     return {
         "ok": True,
         "evidence_status": "REAL — LIVE HOST",
@@ -410,14 +606,18 @@ def verify_file_evidence(file_path: str) -> Dict[str, Any]:
         "path": str(p.resolve()),
         "size_bytes": st.st_size,
         "sha256": sha256_file(p),
-        "modified_utc": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+        "modified_utc": datetime.fromtimestamp(
+            st.st_mtime, tz=timezone.utc
+        ).isoformat(),
     }
     if current_os() == "windows":
         safe_path = str(p.resolve()).replace("'", "''")
         ok, sig, err = _run_ps_json(
             f"Get-AuthenticodeSignature -LiteralPath '{safe_path}' | Select-Object Status,StatusMessage,@{{N='Signer';E={{$_.SignerCertificate.Subject}}}} | ConvertTo-Json -Compress"
         )
-        info["os_signature_check"] = sig if (ok and isinstance(sig, dict)) else {"error": err}
+        info["os_signature_check"] = (
+            sig if (ok and isinstance(sig, dict)) else {"error": err}
+        )
         info["signature_engine"] = "Windows Authenticode"
     elif current_os() == "macos":
         ok, out, err = _run_cmd(["codesign", "-dv", str(p)])
@@ -432,7 +632,9 @@ def verify_file_evidence(file_path: str) -> Dict[str, Any]:
 
 def get_clipboard_text() -> Dict[str, Any]:
     if current_os() == "windows":
-        ok, out, err = _run_cmd(["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"])
+        ok, out, err = _run_cmd(
+            ["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"]
+        )
     elif current_os() == "macos":
         ok, out, err = _run_cmd(["pbpaste"])
     else:

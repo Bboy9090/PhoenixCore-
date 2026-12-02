@@ -4,6 +4,14 @@ Phoenix Core is a cross-platform mobile hardware diagnostics, USB descriptor tel
 
 ---
 
+## Release and ownership boundaries
+
+The current launch classification is **integrated prototype**, not a production-certified release. PhoenixCore does not own the kernel or claim that native boot, drivers, or hardware write paths have been independently qualified. A successful frontend render is not hardware validation. A commit title such as `v1.0.0-PROD` is not production proof.
+
+The capabilities below describe the intended or implemented workbenches; platform and physical-device claims require their own retained test and artifact receipts. No ownership, activation, credential, or anti-theft bypass is authorized. Physical media writes require explicit target authorization and verification. See [Product Boundaries](docs/PRODUCT_BOUNDARIES.md) and [Launch Claims Matrix](docs/LAUNCH_CLAIMS_MATRIX.json) for the governing evidence and unresolved blockers.
+
+---
+
 ## 🚀 Primary Workbenches & Modules
 
 - **[`bobbys-workshop/`](bobbys-workshop/)**: **BobFWTools Studio (Bobby's Workshop)** — Native macOS Universal 2 (`arm64` + `x86_64`) SwiftUI/AppKit Studio + cross-platform Tauri v2/Rust desktop suite powered by `bootforgeusb`.
