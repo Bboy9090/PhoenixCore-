@@ -54,3 +54,15 @@ class TestMacOSCrossPlatformSafety(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestVarFoldersTraversal(unittest.TestCase):
+    def test_var_folders_traversal_is_blocked(self):
+        from writer_safety_contract import find_suspicious_path_segment
+
+        self.assertIsNotNone(find_suspicious_path_segment("/var/folders/../log/x.json"))
+        self.assertIsNotNone(
+            find_suspicious_path_segment("/private/var/folders/ab/../../db/x.json")
+        )
+        self.assertIsNotNone(find_suspicious_path_segment("/var/log/x.json"))
+        self.assertIsNone(find_suspicious_path_segment("/var/folders/ab/cd/T/x.json"))

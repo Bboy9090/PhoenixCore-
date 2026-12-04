@@ -44,13 +44,17 @@ def _sha256_str(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def find_suspicious_path_segment(path_str: str) -> str | None:
+def find_suspicious_path_segment(path_str: str):
     """
     Returns the matched suspicious system path segment if blocked, or None.
     Allows macOS per-user $TMPDIR under /var/folders/ and /private/var/folders/
     while keeping system /var/* paths (e.g. /var/log, /var/db, /var/run) blocked.
+    Paths containing '..' segments are rejected outright so the /var/folders
+    exception cannot be used to traverse into blocked system folders.
     """
     p_norm = str(path_str).strip().lower().replace("\\", "/")
+    if ".." in p_norm.split("/"):
+        return ".."
     is_macos_user_tmpdir = p_norm.startswith("/var/folders/") or p_norm.startswith(
         "/private/var/folders/"
     )

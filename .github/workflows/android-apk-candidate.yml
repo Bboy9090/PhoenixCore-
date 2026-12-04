@@ -32,19 +32,33 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      # Cache Gradle dependencies between runs so a cold build does not re-fetch
+      # every POM from Maven Central (run 46853351036 failed on HTTP 429).
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - run: npm ci
       - run: npm run build
       - name: Prepare guarded Android coordinator shell
         run: |
-          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npm install --no-save @capacitor/core@7.6.11 @capacitor/cli@7.6.11 @capacitor/android@7.6.11
           printf '%s\n' '{ "appId": "com.bobbysworkshop.phoenixcore", "appName": "PhoenixCore Mobile", "webDir": "dist" }' > capacitor.config.json
           npx cap add android
           npx cap sync android
       - name: Assemble PhoenixCore Mobile APK
+        env:
+          # Gradle's own repository retry with longer backoff for transient 429/5xx.
+          GRADLE_OPTS: -Dorg.gradle.internal.repository.max.retries=6 -Dorg.gradle.internal.repository.initial.backoff=2000
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          # Bounded retry for rate-limited dependency resolution; same sources each attempt.
+          for attempt in 1 2 3; do
+            ./gradlew assembleDebug --stacktrace && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            echo "assembleDebug attempt $attempt failed; retrying after $((attempt * 60))s"
+            sleep $((attempt * 60))
+          done
           test -s app/build/outputs/apk/debug/app-debug.apk
           sha256sum app/build/outputs/apk/debug/app-debug.apk > app/build/outputs/apk/debug/APK-SHA256.txt
       - uses: actions/upload-artifact@v4
