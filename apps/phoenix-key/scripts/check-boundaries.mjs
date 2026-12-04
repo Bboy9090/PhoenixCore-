@@ -1,3 +1,4 @@
+import "./model-search.test.mjs";
 import { readFileSync } from "node:fs";
 
 const normalizeNewlines = (value) => value.replace(/\r\n/g, "\n");

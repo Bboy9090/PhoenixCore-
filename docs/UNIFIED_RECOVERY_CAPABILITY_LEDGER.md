@@ -79,3 +79,6 @@ U10–U13 and U22–U25: 83 exact target models from OCLP 2.5.1 (f40057a5292f480
 
 ## Flagship interface candidate
 Independent theme tokens (Obsidian, Arctic, Titanium), responsive recovery workspace, keyboard command palette for navigation only, native profile availability guard and reduced-motion support. No new physical operation enabled. In-browser preview remains non-executing. Requires actual browser/desktop keyboard, contrast, scaling and interaction qualification; FPS and latency are design targets only.
+
+## 2026-12-04 BootMatch model discovery candidate
+Search the pinned model catalog by exact identifier, descriptive name, CPU or stock graphics. Display matching counts and require a fresh exact selection after changing the filter. Eight deterministic fixture assertions added to the existing boundary-check entrypoint. Catalog data is not observed target hardware. No new native command, disk write, boot certification, or security setting change. Fresh CI and native usability qualification required.
