@@ -10,7 +10,9 @@ import writer_safety_contract
 
 
 class TestMacOSCrossPlatformSafety(unittest.TestCase):
-    def test_find_suspicious_path_allows_macos_user_tmpdir_but_blocks_system_paths(self):
+    def test_find_suspicious_path_allows_macos_user_tmpdir_but_blocks_system_paths(
+        self,
+    ):
         self.assertIsNone(
             writer_safety_contract.find_suspicious_path_segment(
                 "/var/folders/d0/t46gxvp110g3rp88kgdppkkr0000gn/T/export.json"
@@ -38,7 +40,9 @@ class TestMacOSCrossPlatformSafety(unittest.TestCase):
         self.assertEqual("E:\\", usb_creator.get_drive_root("E:\\"))
         self.assertEqual("C:\\", usb_creator.get_drive_root("c:/Users/test"))
 
-    def test_validate_export_safety_allows_temp_export_against_windows_target_drive(self):
+    def test_validate_export_safety_allows_temp_export_against_windows_target_drive(
+        self,
+    ):
         with tempfile.TemporaryDirectory() as tmpdir:
             export_path = Path(tmpdir) / "audit.json"
             usb_creator.validate_export_safety(
