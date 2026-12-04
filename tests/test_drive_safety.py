@@ -159,6 +159,7 @@ class TestDriveSafety(unittest.TestCase):
     @patch("ctypes.byref", lambda x: x)
     @patch("usb_creator.get_removable_drives")
     @patch("os.environ", {"SystemDrive": "C:"})
+    @patch("ctypes.windll", MagicMock(), create=True)
     def test_windows_system_boot_drive(
         self,
         mock_get_removable,
@@ -205,6 +206,7 @@ class TestDriveSafety(unittest.TestCase):
     @patch("ctypes.byref", lambda x: x)
     @patch("usb_creator.get_removable_drives")
     @patch("os.environ", {"SystemDrive": "C:"})
+    @patch("ctypes.windll", MagicMock(), create=True)
     def test_windows_eligible_removable_drive(
         self,
         mock_get_removable,
@@ -255,6 +257,7 @@ class TestDriveSafety(unittest.TestCase):
     @patch("ctypes.byref", lambda x: x)
     @patch("usb_creator.get_removable_drives")
     @patch("os.environ", {"SystemDrive": "C:"})
+    @patch("ctypes.windll", MagicMock(), create=True)
     def test_windows_large_blocked_removable_drive(
         self,
         mock_get_removable,
@@ -309,6 +312,7 @@ class TestDriveSafety(unittest.TestCase):
     @patch("ctypes.byref", lambda x: x)
     @patch("usb_creator.get_removable_drives")
     @patch("os.environ", {"SystemDrive": "C:"})
+    @patch("ctypes.windll", MagicMock(), create=True)
     def test_windows_small_blocked_drive(
         self,
         mock_get_removable,

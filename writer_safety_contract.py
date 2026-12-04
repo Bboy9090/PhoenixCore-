@@ -44,6 +44,37 @@ def _sha256_str(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def find_suspicious_path_segment(path_str: str):
+    """
+    Returns the matched suspicious system path segment if blocked, or None.
+    Allows macOS per-user $TMPDIR under /var/folders/ and /private/var/folders/
+    while keeping system /var/* paths (e.g. /var/log, /var/db, /var/run) blocked.
+    Paths containing '..' segments are rejected outright so the /var/folders
+    exception cannot be used to traverse into blocked system folders.
+    """
+    p_norm = str(path_str).strip().lower().replace("\\", "/")
+    if ".." in p_norm.split("/"):
+        return ".."
+    is_macos_user_tmpdir = p_norm.startswith("/var/folders/") or p_norm.startswith(
+        "/private/var/folders/"
+    )
+    for suspicious in [
+        "sys32",
+        "system32",
+        "windows",
+        "/etc",
+        "/bin",
+        "/sbin",
+        "/var",
+        "/usr",
+    ]:
+        if suspicious in p_norm:
+            if suspicious == "/var" and is_macos_user_tmpdir:
+                continue
+            return suspicious
+    return None
+
+
 def _canonical_json(obj) -> str:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"))
 
@@ -670,20 +701,11 @@ def validate_writer_contract_export_path(
             "Raw device style or UNC network paths are blocked for export."
         )
 
-    for suspicious in [
-        "sys32",
-        "system32",
-        "windows",
-        "/etc",
-        "/bin",
-        "/sbin",
-        "/var",
-        "/usr",
-    ]:
-        if suspicious in p_str.replace("\\", "/"):
-            raise ValueError(
-                f"Suspicious path detected: exporting to {suspicious} folders is blocked."
-            )
+    suspicious = find_suspicious_path_segment(p_str)
+    if suspicious is not None:
+        raise ValueError(
+            f"Suspicious path detected: exporting to {suspicious} folders is blocked."
+        )
 
     p = Path(output_path).resolve()
 
@@ -720,7 +742,7 @@ def validate_writer_contract_export_path(
         from usb_creator import get_drive_root
 
         td_root = get_drive_root(target_drive)
-        exp_root = get_drive_root(p)
+        exp_root = get_drive_root(output_path)
         if (
             td_root
             and exp_root
@@ -931,20 +953,11 @@ def validate_writer_contract_ledger_path(ledger_path: str, target_drive: str = N
             "Raw device style or UNC network paths are blocked for ledger."
         )
 
-    for suspicious in [
-        "sys32",
-        "system32",
-        "windows",
-        "/etc",
-        "/bin",
-        "/sbin",
-        "/var",
-        "/usr",
-    ]:
-        if suspicious in p_str.replace("\\", "/"):
-            raise ValueError(
-                f"Suspicious path detected: ledger path in {suspicious} folders is blocked."
-            )
+    suspicious = find_suspicious_path_segment(p_str)
+    if suspicious is not None:
+        raise ValueError(
+            f"Suspicious path detected: ledger path in {suspicious} folders is blocked."
+        )
 
     # Check target drive root prior to Path.resolve() if passed
     if target_drive:
@@ -996,7 +1009,7 @@ def append_writer_contract_ledger_record(record: dict, ledger_path: str) -> dict
             from pathlib import Path
 
             td_root = get_drive_root(target_drive)
-            ledger_root = get_drive_root(Path(ledger_path).resolve())
+            ledger_root = get_drive_root(ledger_path)
             if (
                 td_root
                 and ledger_root
