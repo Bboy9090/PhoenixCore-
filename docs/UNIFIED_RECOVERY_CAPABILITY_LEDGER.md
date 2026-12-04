@@ -82,3 +82,6 @@ Independent theme tokens (Obsidian, Arctic, Titanium), responsive recovery works
 
 ## 2026-12-04 BootMatch model discovery candidate
 Search the pinned model catalog by exact identifier, descriptive name, CPU or stock graphics. Display matching counts and require a fresh exact selection after changing the filter. Eight deterministic fixture assertions added to the existing boundary-check entrypoint. Catalog data is not observed target hardware. No new native command, disk write, boot certification, or security setting change. Fresh CI and native usability qualification required.
+
+## 2026-12-04 Boot Readiness Passport candidate
+Serializes actual completed read-only header inspections with client observation timestamp, counts for observed/missing/other statuses, and explicit unsigned/non-certified/no-repair flags. User can view and copy JSON; clipboard failure offers manual copy. Clears result on path or role change. No filesystem write or new native command. Local path disclosure is explicit. Eight regression assertions in existing boundary check. Native clipboard usability and fresh CI unverified.

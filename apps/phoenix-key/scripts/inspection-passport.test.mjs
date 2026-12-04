@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+import { inspectionPassport } from "../src/inspection-passport.mjs";
+const sample={kind:"windows-esp",root:"/fixture",observations:[{relative_path:"EFI/a",status:"header_observed",bytes:512,detail:"fixture"},{relative_path:"EFI/b",status:"missing",bytes:null,detail:"missing"},{relative_path:"EFI/c",status:"unreadable_or_unrecognized",bytes:7,detail:"bad"},{relative_path:"EFI/d",status:"future_status",bytes:null,detail:"unknown"}],bootability_proven:false,executable:false};
+const date="2026-12-04T00:00:00.000Z";
+const p=inspectionPassport(sample,date);
+assert.deepEqual(p.summary,{header_observed:1,missing:1,other:2});
+assert.deepEqual(JSON.parse(JSON.stringify(p)).inspection,sample);
+assert.equal(p.observed_at,date);
+assert.equal(p.signed,false);
+assert.equal(p.bootability_proven,false);
+assert.equal(p.repair_authorized,false);
+assert.deepEqual(inspectionPassport({...sample,observations:[]},date).summary,{header_observed:0,missing:0,other:0});
+assert.equal(inspectionPassport({...sample,bootability_proven:true},date).bootability_proven,false);
+console.log("Boot inspection passport: 8 assertions passed.");
