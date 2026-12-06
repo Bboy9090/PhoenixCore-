@@ -200,32 +200,33 @@ class TestUSBCreator(unittest.TestCase):
         self.assertFalse(Path(simulated_dir).exists())
 
     @patch("sys.platform", "win32")
-    @patch("ctypes.windll.kernel32.GetLogicalDrives")
-    @patch("ctypes.windll.kernel32.GetDriveTypeW")
-    @patch("ctypes.windll.kernel32.GetDiskFreeSpaceExW")
-    @patch("ctypes.windll.kernel32.GetVolumeInformationW")
-    def test_get_removable_drives_windows(
-        self, mock_vol_info, mock_free_space, mock_drive_type, mock_drives_mask, *args
-    ):
-        """Verify Windows logical drive search parses DRIVE_REMOVABLE disks correctly."""
-        # Mock bitmask for drives: bit 3 set = Drive D:\
-        mock_drives_mask.return_value = 8
-
-        # DRIVE_REMOVABLE = 2
-        mock_drive_type.return_value = 2
-
-        # Mock successful free space check
-        mock_free_space.side_effect = lambda path, free, total, free_avail: True
-
-        # Mock volume name
-        mock_vol_info.side_effect = lambda path, buf, size, *args: setattr(
-            buf, "value", "SanDiskRescue"
+    @patch("device_scanner._run_command")
+    def test_get_removable_drives_windows(self, mock_run_command):
+        """Verify Windows v2 scanner JSON parses removable USB drives correctly."""
+        mock_run_command.return_value = (
+            0,
+            json.dumps(
+                [
+                    {
+                        "DeviceID": "\\\\.\\PHYSICALDRIVE1",
+                        "Model": "SanDiskRescue",
+                        "SerialNumber": "SN123456",
+                        "Size": 32000000000,
+                        "MediaType": "Removable Media",
+                        "InterfaceType": "USB",
+                        "Partitions": 1,
+                        "Status": "OK",
+                        "Caption": "SanDiskRescue",
+                    }
+                ]
+            ),
+            "",
         )
 
-        drives = usb_creator.get_removable_drives()
+        drives = usb_creator.get_removable_drives(quiet=True)
 
         self.assertEqual(1, len(drives))
-        self.assertEqual("D:\\", drives[0]["drive"])
+        self.assertEqual("\\\\.\\PHYSICALDRIVE1", drives[0]["drive"])
         self.assertEqual("SanDiskRescue", drives[0]["label"])
         self.assertEqual("Removable", drives[0]["type"])
 
