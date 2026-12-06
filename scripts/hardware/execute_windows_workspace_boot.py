@@ -43,17 +43,23 @@ def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(plan, dict) or plan.get("schema") != PLAN_SCHEMA:
         raise WorkspaceBootExecutionError("A supported workspace boot plan is required")
     if plan.get("execution_authorized") is not False:
-        raise WorkspaceBootExecutionError("Read-only planning receipt has unexpected execution state")
+        raise WorkspaceBootExecutionError(
+            "Read-only planning receipt has unexpected execution state"
+        )
     if plan.get("physical_writes_authorized") is not False:
         raise WorkspaceBootExecutionError("Physical writes must remain unauthorized")
     binding = plan.get("binding")
     if not isinstance(binding, dict):
         raise WorkspaceBootExecutionError("Boot plan binding is missing")
     expected_plan_sha = plan.get("plan_sha256")
-    if not isinstance(expected_plan_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_plan_sha):
+    if not isinstance(expected_plan_sha, str) or not re.fullmatch(
+        r"[0-9a-f]{64}", expected_plan_sha
+    ):
         raise WorkspaceBootExecutionError("Boot plan SHA-256 is missing or invalid")
     if _sha256(binding) != expected_plan_sha:
-        raise WorkspaceBootExecutionError("Boot plan binding no longer matches its SHA-256")
+        raise WorkspaceBootExecutionError(
+            "Boot plan binding no longer matches its SHA-256"
+        )
     facts = binding.get("volume_facts")
     if not isinstance(facts, dict):
         raise WorkspaceBootExecutionError("Bound VHD facts are missing")
@@ -63,8 +69,13 @@ def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
         raise WorkspaceBootExecutionError("Host boot/system volumes are forbidden")
     if facts.get("partition_style") != "GPT":
         raise WorkspaceBootExecutionError("Only GPT VHDX execution is supported")
-    if facts.get("esp_filesystem") != "FAT32" or facts.get("windows_filesystem") != "NTFS":
-        raise WorkspaceBootExecutionError("Expected FAT32 ESP and NTFS Windows partitions")
+    if (
+        facts.get("esp_filesystem") != "FAT32"
+        or facts.get("windows_filesystem") != "NTFS"
+    ):
+        raise WorkspaceBootExecutionError(
+            "Expected FAT32 ESP and NTFS Windows partitions"
+        )
     image_path = Path(str(facts.get("image_path", ""))).absolute()
     if image_path.suffix.lower() != ".vhdx" or not image_path.is_file():
         raise WorkspaceBootExecutionError("Bound VHDX path is invalid or missing")
@@ -76,14 +87,20 @@ def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
     return binding
 
 
-def build_bcdboot_command(windows_root: Path, esp_root: Path, resolver: Callable[[str], str] = system_tool_path) -> list[str]:
+def build_bcdboot_command(
+    windows_root: Path,
+    esp_root: Path,
+    resolver: Callable[[str], str] = system_tool_path,
+) -> list[str]:
     windows_root = windows_root.absolute()
     esp_root = esp_root.absolute()
     if not windows_root.is_dir() or not esp_root.is_dir():
         raise WorkspaceBootExecutionError("Both leased VHD volume roots must exist")
     system32 = windows_root / "Windows" / "System32"
     if not system32.is_dir():
-        raise WorkspaceBootExecutionError("Leased Windows volume does not contain Windows/System32")
+        raise WorkspaceBootExecutionError(
+            "Leased Windows volume does not contain Windows/System32"
+        )
     if windows_root.anchor == esp_root.anchor and windows_root == esp_root:
         raise WorkspaceBootExecutionError("ESP and Windows roots must be distinct")
     tool = resolver("bcdboot")
@@ -99,7 +116,9 @@ def verify_boot_artifacts(esp_root: Path) -> dict[str, Any]:
     hashes: dict[str, str] = {}
     for path in required:
         if not path.is_file() or path.stat().st_size <= 0:
-            raise WorkspaceBootExecutionError(f"Required UEFI boot artifact missing: {path.name}")
+            raise WorkspaceBootExecutionError(
+                f"Required UEFI boot artifact missing: {path.name}"
+            )
         relative = path.relative_to(esp_root).as_posix()
         hashes[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
     return {"artifact_sha256": hashes, "verified": True}
@@ -120,7 +139,8 @@ def execute_boot_files(
     result = runner(command, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise WorkspaceBootExecutionError(
-            "BCDBoot failed: " + (result.stderr or result.stdout or f"exit {result.returncode}").strip()
+            "BCDBoot failed: "
+            + (result.stderr or result.stdout or f"exit {result.returncode}").strip()
         )
     verification = verify_boot_artifacts(esp_root)
     receipt = {

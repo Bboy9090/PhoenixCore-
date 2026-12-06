@@ -32,7 +32,9 @@ class DisposableVhdPlanTests(unittest.TestCase):
     def test_invalid_esp_sizes_fail_closed(self):
         for value in (True, 1, 50 * 1024**2, 2 * 1024**3):
             with self.assertRaises(module.DisposableVhdPlanError):
-                module.plan_disposable_vhd(self.workspace, 16 * 1024**3, esp_size_bytes=value)
+                module.plan_disposable_vhd(
+                    self.workspace, 16 * 1024**3, esp_size_bytes=value
+                )
 
     def test_missing_workspace_rejected(self):
         with self.assertRaises(module.DisposableVhdPlanError):

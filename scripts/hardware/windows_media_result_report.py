@@ -118,7 +118,10 @@ def build_result_report(
     if vm_boot_certificate is not None:
         if not isinstance(vm_boot_certificate, dict):
             failures.append("vm_boot_certificate: malformed certificate")
-        elif vm_boot_certificate.get("schema") != "arcwyre.windows_workspace_boot_certificate.v1":
+        elif (
+            vm_boot_certificate.get("schema")
+            != "arcwyre.windows_workspace_boot_certificate.v1"
+        ):
             failures.append("vm_boot_certificate: unsupported certificate schema")
         else:
             expected = vm_boot_certificate.get("certificate_sha256")
@@ -127,22 +130,34 @@ def build_result_report(
             actual = hashlib.sha256(
                 json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
             ).hexdigest()
-            if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+            if not isinstance(expected, str) or not re.fullmatch(
+                r"[0-9a-f]{64}", expected
+            ):
                 failures.append("vm_boot_certificate: invalid certificate SHA-256")
             elif actual != expected:
-                failures.append("vm_boot_certificate: certificate contents do not match SHA-256")
+                failures.append(
+                    "vm_boot_certificate: certificate contents do not match SHA-256"
+                )
             elif vm_boot_certificate.get("scope") != "isolated-vhdx-vm-only":
                 failures.append("vm_boot_certificate: unsupported certification scope")
             elif vm_boot_certificate.get("boot_proven") is not True:
                 failures.append("vm_boot_certificate: isolated VM boot is not proven")
             elif vm_boot_certificate.get("physical_disk_write_performed") is not False:
-                failures.append("vm_boot_certificate: physical disk write claim is forbidden")
+                failures.append(
+                    "vm_boot_certificate: physical disk write claim is forbidden"
+                )
             elif vm_boot_certificate.get("host_nvram_updates") is not False:
-                failures.append("vm_boot_certificate: host NVRAM update claim is forbidden")
+                failures.append(
+                    "vm_boot_certificate: host NVRAM update claim is forbidden"
+                )
             elif vm_boot_certificate.get("portable_hardware_boot_proven") is not False:
-                failures.append("vm_boot_certificate: portable hardware boot cannot be inferred")
+                failures.append(
+                    "vm_boot_certificate: portable hardware boot cannot be inferred"
+                )
             elif vm_boot_certificate.get("windows_to_go_ready") is not False:
-                failures.append("vm_boot_certificate: Windows To Go readiness cannot be inferred")
+                failures.append(
+                    "vm_boot_certificate: Windows To Go readiness cannot be inferred"
+                )
             else:
                 vm_boot_proven = True
 
@@ -158,11 +173,17 @@ def build_result_report(
     if not sections and failure is None and not vm_boot_proven:
         failures.append("operation: no valid assessment supplied")
     if failures:
-        next_step = "Resolve the reported failures; preserve partial output for inspection."
+        next_step = (
+            "Resolve the reported failures; preserve partial output for inspection."
+        )
     elif vm_boot_proven:
-        next_step = "Isolated VM boot is proven; physical hardware boot remains unverified."
+        next_step = (
+            "Isolated VM boot is proven; physical hardware boot remains unverified."
+        )
     else:
-        next_step = "Review the media preparation plan; a real boot test is still required."
+        next_step = (
+            "Review the media preparation plan; a real boot test is still required."
+        )
     lines = ["Windows media operation report"]
     if reported_bytes is not None:
         lines.append(f"Reported staging file readback: {reported_bytes} bytes.")

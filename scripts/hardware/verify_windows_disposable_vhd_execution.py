@@ -33,8 +33,13 @@ def verify_execution(plan: dict[str, Any], observed: dict[str, Any]) -> dict[str
         raise DisposableVhdExecutionError("Disposable VHD plan SHA-256 invalid")
     if _digest(binding) != expected:
         raise DisposableVhdExecutionError("Disposable VHD plan binding changed")
-    if plan.get("execution_authorized") is not False or plan.get("physical_writes_authorized") is not False:
-        raise DisposableVhdExecutionError("Planner must not authorize physical execution")
+    if (
+        plan.get("execution_authorized") is not False
+        or plan.get("physical_writes_authorized") is not False
+    ):
+        raise DisposableVhdExecutionError(
+            "Planner must not authorize physical execution"
+        )
     if not isinstance(observed, dict):
         raise DisposableVhdExecutionError("Native execution observation required")
     required = {
@@ -57,9 +62,15 @@ def verify_execution(plan: dict[str, Any], observed: dict[str, Any]) -> dict[str
         raise DisposableVhdExecutionError("Observed VHDX is missing")
     if vhd_path.stat().st_size <= 0:
         raise DisposableVhdExecutionError("Observed VHDX is empty")
-    if type(observed.get("esp_partition_number")) is not int or observed["esp_partition_number"] <= 0:
+    if (
+        type(observed.get("esp_partition_number")) is not int
+        or observed["esp_partition_number"] <= 0
+    ):
         raise DisposableVhdExecutionError("Observed ESP partition index invalid")
-    if type(observed.get("windows_partition_number")) is not int or observed["windows_partition_number"] <= 0:
+    if (
+        type(observed.get("windows_partition_number")) is not int
+        or observed["windows_partition_number"] <= 0
+    ):
         raise DisposableVhdExecutionError("Observed Windows partition index invalid")
     if observed["esp_partition_number"] == observed["windows_partition_number"]:
         raise DisposableVhdExecutionError("Observed partitions must be distinct")

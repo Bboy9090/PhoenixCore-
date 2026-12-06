@@ -99,7 +99,9 @@ class WorkspaceBootExecutionTests(unittest.TestCase):
                     self.plan,
                     self.win,
                     self.esp,
-                    runner=lambda *args, **kwargs: self.fail("runner should not be called"),
+                    runner=lambda *args, **kwargs: self.fail(
+                        "runner should not be called"
+                    ),
                     resolver=lambda name: "/native/bcdboot.exe",
                 )
 

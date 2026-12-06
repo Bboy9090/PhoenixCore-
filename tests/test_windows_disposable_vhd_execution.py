@@ -58,7 +58,12 @@ class DisposableVhdExecutionTests(unittest.TestCase):
         self.assertEqual(64, len(receipt["receipt_sha256"]))
 
     def test_physical_or_system_claims_are_rejected(self):
-        for field, value in (("bus_type", "USB"), ("is_boot", True), ("is_system", True), ("physical_disk_write_performed", True)):
+        for field, value in (
+            ("bus_type", "USB"),
+            ("is_boot", True),
+            ("is_system", True),
+            ("physical_disk_write_performed", True),
+        ):
             bad = dict(self.observed, **{field: value})
             with self.assertRaises(module.DisposableVhdExecutionError):
                 module.verify_execution(self.plan, bad)

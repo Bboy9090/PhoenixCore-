@@ -34,7 +34,9 @@ def verify_plan(plan: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
         raise VmBootCertificationError("VM boot plan SHA-256 is missing or invalid")
     if _digest(binding) != expected:
-        raise VmBootCertificationError("VM boot plan binding no longer matches its SHA-256")
+        raise VmBootCertificationError(
+            "VM boot plan binding no longer matches its SHA-256"
+        )
     if plan.get("execution_authorized") is not False:
         raise VmBootCertificationError("Planner must not pre-authorize execution")
     if plan.get("boot_proven") is not False:
@@ -48,7 +50,9 @@ def verify_plan(plan: dict[str, Any]) -> dict[str, Any]:
     return binding
 
 
-def certify_vm_boot(plan: dict[str, Any], observation: dict[str, Any]) -> dict[str, Any]:
+def certify_vm_boot(
+    plan: dict[str, Any], observation: dict[str, Any]
+) -> dict[str, Any]:
     binding = verify_plan(plan)
     if not isinstance(observation, dict):
         raise VmBootCertificationError("Observed VM boot evidence is required")
@@ -65,7 +69,9 @@ def certify_vm_boot(plan: dict[str, Any], observation: dict[str, Any]) -> dict[s
             raise VmBootCertificationError(f"Observed VM boot evidence failed: {field}")
     evidence_id = observation.get("evidence_id")
     if not isinstance(evidence_id, str) or not evidence_id.strip():
-        raise VmBootCertificationError("Observed VM boot evidence requires a stable evidence ID")
+        raise VmBootCertificationError(
+            "Observed VM boot evidence requires a stable evidence ID"
+        )
     harness = observation.get("harness")
     if not isinstance(harness, str) or not harness.strip():
         raise VmBootCertificationError("VM boot harness identity is required")

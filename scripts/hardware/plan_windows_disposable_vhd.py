@@ -26,7 +26,9 @@ def _digest(payload: dict[str, Any]) -> str:
     ).hexdigest()
 
 
-def plan_disposable_vhd(workspace: Path, size_bytes: int, *, esp_size_bytes: int = 260 * 1024 * 1024) -> dict[str, Any]:
+def plan_disposable_vhd(
+    workspace: Path, size_bytes: int, *, esp_size_bytes: int = 260 * 1024 * 1024
+) -> dict[str, Any]:
     workspace = workspace.absolute()
     if not workspace.is_dir():
         raise DisposableVhdPlanError("Verified workspace directory is required")
@@ -34,7 +36,10 @@ def plan_disposable_vhd(workspace: Path, size_bytes: int, *, esp_size_bytes: int
         raise DisposableVhdPlanError("Workspace path is invalid")
     if type(size_bytes) is not int or size_bytes < 8 * 1024 * 1024 * 1024:
         raise DisposableVhdPlanError("Disposable VHDX must be at least 8 GiB")
-    if type(esp_size_bytes) is not int or not 100 * 1024 * 1024 <= esp_size_bytes <= 1024 * 1024 * 1024:
+    if (
+        type(esp_size_bytes) is not int
+        or not 100 * 1024 * 1024 <= esp_size_bytes <= 1024 * 1024 * 1024
+    ):
         raise DisposableVhdPlanError("ESP size is outside the supported safety range")
     if esp_size_bytes >= size_bytes:
         raise DisposableVhdPlanError("ESP cannot consume the VHDX")
