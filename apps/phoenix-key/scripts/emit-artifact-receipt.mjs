@@ -114,7 +114,7 @@ const receipt = {
   },
   dependency_boundary: {
     libbootforge_repository: "Bboy9090/Bootforge-usb",
-    libbootforge_commit: "7b4b4dded69945df78b50933f052046a093d8a89",
+    libbootforge_commit: "4e571cb372567a9e5df1f4ead787e20ac460185a",
     tauri_major: 1
   },
   artifacts,

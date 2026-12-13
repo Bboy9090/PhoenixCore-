@@ -11,6 +11,7 @@ mod recovery_diagnostics;
 mod recovery_evidence_bundle;
 mod recovery_hardware_campaign;
 mod final_recovery_preflight;
+mod image_inspector;
 mod recovery_session;
 mod restore_preflight;
 mod rollback_destination;
@@ -2021,6 +2022,17 @@ fn execute_media_write(
 
 
 #[tauri::command]
+fn inspect_image_artifact(
+    file_path: String,
+) -> Result<image_inspector::ImageInspectionReceipt, String> {
+    let trimmed = file_path.trim();
+    if trimmed.is_empty() {
+        return Err("image file path is required".to_string());
+    }
+    image_inspector::inspect_image_artifact(Path::new(trimmed))
+}
+
+#[tauri::command]
 fn boot_workspace_catalog() -> Result<serde_json::Value, String> {
     let facts=boot_workspace::model_facts()?;
     Ok(serde_json::json!({"models": boot_workspace::MODELS, "version": boot_workspace::OCLP_VERSION, "revision": boot_workspace::OCLP_REVISION, "facts": facts}))
@@ -2046,6 +2058,7 @@ fn main() {
     #[cfg(feature = "store-safe")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         distribution_profile,
+        inspect_image_artifact,
         analyze_windows_recovery_source,
         plan_windows_recovery_source,
         verify_windows_recovery_source_identity
@@ -2054,6 +2067,7 @@ fn main() {
     #[cfg(not(feature = "store-safe"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         distribution_profile,
+        inspect_image_artifact,
         boot_workspace_catalog,
         plan_opencore_target,
         inspect_boot_workspace,
