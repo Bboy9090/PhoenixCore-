@@ -41,8 +41,8 @@ def _human_size(size_bytes):
 
 
 def _build_device_record(**kwargs):
-    warnings = kwargs.get("warnings") or []
-    block_reasons = kwargs.get("block_reasons") or []
+    warnings = list(kwargs.get("warnings") or [])
+    block_reasons = list(kwargs.get("block_reasons") or [])
 
     is_fixed = kwargs.get("is_fixed", False)
     is_system = kwargs.get("is_system", False)
@@ -153,6 +153,14 @@ WINDOWS_PS_SCRIPT = (
 )
 
 
+def _coerce_bool(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes")
+    return bool(value)
+
+
 def parse_windows_scan_output(raw_json):
     devices = []
     if not raw_json or not raw_json.strip():
@@ -173,6 +181,10 @@ def parse_windows_scan_output(raw_json):
         model = (item.get("Model") or "").strip() or None
         interface = (item.get("InterfaceType") or "").strip()
         media_type = (item.get("MediaType") or "").strip().lower()
+        is_system = _coerce_bool(item.get("IsSystem", False)) or _coerce_bool(
+            item.get("IsBoot", False)
+        )
+        is_read_only = _coerce_bool(item.get("IsReadOnly", False))
 
         is_removable = (
             interface in ("USB", "SD", "1394")
@@ -187,6 +199,9 @@ def parse_windows_scan_output(raw_json):
             "\\\\.\\PhysicalDrive", ""
         )
         stable_id = f"win32_disk{disk_number}_{serial}" if serial else None
+        block_reasons = []
+        if is_read_only:
+            block_reasons.append("Drive is read-only / write-protected.")
 
         devices.append(
             _build_device_record(
@@ -198,10 +213,11 @@ def parse_windows_scan_output(raw_json):
                 is_removable=is_removable,
                 is_external=is_removable,
                 is_fixed=is_fixed,
-                is_system=False,
+                is_system=is_system,
                 bus_protocol=interface or None,
                 platform="win32",
                 detection_source="powershell_win32_diskdrive",
+                block_reasons=block_reasons,
             )
         )
 
@@ -244,21 +260,169 @@ def parse_macos_disk_info(plist_bytes):
         return {}
 
 
-def build_macos_device_from_info(disk_id, info):
+def _has_macos_system_mount(mountpoints):
+    for mp in mountpoints or []:
+        if not mp:
+            continue
+        norm = str(mp).strip()
+        if norm == "/" or norm.startswith("/System/Volumes/"):
+            return True
+    return False
+
+
+def _parse_macos_disk_mounts_and_system(plist_bytes):
+    import plistlib
+
+    mounts_by_disk = {}
+    system_disks = set()
+    try:
+        data = plistlib.loads(plist_bytes)
+    except Exception:
+        return mounts_by_disk, system_disks
+
+    entries = data.get("AllDisksAndPartitions") or []
+    part_to_whole = {}
+    container_to_whole = {}
+
+    for entry in entries:
+        whole_id = entry.get("DeviceIdentifier")
+        if not whole_id:
+            continue
+        mounts_by_disk.setdefault(whole_id, [])
+        if entry.get("MountPoint"):
+            mounts_by_disk[whole_id].append(entry["MountPoint"])
+        for part in entry.get("Partitions") or []:
+            part_id = part.get("DeviceIdentifier")
+            if part_id:
+                part_to_whole[part_id] = whole_id
+            if part.get("MountPoint"):
+                mounts_by_disk[whole_id].append(part["MountPoint"])
+        for store in entry.get("APFSPhysicalStores") or []:
+            store_id = store.get("DeviceIdentifier")
+            if store_id and store_id in part_to_whole:
+                container_to_whole[whole_id] = part_to_whole[store_id]
+
+    for entry in entries:
+        whole_id = entry.get("DeviceIdentifier")
+        if not whole_id:
+            continue
+        backing_id = container_to_whole.get(whole_id, whole_id)
+        mounts_by_disk.setdefault(backing_id, [])
+        for vol in entry.get("APFSVolumes") or []:
+            if vol.get("MountPoint"):
+                mounts_by_disk[backing_id].append(vol["MountPoint"])
+            for snap in vol.get("MountedSnapshots") or []:
+                if snap.get("SnapshotMountPoint"):
+                    mounts_by_disk[backing_id].append(snap["SnapshotMountPoint"])
+
+    for disk_id, mounts in list(mounts_by_disk.items()):
+        deduped = sorted(set(m for m in mounts if m))
+        mounts_by_disk[disk_id] = deduped
+        if _has_macos_system_mount(deduped):
+            system_disks.add(disk_id)
+
+    return mounts_by_disk, system_disks
+
+
+def _extract_usb_serial_map(node, inherited_serial=None):
+    mapping = {}
+    if isinstance(node, list):
+        for item in node:
+            mapping.update(_extract_usb_serial_map(item, inherited_serial))
+        return mapping
+    if not isinstance(node, dict):
+        return mapping
+
+    raw_serial = (node.get("serial_num") or "").strip()
+    if raw_serial and set(raw_serial) == {"0"}:
+        raw_serial = ""
+    current_serial = raw_serial or inherited_serial
+
+    bsd_name = (node.get("bsd_name") or "").strip()
+    if bsd_name and current_serial:
+        mapping[bsd_name] = current_serial
+
+    for media in node.get("Media") or []:
+        if isinstance(media, dict):
+            media_bsd = (media.get("bsd_name") or "").strip()
+            if media_bsd and current_serial:
+                mapping[media_bsd] = current_serial
+
+    for value in node.values():
+        if isinstance(value, (dict, list)):
+            mapping.update(_extract_usb_serial_map(value, current_serial))
+    return mapping
+
+
+def _query_macos_usb_serial_map():
+    code, stdout, _ = _run_command(
+        ["system_profiler", "SPUSBDataType", "-json"], timeout=5
+    )
+    if code != 0 or not stdout.strip():
+        return {}
+    try:
+        payload = json.loads(stdout)
+    except (json.JSONDecodeError, ValueError):
+        return {}
+    return _extract_usb_serial_map(payload)
+
+
+def build_macos_device_from_info(
+    disk_id,
+    info,
+    *,
+    is_system_override=False,
+    mountpoints=None,
+    hardware_serial=None,
+):
     is_removable = info.get("Removable", False) or info.get("RemovableMedia", False)
     is_external = info.get("External", False)
     is_internal = info.get("Internal", False)
-    is_system = info.get("SystemImage", False)
+    is_virtual = (
+        str(info.get("VirtualOrPhysical") or "").strip().lower() == "virtual"
+    )
+    writable_media = info.get("WritableMedia")
+    writable = info.get("Writable")
+    is_read_only = (writable_media is False) or (writable is False)
+
+    all_mounts = list(mountpoints or [])
+    if info.get("MountPoint"):
+        all_mounts.append(info["MountPoint"])
+
+    is_system = bool(
+        info.get("SystemImage", False)
+        or is_system_override
+        or _has_macos_system_mount(all_mounts)
+    )
     size_bytes = info.get("TotalSize", 0) or info.get("Size", 0)
     media_name = info.get("MediaName") or ""
     volume_name = info.get("VolumeName") or ""
     filesystem = info.get("FilesystemType") or info.get("Content") or None
     bus_protocol = info.get("BusProtocol") or info.get("Protocol") or None
-    serial = info.get("IORegistryEntryName") or None
+
+    serial = (
+        str(hardware_serial).strip()
+        if hardware_serial and str(hardware_serial).strip()
+        else str(info.get("SerialNumber") or "").strip() or None
+    )
+    disk_uuid = str(info.get("DiskUUID") or info.get("MediaUUID") or "").strip() or None
     device_node = info.get("DeviceNode") or f"/dev/{disk_id}"
 
     display_name = media_name or volume_name or disk_id
-    stable_id = f"darwin_{disk_id}_{serial}" if serial else None
+    if serial:
+        stable_id = f"darwin_serial_{serial}"
+    elif disk_uuid:
+        stable_id = f"darwin_uuid_{disk_uuid}"
+    else:
+        stable_id = None
+
+    block_reasons = []
+    if is_virtual:
+        block_reasons.append(
+            "Drive is a virtual disk image, not physical removable media."
+        )
+    if is_read_only:
+        block_reasons.append("Drive is read-only / write-protected.")
 
     return _build_device_record(
         drive_path=device_node,
@@ -275,27 +439,34 @@ def build_macos_device_from_info(disk_id, info):
         bus_protocol=bus_protocol,
         platform="darwin",
         detection_source="diskutil_plist",
+        block_reasons=block_reasons,
     )
 
 
 def scan_macos():
+    mounts_by_disk = {}
+    system_disks = set()
+    all_code, all_bytes, all_stderr = _run_command_bytes(
+        ["diskutil", "list", "-plist"],
+        timeout=10,
+    )
+    if all_code == 0:
+        mounts_by_disk, system_disks = _parse_macos_disk_mounts_and_system(all_bytes)
+
     code, stdout_bytes, stderr = _run_command_bytes(
         ["diskutil", "list", "-plist", "external", "physical"],
         timeout=10,
     )
     if code != 0:
-        code2, stdout_bytes2, stderr2 = _run_command_bytes(
-            ["diskutil", "list", "-plist"],
-            timeout=10,
-        )
-        if code2 != 0:
-            return [], [f"diskutil list failed (code {code2}): {stderr2}"]
-        stdout_bytes = stdout_bytes2
+        if all_code != 0:
+            return [], [f"diskutil list failed (code {all_code}): {all_stderr}"]
+        stdout_bytes = all_bytes
 
     disk_ids = parse_macos_disk_list(stdout_bytes)
     if not disk_ids:
         return [], []
 
+    usb_serials = _query_macos_usb_serial_map()
     devices = []
     scan_warnings = []
     for disk_id in disk_ids:
@@ -312,7 +483,13 @@ def scan_macos():
             scan_warnings.append(f"Failed to parse plist for {disk_id}")
             continue
 
-        device = build_macos_device_from_info(disk_id, info)
+        device = build_macos_device_from_info(
+            disk_id,
+            info,
+            is_system_override=(disk_id in system_disks),
+            mountpoints=mounts_by_disk.get(disk_id),
+            hardware_serial=usb_serials.get(disk_id),
+        )
         devices.append(device)
 
     return devices, scan_warnings
@@ -424,7 +601,14 @@ def scan_linux_sysblock():
 
 def scan_linux_lsblk_fallback():
     code, stdout, stderr = _run_command(
-        ["lsblk", "-J", "-o", "NAME,SIZE,RM,LABEL,FSTYPE,MOUNTPOINT"], timeout=10
+        [
+            "lsblk",
+            "-J",
+            "-b",
+            "-o",
+            "NAME,SIZE,RM,RO,TRAN,SERIAL,LABEL,FSTYPE,MOUNTPOINT",
+        ],
+        timeout=10,
     )
     if code != 0:
         return [], [f"lsblk fallback failed (code {code}): {stderr}"]
@@ -442,22 +626,36 @@ def scan_linux_lsblk_fallback():
 
         rm = blk.get("rm")
         is_removable = rm in ("1", 1, True, "true")
+        ro = blk.get("ro")
+        is_read_only = ro in ("1", 1, True, "true")
+        try:
+            size_bytes = int(blk.get("size") or 0)
+        except (TypeError, ValueError):
+            size_bytes = 0
+        serial = (blk.get("serial") or "").strip() or None
+        bus_protocol = (blk.get("tran") or "").strip() or None
+        stable_id = f"linux_{name}_{serial}" if serial else None
+        block_reasons = []
+        if is_read_only:
+            block_reasons.append("Drive is read-only / write-protected.")
 
         devices.append(
             _build_device_record(
                 drive_path=f"/dev/{name}",
                 display_name=name,
-                stable_id=None,
-                serial=None,
-                size_bytes=0,
+                stable_id=stable_id,
+                serial=serial,
+                size_bytes=size_bytes,
                 filesystem=blk.get("fstype"),
                 volume_label=blk.get("label"),
                 is_removable=is_removable,
                 is_external=is_removable,
                 is_fixed=not is_removable,
                 is_system=blk.get("mountpoint") == "/",
+                bus_protocol=bus_protocol,
                 platform="linux",
                 detection_source="lsblk_fallback",
+                block_reasons=block_reasons,
             )
         )
 

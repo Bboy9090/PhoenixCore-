@@ -605,6 +605,117 @@ def _build_windows_physical_drive_safety_payload(drive_path):
     return payload
 
 
+def _build_posix_physical_drive_safety_payload(drive_path):
+    """Build drive safety payload for a macOS or Linux whole-disk path from
+    read-only scanner evidence.
+
+    Never treats a raw device path as a filesystem root or calls disk_usage on it,
+    and fails closed when the scanner cannot prove the target.
+    """
+    requested_path = str(drive_path).strip()
+    is_macos_disk = re.fullmatch(r"/dev/disk\d+", requested_path)
+    is_linux_disk = re.fullmatch(
+        r"/dev/(sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme\d+n\d+|mmcblk\d+)",
+        requested_path,
+    )
+    if not (is_macos_disk or is_linux_disk):
+        return None
+
+    payload = {
+        "schema": "bootforge.drive_safety.v1",
+        "generated_at": utc_now_iso(),
+        "platform": sys.platform,
+        "safe_mode": True,
+        "destructive": False,
+        "operation": "read_only_drive_safety_check",
+        "drive": None,
+        "error": None,
+    }
+
+    scan_result = get_normalized_scan(quiet=True)
+    device = next(
+        (
+            candidate
+            for candidate in scan_result.get("devices", [])
+            if str(candidate.get("drive_path") or "") == requested_path
+        ),
+        None,
+    )
+
+    if device is None:
+        payload["error"] = (
+            "Raw device was not found in trusted POSIX scanner evidence."
+        )
+        return payload
+
+    total_size_gb = float(device.get("size_gb") or 0.0)
+    is_system_drive = bool(device.get("is_system"))
+    is_removable_or_external = bool(
+        device.get("is_removable") or device.get("is_external")
+    )
+    warnings = list(device.get("block_reasons") or [])
+    scanner_warnings = list(device.get("warnings") or [])
+
+    if not is_removable_or_external and not any(
+        "removable" in warning.lower() or "external" in warning.lower()
+        for warning in warnings
+    ):
+        warnings.append(
+            "Drive was not classified as removable or external by the trusted scanner."
+        )
+
+    if is_system_drive and not any("system" in warning.lower() for warning in warnings):
+        warnings.append(
+            "Drive is the system boot volume. Writing is strictly blocked for safety."
+        )
+
+    eligible_for_dry_run = bool(device.get("is_eligible")) and not warnings
+    eligible_for_future_write = eligible_for_dry_run
+    if total_size_gb > 256.0:
+        eligible_for_future_write = False
+        warnings.append(
+            "Large capacity drive detected. Dry-run planning is allowed, but future physical writing remains blocked."
+        )
+
+    if eligible_for_future_write:
+        risk_level = "medium" if total_size_gb > 64.0 else "low"
+    elif eligible_for_dry_run:
+        risk_level = "medium"
+    else:
+        risk_level = "high"
+
+    drive_type = "Unknown"
+    if device.get("is_external"):
+        drive_type = "External"
+    elif device.get("is_removable"):
+        drive_type = "Removable"
+    elif device.get("is_fixed"):
+        drive_type = "Fixed"
+
+    payload["drive"] = {
+        "requested_path": drive_path,
+        "root": requested_path,
+        "label": device.get("volume_label")
+        or device.get("display_name")
+        or "POSIX Physical Drive",
+        "type": drive_type,
+        "filesystem": device.get("filesystem") or "Unknown",
+        "total_size_gb": total_size_gb,
+        "free_size_gb": 0.0,
+        "is_system_drive": is_system_drive,
+        "is_removable_or_external": is_removable_or_external,
+        "eligible_for_dry_run": eligible_for_dry_run,
+        "eligible_for_future_write": eligible_for_future_write,
+        "risk_level": risk_level,
+        "warnings": warnings,
+        "scanner_warnings": scanner_warnings,
+        "confidence": device.get("confidence"),
+        "stable_id": device.get("stable_id"),
+        "detection_source": device.get("detection_source"),
+    }
+    return payload
+
+
 def build_drive_safety_payload(drive_path):
     """
     Builds a clean, machine-readable drive safety and eligibility verification payload.
@@ -618,6 +729,10 @@ def build_drive_safety_payload(drive_path):
         )
         if physical_drive_payload is not None:
             return physical_drive_payload
+    else:
+        posix_drive_payload = _build_posix_physical_drive_safety_payload(drive_path)
+        if posix_drive_payload is not None:
+            return posix_drive_payload
 
     root_path = get_drive_root(drive_path)
 
@@ -2591,10 +2706,21 @@ if __name__ == "__main__":
             RealWriterRequest,
             FileBackedLabWriterAdapter,
             NullDisabledWriterAdapter,
+            validate_lab_fixture_target,
         )
 
-        # Fresh target re-scan immediately before write check
-        # Verify drive characteristics manually or simulate re-scan
+        # Reject raw device paths, symlinks, non-regular targets, and system dirs before mutating contract identity
+        target_errors = validate_lab_fixture_target(args.target_drive, args.image)
+        if target_errors:
+            res = {
+                "schema": "bootforge.real_writer_lab_result.v1",
+                "status": "blocked",
+                "blocked": True,
+                "write_attempted": False,
+                "block_reasons": target_errors,
+            }
+            print(json.dumps(res, indent=2))
+            sys.exit(1)
 
         # Build contract preview with lab mode active
         contract = build_contract_preview_payload(
@@ -2611,6 +2737,20 @@ if __name__ == "__main__":
             contract["device_identity"]["removable"] = True
             contract["device_identity"]["fixed"] = False
             contract["device_identity"]["system_drive"] = False
+
+        image_sha = (
+            contract.get("image_identity", {}).get("sha256")
+            if contract.get("image_identity")
+            else None
+        )
+        if not image_sha and args.image and os.path.isfile(args.image):
+            import hashlib as _hashlib
+
+            _h = _hashlib.sha256()
+            with open(args.image, "rb") as _f:
+                for _blk in iter(lambda: _f.read(65536), b""):
+                    _h.update(_blk)
+            image_sha = _h.hexdigest()
 
         # Ledger path is required
         ledger_path = args.append_writer_contract_ledger
@@ -2655,11 +2795,7 @@ if __name__ == "__main__":
         req = RealWriterRequest(
             target_drive=args.target_drive,
             image_path=args.image,
-            image_sha256=(
-                contract.get("image_identity", {}).get("sha256")
-                if contract.get("image_identity")
-                else None
-            ),
+            image_sha256=image_sha,
             contract_id=contract.get("contract_id"),
             session_id=contract.get("session_id"),
             readiness_gate_id=gate.get("gate_id"),

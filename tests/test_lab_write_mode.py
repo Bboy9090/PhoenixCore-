@@ -196,6 +196,77 @@ class TestLabWriteMode(unittest.TestCase):
         data = json.loads(res.stdout)
         self.assertTrue(data["verification_passed"])
 
+    def test_07_file_backed_lab_writer_rejects_mismatched_sha256(self):
+        from real_writer_interface import FileBackedLabWriterAdapter, RealWriterRequest
+
+        req = RealWriterRequest(
+            target_drive=self.target_path,
+            image_path=self.image_path,
+            image_sha256="0" * 64,
+            lab_mode=True,
+        )
+        res = FileBackedLabWriterAdapter().execute_write(req)
+        self.assertTrue(res.blocked)
+        self.assertFalse(res.verification_passed)
+        self.assertTrue(any("mismatch" in r.lower() for r in res.block_reasons))
+
+    def test_08_file_backed_lab_writer_blocks_raw_system_symlink_dir_and_self_targets(self):
+        from real_writer_interface import FileBackedLabWriterAdapter, RealWriterRequest
+
+        adapter = FileBackedLabWriterAdapter()
+        bad_targets = [
+            "/dev/disk0",
+            r"\\.\PHYSICALDRIVE0",
+            "/etc/phoenix_test.img",
+            self.test_dir,  # directory
+            self.image_path,  # same file as source
+        ]
+        symlink_target = os.path.join(self.test_dir, "link_target.img")
+        real_target = os.path.join(self.test_dir, "real_target.img")
+        with open(real_target, "wb") as f:
+            f.write(b"preserve")
+        os.symlink(real_target, symlink_target)
+        bad_targets.append(symlink_target)
+
+        for target in bad_targets:
+            res = adapter.execute_write(
+                RealWriterRequest(
+                    target_drive=target,
+                    image_path=self.image_path,
+                    lab_mode=True,
+                )
+            )
+            self.assertTrue(res.blocked, f"Expected {target} to be blocked")
+            self.assertFalse(res.write_attempted, f"Expected no write to {target}")
+
+        with open(real_target, "rb") as f:
+            self.assertEqual(f.read(), b"preserve")
+
+    def test_09_cli_lab_write_blocks_raw_device_before_mutating_contract(self):
+        import subprocess
+
+        os.environ["BOOTFORGE_ENABLE_LAB_WRITE"] = "I_ACCEPT_REAL_USB_WRITE_RISK"
+        cmd = [
+            sys.executable,
+            "usb_creator.py",
+            "--lab-write-usb",
+            "--target-drive",
+            "/dev/disk0",
+            "--image",
+            self.image_path,
+            "--append-writer-contract-ledger",
+            self.ledger_path,
+            "--typed-confirmation",
+            "I UNDERSTAND THIS WILL OVERWRITE THE SELECTED USB DRIVE",
+            "--destructive-acknowledgement",
+            "I CONFIRM THIS IS A REMOVABLE TEST USB DRIVE",
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 1)
+        data = json.loads(res.stdout)
+        self.assertTrue(data["blocked"])
+        self.assertFalse(data["write_attempted"])
+
 
 if __name__ == "__main__":
     unittest.main()

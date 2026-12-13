@@ -33,6 +33,7 @@ if (storeSafeStart === -1 || directStart === -1 || directStart <= storeSafeStart
     "scan_bootforge_inventory",
     "inspect_bootforge_file",
     "scan_media_targets",
+    "inspect_macos_media_target",
     "prepare_media_write",
     "execute_media_write",
     "inspect_recovery_target_safety",
