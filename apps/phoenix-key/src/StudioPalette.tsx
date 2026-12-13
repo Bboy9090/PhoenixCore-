@@ -18,7 +18,7 @@ export default function StudioPalette({busy,current,navigate,hardwareAvailable,m
  },[busy]);
  const items:{id:View;label:string;detail:string;allowed:boolean}[]=[
   {id:"overview",label:"Command Center",detail:"All workspaces",allowed:true},
-  {id:"inspection",label:"Boot It Back",detail:"Hardware and image inspection",allowed:hardwareAvailable},
+  {id:"inspection",label:"Boot It Back",detail:"Hardware and image inspection",allowed:true},
   {id:"devices",label:"Device Forge",detail:"Connected device inventory",allowed:hardwareAvailable},
   {id:"media",label:"Media Builder",detail:"Guarded media planning",allowed:mediaAvailable},
   {id:"recovery",label:"Recovery Center",detail:"Backup and recovery evidence",allowed:true},

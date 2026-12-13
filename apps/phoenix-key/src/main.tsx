@@ -303,7 +303,7 @@ function App() {
         <nav aria-label="Primary">
           <p className="nav-section-label">WORKSPACES</p>
           <button aria-current={view === "overview" ? "page" : undefined} className={`nav-item ${view === "overview" ? "active" : ""}`} onClick={() => setView("overview")} disabled={busy}><span>▦</span> Command Center</button>
-          <button aria-current={view === "inspection" ? "page" : undefined} className={`nav-item ${view === "inspection" ? "active" : ""}`} onClick={() => setView("inspection")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}><span>◎</span> Boot It Back</button>
+          <button aria-current={view === "inspection" ? "page" : undefined} className={`nav-item ${view === "inspection" ? "active" : ""}`} onClick={() => setView("inspection")} disabled={busy}><span>◎</span> Boot It Back</button>
           <button className={`nav-item ${view === "devices" ? "active" : ""}`} onClick={() => setView("devices")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}><span>⌁</span> Device Forge</button>
           <button className={`nav-item ${view === "media" ? "active" : ""}`} onClick={() => setView("media")} disabled={busy || (isDesktopRuntime() && distributionProfile?.media_planning !== true)}><span>◇</span> Media Builder</button>
           <button className={`nav-item ${view === "recovery" ? "active" : ""}`} onClick={() => setView("recovery")} disabled={busy}><span>↻</span> Recovery Center</button>
@@ -386,7 +386,7 @@ function App() {
 
 function CommandCenter({ navigate, hardwareAvailable, mediaAvailable }: { navigate: (view: View) => void; hardwareAvailable: boolean; mediaAvailable: boolean }) {
   const stations: { view: View; title: string; label: string; detail: string; icon: string; enabled: boolean }[] = [
-    { view: "inspection", title: "Boot It Back", label: "INSPECT & VERIFY", detail: "USB bus inventory and local image SHA-256 evidence.", icon: "◎", enabled: hardwareAvailable },
+    { view: "inspection", title: "Boot It Back", label: "INSPECT & VERIFY", detail: "USB bus inventory, InspectIt image inspection, and local SHA-256 evidence.", icon: "◎", enabled: true },
     { view: "devices", title: "Device Forge", label: "HARDWARE DISCOVERY", detail: "Identify service devices and inspect actual hardware signals.", icon: "⌁", enabled: hardwareAvailable },
     { view: "media", title: "Media Builder", label: "GUARDED DEPLOYMENT", detail: "Inspect removable media, plan and explicitly authorize qualified writes.", icon: "◇", enabled: mediaAvailable },
     { view: "opencore", title: "OpenCore Studio", label: "TARGET MODEL & EFI", detail: "Select a pinned upstream model and inspect mounted EFI headers.", icon: "◇", enabled: hardwareAvailable },
