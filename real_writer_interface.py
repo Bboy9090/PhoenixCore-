@@ -8,6 +8,7 @@ Defines standard request, result, and adapter interface models for lab-only raw 
 
 import os
 import sys
+import stat
 import uuid
 import hashlib
 from datetime import datetime, timezone
@@ -217,28 +218,71 @@ class LinuxLabWriterAdapter(PlatformWriterAdapter):
         )
 
 
+def validate_lab_fixture_target(
+    target_file: str, image_path: str | None = None
+) -> list[str]:
+    """Validate that a lab-mode file-backed target is a safe regular-file fixture."""
+    reasons: list[str] = []
+    if not target_file or not str(target_file).strip():
+        return ["Target file path is missing."]
+
+    target_norm = str(target_file).strip()
+    if (
+        target_norm.startswith("/dev/")
+        or target_norm.startswith("\\\\.\\")
+        or target_norm.startswith("//./")
+    ):
+        reasons.append(
+            "Target path points to a raw device path; file-backed lab writer accepts regular file fixtures only."
+        )
+    if find_suspicious_path_segment(target_norm):
+        reasons.append("Target path is inside a restricted system directory.")
+    if os.path.islink(target_norm):
+        reasons.append("Target path is a symbolic link and is refused.")
+    elif os.path.lexists(target_norm):
+        st = os.lstat(target_norm)
+        if not stat.S_ISREG(st.st_mode):
+            reasons.append("Target path exists and is not a regular file.")
+
+    if image_path and os.path.realpath(target_norm) == os.path.realpath(image_path):
+        reasons.append("Target path and source image resolve to the same file.")
+
+    return reasons
+
+
 class FileBackedLabWriterAdapter(PlatformWriterAdapter):
     """
     Safe file-backed fallback adapter. Writes raw image byte-for-byte to a target file.
     """
 
     def execute_write(self, request: RealWriterRequest) -> RealWriterResult:
-        if not request.image_path or not os.path.exists(request.image_path):
+        if (
+            not request.image_path
+            or not os.path.isfile(request.image_path)
+            or os.path.islink(request.image_path)
+        ):
             return RealWriterResult(
                 request_id=request.request_id,
                 adapter="FileBackedLabWriterAdapter",
                 blocked=True,
-                block_reasons=["Source image file not found or inaccessible."],
+                block_reasons=[
+                    "Source image file not found, not a regular file, or inaccessible."
+                ],
                 next_required_action="provide_valid_source_image",
             )
 
         target_file = request.target_drive
-        if not target_file:
+        target_errors = validate_lab_fixture_target(target_file, request.image_path)
+        if target_errors:
             return RealWriterResult(
                 request_id=request.request_id,
                 adapter="FileBackedLabWriterAdapter",
+                real_writer_implemented=True,
+                destructive_operations_enabled=False,
+                lab_mode=request.lab_mode,
+                write_attempted=False,
                 blocked=True,
-                block_reasons=["Target file path is missing."],
+                block_reasons=target_errors,
                 next_required_action="provide_valid_target_file",
             )
 
@@ -247,30 +291,73 @@ class FileBackedLabWriterAdapter(PlatformWriterAdapter):
         chunk_size = 1024 * 1024  # 1MB chunks
 
         try:
-            # Read from image, write to target file
             image_size = os.path.getsize(request.image_path)
+            src_hasher = hashlib.sha256()
 
             with open(request.image_path, "rb") as src, open(target_file, "wb") as dst:
                 while True:
                     chunk = src.read(chunk_size)
                     if not chunk:
                         break
+                    src_hasher.update(chunk)
                     dst.write(chunk)
                     bytes_written += len(chunk)
+                dst.flush()
+                os.fsync(dst.fileno())
 
-            # Compute hash of written bytes to verify integrity
-            sha256_hash = hashlib.sha256()
+            source_sha = src_hasher.hexdigest()
+
+            readback_hasher = hashlib.sha256()
+            readback_bytes = 0
             with open(target_file, "rb") as f:
                 for byte_block in iter(lambda: f.read(65536), b""):
-                    sha256_hash.update(byte_block)
-            written_sha = sha256_hash.hexdigest()
+                    readback_hasher.update(byte_block)
+                    readback_bytes += len(byte_block)
+            written_sha = readback_hasher.hexdigest()
 
-            expected_sha = request.image_sha256
-            verification_passed = (
-                (written_sha == expected_sha) if expected_sha else True
+            expected_sha = (
+                str(request.image_sha256).strip().lower()
+                if request.image_sha256
+                else source_sha
             )
+            mismatch_reasons: list[str] = []
+            if bytes_written != image_size or readback_bytes != image_size:
+                mismatch_reasons.append(
+                    f"Written byte count mismatch: expected {image_size}, wrote {bytes_written}, read back {readback_bytes}."
+                )
+            if written_sha != source_sha:
+                mismatch_reasons.append(
+                    f"Readback SHA-256 mismatch against streamed source: expected {source_sha}, got {written_sha}."
+                )
+            if written_sha != expected_sha:
+                mismatch_reasons.append(
+                    f"Readback SHA-256 mismatch against expected digest: expected {expected_sha}, got {written_sha}."
+                )
 
+            verification_passed = len(mismatch_reasons) == 0
             end_time = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+            if not verification_passed:
+                return RealWriterResult(
+                    request_id=request.request_id,
+                    adapter="FileBackedLabWriterAdapter",
+                    real_writer_implemented=True,
+                    destructive_operations_enabled=True,
+                    lab_mode=request.lab_mode,
+                    write_attempted=True,
+                    write_started_at=start_time,
+                    write_completed_at=end_time,
+                    bytes_expected=image_size,
+                    bytes_written=bytes_written,
+                    image_sha256_expected=expected_sha,
+                    verification_sha256=written_sha,
+                    verification_passed=False,
+                    blocked=True,
+                    block_reasons=mismatch_reasons,
+                    real_usb_write_performed=False,
+                    file_backed_lab_write=True,
+                    next_required_action="check_written_output_and_source_hash",
+                )
 
             return RealWriterResult(
                 request_id=request.request_id,
@@ -285,7 +372,7 @@ class FileBackedLabWriterAdapter(PlatformWriterAdapter):
                 bytes_written=bytes_written,
                 image_sha256_expected=expected_sha,
                 verification_sha256=written_sha,
-                verification_passed=verification_passed,
+                verification_passed=True,
                 blocked=False,
                 real_usb_write_performed=False,
                 file_backed_lab_write=True,

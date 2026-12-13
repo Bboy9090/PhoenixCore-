@@ -378,6 +378,74 @@ class TestDriveSafety(unittest.TestCase):
             any("system boot volume" in w for w in payload["drive"]["warnings"])
         )
 
+    @patch("sys.platform", "darwin")
+    @patch("usb_creator.get_normalized_scan")
+    @patch("shutil.disk_usage")
+    def test_macos_whole_disk_resolves_from_scanner_without_disk_usage(
+        self, mock_disk_usage, mock_scan
+    ):
+        mock_scan.return_value = {
+            "devices": [
+                {
+                    "drive_path": "/dev/disk2",
+                    "display_name": "SanDisk USB",
+                    "volume_label": "PHOENIX",
+                    "filesystem": "msdos",
+                    "size_gb": 32.0,
+                    "is_removable": True,
+                    "is_external": True,
+                    "is_fixed": False,
+                    "is_system": False,
+                    "is_eligible": True,
+                    "block_reasons": [],
+                    "warnings": [],
+                    "confidence": "high",
+                    "stable_id": "darwin_serial_SD123",
+                    "detection_source": "diskutil_plist",
+                }
+            ]
+        }
+
+        payload = usb_creator.build_drive_safety_payload("/dev/disk2")
+
+        mock_disk_usage.assert_not_called()
+        self.assertIsNone(payload["error"])
+        self.assertEqual("/dev/disk2", payload["drive"]["root"])
+        self.assertTrue(payload["drive"]["eligible_for_dry_run"])
+        self.assertTrue(payload["drive"]["eligible_for_future_write"])
+
+        mock_image = {
+            "error": None,
+            "image": {"exists": True, "supported": True, "extension": ".iso"},
+        }
+        with patch(
+            "usb_creator.build_image_inspection_payload", return_value=mock_image
+        ):
+            plan = usb_creator.build_write_plan_payload("/dev/disk2", "/tmp/ubuntu.iso")
+        self.assertTrue(plan["eligible"])
+        self.assertFalse(plan["blocked"])
+
+    @patch("sys.platform", "linux")
+    @patch("usb_creator.get_normalized_scan")
+    def test_linux_whole_disk_missing_from_scanner_fails_closed(self, mock_scan):
+        mock_scan.return_value = {"devices": []}
+
+        payload = usb_creator.build_drive_safety_payload("/dev/sdb")
+
+        self.assertIsNone(payload["drive"])
+        self.assertIn("trusted POSIX scanner evidence", payload["error"])
+
+        mock_image = {
+            "error": None,
+            "image": {"exists": True, "supported": True, "extension": ".iso"},
+        }
+        with patch(
+            "usb_creator.build_image_inspection_payload", return_value=mock_image
+        ):
+            plan = usb_creator.build_write_plan_payload("/dev/sdb", "/tmp/debian.iso")
+        self.assertFalse(plan["eligible"])
+        self.assertTrue(plan["blocked"])
+
 
 if __name__ == "__main__":
     unittest.main()

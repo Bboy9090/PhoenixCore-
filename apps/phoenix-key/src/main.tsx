@@ -30,6 +30,8 @@ interface DeviceInfo {
 interface MediaTarget {
   drive_path: string;
   display_name: string;
+  stable_id?: string | null;
+  serial?: string | null;
   size_human: string;
   is_removable: boolean;
   is_external: boolean;
@@ -52,6 +54,7 @@ interface MediaScan {
 interface DistributionProfile {
   schema: string;
   channel: string;
+  host_os?: string;
   store_safe: boolean;
   hardware_scan: boolean;
   media_planning: boolean;
@@ -83,6 +86,7 @@ function App() {
   const [selectedDevice, setSelectedDevice] = useState<number | null>(null);
   const [selectedMedia, setSelectedMedia] = useState<number | null>(null);
   const [imagePath, setImagePath] = useState("");
+  const [driveEvidence, setDriveEvidence] = useState<Record<string, unknown> | null>(null);
   const [plan, setPlan] = useState<Record<string, unknown> | null>(null);
   const [writePreparation, setWritePreparation] = useState<WritePreparation | null>(null);
   const [authorization, setAuthorization] = useState("");
@@ -151,6 +155,7 @@ function App() {
       return;
     }
     setBusy(true);
+    setDriveEvidence(null);
     setPlan(null);
     setWritePreparation(null);
     setWriteReceipt(null);
@@ -164,6 +169,33 @@ function App() {
       setMedia([]);
       setSelectedMedia(null);
       setMessage(`Media scan failed: ${String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function inspectDriveEvidence() {
+    if (!activeMedia || !isDesktopRuntime()) return;
+    const hostOs = distributionProfile?.host_os;
+    const cmd =
+      hostOs === "macos"
+        ? "inspect_macos_media_target"
+        : hostOs === "linux"
+          ? "inspect_linux_media_target"
+          : null;
+    if (!cmd) return;
+    setBusy(true);
+    setDriveEvidence(null);
+    setMessage("Capturing read-only whole-disk evidence…");
+    try {
+      const result = await invoke<Record<string, unknown>>(cmd, {
+        targetDrive: activeMedia.drive_path,
+      });
+      setDriveEvidence(result);
+      setMessage("Read-only whole-disk evidence captured. No bytes were written.");
+    } catch (error) {
+      setDriveEvidence(null);
+      setMessage(`Drive evidence inspection failed: ${String(error)}`);
     } finally {
       setBusy(false);
     }
@@ -194,7 +226,11 @@ function App() {
 
   async function prepareWrite() {
     if (distributionProfile?.physical_media_write !== true) {
-      setMessage("Physical media writing is disabled in this store-safe distribution.");
+      setMessage(
+        distributionProfile?.store_safe
+          ? "Physical media writing is disabled in this store-safe distribution."
+          : "Physical media writing is currently qualified only on Windows; macOS/Linux remain read-only inspection and dry-run planning.",
+      );
       return;
     }
     if (!activeMedia || !imagePath.trim()) return;
@@ -220,7 +256,11 @@ function App() {
 
   async function executeWrite() {
     if (distributionProfile?.physical_media_write !== true) {
-      setMessage("Physical media writing is disabled in this store-safe distribution.");
+      setMessage(
+        distributionProfile?.store_safe
+          ? "Physical media writing is disabled in this store-safe distribution."
+          : "Physical media writing is currently qualified only on Windows; macOS/Linux remain read-only inspection and dry-run planning.",
+      );
       return;
     }
     if (!activeMedia || !writePreparation || !destructiveAcknowledgement) return;
@@ -331,9 +371,9 @@ function App() {
             <div className="metric-grid"><Metric label="Targets" value={media.length.toString()} detail="storage devices inspected" /><Metric label="Eligible" value={media.filter((item) => item.is_eligible).length.toString()} detail="removable, non-system targets" /><Metric label="Write mode" value="GUARDED" detail="safe external devices only" accent /></div>
             <div className="content-grid">
               <Inventory title="Media targets" count={media.length} empty="Connect a removable USB drive, then scan media targets.">
-                {media.map((item, index) => <button className={`item-row ${selectedMedia === index ? "selected" : ""}`} key={item.drive_path} onClick={() => { setSelectedMedia(index); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); }}><span className="device-orb">M</span><span><strong>{item.display_name}</strong><small>{item.drive_path} · {item.size_human}</small></span><b className={item.is_eligible ? "good" : "blocked"}>{item.is_eligible ? "Eligible" : "Blocked"}</b></button>)}
+                {media.map((item, index) => <button className={`item-row ${selectedMedia === index ? "selected" : ""}`} key={item.drive_path} onClick={() => { setSelectedMedia(index); setDriveEvidence(null); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); }}><span className="device-orb">M</span><span><strong>{item.display_name}</strong><small>{item.drive_path} · {item.size_human}</small></span><b className={item.is_eligible ? "good" : "blocked"}>{item.is_eligible ? "Eligible" : "Blocked"}</b></button>)}
               </Inventory>
-              <section className="details panel"><PanelHeading eyebrow="BUILD CONTRACT" title="Verified media writer" />{activeMedia ? <div className="detail-body"><dl><Detail label="Target" value={activeMedia.drive_path} /><Detail label="Capacity" value={activeMedia.size_human} /><Detail label="Confidence" value={activeMedia.confidence} /><Detail label="Protocol" value={activeMedia.bus_protocol || "Unknown"} /></dl>{activeMedia.block_reasons.length > 0 && <div className="warning-box"><strong>Target blocked</strong>{activeMedia.block_reasons.map(reason => <p key={reason}>{reason}</p>)}</div>}<label className="path-field"><span>Image path</span><input value={imagePath} onChange={(event) => { setImagePath(event.target.value); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); }} placeholder="C:\\images\\phoenix.iso" /></label><button className="plan-button" onClick={buildPlan} disabled={busy || !activeMedia.is_eligible || !imagePath.trim()}>Generate Dry-Run Plan</button>{plan && <><pre className="plan-output">{JSON.stringify(plan, null, 2)}</pre><button className="prepare-button" onClick={prepareWrite} disabled={busy || distributionProfile?.physical_media_write !== true}>Prepare Safe-Device Write</button></>}{writePreparation && <div className="write-gate"><strong>Permanent erasure warning</strong><p>Phoenix Key will overwrite {writePreparation.target}. Identity: {writePreparation.target_identity_sha256}</p><code>{writePreparation.authorization_phrase}</code><label className="path-field"><span>Type the exact authorization phrase</span><input value={authorization} onChange={(event) => setAuthorization(event.target.value)} /></label><label className="acknowledgement"><input type="checkbox" checked={destructiveAcknowledgement} onChange={(event) => setDestructiveAcknowledgement(event.target.checked)} /><span>I confirm this is the selected removable test device and understand all existing data will be destroyed.</span></label><button className="write-button" onClick={executeWrite} disabled={busy || distributionProfile?.physical_media_write !== true || authorization !== writePreparation.authorization_phrase || !destructiveAcknowledgement}>Erase, Write and Verify</button></div>}{writeReceipt && <pre className="receipt-output">{JSON.stringify(writeReceipt, null, 2)}</pre>}</div> : <Empty text="Select a scanned removable target to prepare a verified media write." />}</section>
+              <section className="details panel"><PanelHeading eyebrow="BUILD CONTRACT" title="Verified media writer" />{activeMedia ? <div className="detail-body"><dl><Detail label="Target" value={activeMedia.drive_path} /><Detail label="Capacity" value={activeMedia.size_human} /><Detail label="Confidence" value={activeMedia.confidence} /><Detail label="Protocol" value={activeMedia.bus_protocol || "Unknown"} /><Detail label="Stable ID" value={activeMedia.stable_id || "Not exposed"} /></dl>{activeMedia.warnings.length > 0 && <div className="warning-box"><strong>Target warnings</strong>{activeMedia.warnings.map(warning => <p key={warning}>{warning}</p>)}</div>}{activeMedia.block_reasons.length > 0 && <div className="warning-box"><strong>Target blocked</strong>{activeMedia.block_reasons.map(reason => <p key={reason}>{reason}</p>)}</div>}{(distributionProfile?.host_os === "macos" || distributionProfile?.host_os === "linux") && activeMedia.drive_path.startsWith("/dev/") && <><button className="suite-secondary" onClick={inspectDriveEvidence} disabled={busy}>Inspect Drive Evidence</button>{driveEvidence && <pre className="plan-output">{JSON.stringify(driveEvidence, null, 2)}</pre>}</>}<label className="path-field"><span>Image path</span><input value={imagePath} onChange={(event) => { setImagePath(event.target.value); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); }} placeholder={distributionProfile?.host_os === "windows" ? "C:\\images\\phoenix.iso" : "/path/to/phoenix.iso"} /></label><button className="plan-button" onClick={buildPlan} disabled={busy || !activeMedia.is_eligible || !imagePath.trim()}>Generate Dry-Run Plan</button>{plan && <><pre className="plan-output">{JSON.stringify(plan, null, 2)}</pre><button className="prepare-button" onClick={prepareWrite} disabled={busy || distributionProfile?.physical_media_write !== true}>Prepare Safe-Device Write</button></>}{writePreparation && <div className="write-gate"><strong>Permanent erasure warning</strong><p>Phoenix Key will overwrite {writePreparation.target}. Identity: {writePreparation.target_identity_sha256}</p><code>{writePreparation.authorization_phrase}</code><label className="path-field"><span>Type the exact authorization phrase</span><input value={authorization} onChange={(event) => setAuthorization(event.target.value)} /></label><label className="acknowledgement"><input type="checkbox" checked={destructiveAcknowledgement} onChange={(event) => setDestructiveAcknowledgement(event.target.checked)} /><span>I confirm this is the selected removable test device and understand all existing data will be destroyed.</span></label><button className="write-button" onClick={executeWrite} disabled={busy || distributionProfile?.physical_media_write !== true || authorization !== writePreparation.authorization_phrase || !destructiveAcknowledgement}>Erase, Write and Verify</button></div>}{writeReceipt && <pre className="receipt-output">{JSON.stringify(writeReceipt, null, 2)}</pre>}</div> : <Empty text="Select a scanned removable target to prepare a verified media write." />}</section>
             </div>
           </>
         ) : (

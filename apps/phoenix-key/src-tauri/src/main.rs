@@ -82,6 +82,9 @@ const DRIVE_EVIDENCE_SOURCE: &str =
 const LINUX_DRIVE_EVIDENCE_SOURCE: &str =
     include_str!("../../../../scripts/hardware/capture_linux_drive_evidence.py");
 #[cfg(not(feature = "store-safe"))]
+const MACOS_DRIVE_EVIDENCE_SOURCE: &str =
+    include_str!("../../../../scripts/hardware/capture_macos_drive_evidence.py");
+#[cfg(not(feature = "store-safe"))]
 const STABLE_TARGET_LOCATOR_SOURCE: &str =
     include_str!("../../../../scripts/hardware/find_windows_drive_by_stable_identity.py");
 #[cfg(not(feature = "store-safe"))]
@@ -135,6 +138,7 @@ const STORE_SAFE_DISTRIBUTION: bool = cfg!(feature = "store-safe");
 struct DistributionProfile {
     schema: &'static str,
     channel: &'static str,
+    host_os: &'static str,
     store_safe: bool,
     hardware_scan: bool,
     media_planning: bool,
@@ -149,6 +153,7 @@ fn current_distribution_profile() -> DistributionProfile {
         DistributionProfile {
             schema: "phoenix_key.distribution_profile.v1",
             channel: "store-safe",
+            host_os: std::env::consts::OS,
             store_safe: true,
             hardware_scan: false,
             media_planning: false,
@@ -161,6 +166,7 @@ fn current_distribution_profile() -> DistributionProfile {
         DistributionProfile {
             schema: "phoenix_key.distribution_profile.v1",
             channel: "direct",
+            host_os: std::env::consts::OS,
             store_safe: false,
             hardware_scan: true,
             media_planning: true,
@@ -344,6 +350,11 @@ fn bridge_directory() -> Result<PathBuf, String> {
         LINUX_DRIVE_EVIDENCE_SOURCE,
     )
     .map_err(|error| format!("cannot stage embedded Linux drive evidence collector: {error}"))?;
+    fs::write(
+        directory.join("capture_macos_drive_evidence.py"),
+        MACOS_DRIVE_EVIDENCE_SOURCE,
+    )
+    .map_err(|error| format!("cannot stage embedded macOS drive evidence collector: {error}"))?;
     fs::write(
         directory.join("find_windows_drive_by_stable_identity.py"),
         STABLE_TARGET_LOCATOR_SOURCE,
@@ -1813,6 +1824,39 @@ fn inspect_linux_media_target(target_drive: String) -> Result<Value, String> {
     result
 }
 
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+fn inspect_macos_media_target(target_drive: String) -> Result<Value, String> {
+    if !cfg!(target_os = "macos") {
+        return Err("macOS media-target evidence inspection requires macOS.".to_string());
+    }
+    let target = target_drive.trim();
+    if target.is_empty() {
+        return Err("target drive is required".to_string());
+    }
+
+    let directory = bridge_directory()?;
+    let result = (|| {
+        let script = directory.join("capture_macos_drive_evidence.py");
+        let output = directory.join("phoenix-key-macos-drive-evidence.json");
+        let output_text = output.to_string_lossy().to_string();
+        run_python_json(
+            &script,
+            &[
+                "--target",
+                target,
+                "--output",
+                &output_text,
+                "--source-commit",
+                source_commit()?,
+            ],
+            &[],
+        )
+    })();
+    let _ = fs::remove_dir_all(&directory);
+    result
+}
+
 #[tauri::command]
 fn plan_media_build(target_drive: String, image_path: String) -> Result<Value, String> {
     if target_drive.trim().is_empty() || image_path.trim().is_empty() {
@@ -2018,6 +2062,7 @@ fn main() {
         inspect_bootforge_file,
         scan_media_targets,
         inspect_linux_media_target,
+        inspect_macos_media_target,
         plan_media_build,
         prepare_media_write,
         execute_media_write,
@@ -2112,6 +2157,7 @@ mod tests {
     fn distribution_profile_matches_compile_time_channel() {
         let profile = current_distribution_profile();
         assert_eq!(profile.schema, "phoenix_key.distribution_profile.v1");
+        assert_eq!(profile.host_os, std::env::consts::OS);
         assert_eq!(profile.store_safe, cfg!(feature = "store-safe"));
         assert_eq!(profile.native_recovery_analysis, true);
         assert_eq!(

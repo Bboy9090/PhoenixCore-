@@ -11,6 +11,7 @@ from device_scanner import (
     SCANNER_SCHEMA,
     _build_device_record,
     _human_size,
+    _parse_macos_disk_mounts_and_system,
     parse_windows_scan_output,
     parse_macos_disk_list,
     parse_macos_disk_info,
@@ -18,6 +19,8 @@ from device_scanner import (
     read_sysfs_file,
     parse_udevadm_output,
     scan_linux_sysblock,
+    scan_linux_lsblk_fallback,
+    scan_macos,
     scan_devices,
     get_device_by_path,
     get_eligible_devices,
@@ -320,6 +323,38 @@ class TestWindowsScanner(unittest.TestCase):
         devices = parse_windows_scan_output(MOCK_WINDOWS_SINGLE)
         self.assertIn("SD9876", devices[0]["stable_id"])
 
+    def test_windows_system_boot_and_readonly_flags_block(self):
+        payload = json.dumps(
+            [
+                {
+                    "DeviceID": "\\\\.\\PHYSICALDRIVE3",
+                    "Model": "External Boot SSD",
+                    "SerialNumber": "EXTBOOT1",
+                    "Size": 128000000000,
+                    "MediaType": "External hard disk media",
+                    "InterfaceType": "USB",
+                    "IsSystem": True,
+                },
+                {
+                    "DeviceID": "\\\\.\\PHYSICALDRIVE4",
+                    "Model": "Write-Protected SD",
+                    "SerialNumber": "ROSD1",
+                    "Size": 16000000000,
+                    "MediaType": "Removable Media",
+                    "InterfaceType": "SD",
+                    "IsReadOnly": True,
+                },
+            ]
+        )
+        devices = parse_windows_scan_output(payload)
+        self.assertEqual(len(devices), 2)
+        self.assertTrue(devices[0]["is_system"])
+        self.assertFalse(devices[0]["is_eligible"])
+        self.assertFalse(devices[1]["is_eligible"])
+        self.assertTrue(
+            any("read-only" in r.lower() for r in devices[1]["block_reasons"])
+        )
+
 
 class TestMacOSScanner(unittest.TestCase):
     def test_parse_disk_list(self):
@@ -351,12 +386,174 @@ class TestMacOSScanner(unittest.TestCase):
         self.assertTrue(device["is_system"])
         self.assertTrue(any("system" in r.lower() for r in device["block_reasons"]))
 
+    def test_ioregistry_entry_name_not_used_as_serial(self):
+        info = parse_macos_disk_info(MOCK_MACOS_INFO_PLIST)
+        device = build_macos_device_from_info("disk2", info)
+        self.assertIsNone(device["serial"])
+        self.assertIsNone(device["stable_id"])
+        self.assertEqual(device["confidence"], "low")
+
+        with_hw_serial = build_macos_device_from_info(
+            "disk2", info, hardware_serial="REALUSB999"
+        )
+        self.assertEqual(with_hw_serial["serial"], "REALUSB999")
+        self.assertEqual(with_hw_serial["stable_id"], "darwin_serial_REALUSB999")
+        self.assertEqual(with_hw_serial["confidence"], "high")
+
+    def test_apfs_root_mount_marks_backing_disk_as_system(self):
+        import plistlib
+
+        all_disks = plistlib.dumps(
+            {
+                "AllDisksAndPartitions": [
+                    {
+                        "DeviceIdentifier": "disk0",
+                        "Partitions": [
+                            {
+                                "DeviceIdentifier": "disk0s1",
+                                "Content": "EFI",
+                            },
+                            {
+                                "DeviceIdentifier": "disk0s2",
+                                "Content": "Apple_APFS",
+                            },
+                        ],
+                    },
+                    {
+                        "DeviceIdentifier": "disk1",
+                        "APFSPhysicalStores": [{"DeviceIdentifier": "disk0s2"}],
+                        "APFSVolumes": [
+                            {
+                                "DeviceIdentifier": "disk1s4s1",
+                                "MountPoint": "/",
+                            }
+                        ],
+                    },
+                    {
+                        "DeviceIdentifier": "disk4",
+                        "Partitions": [
+                            {
+                                "DeviceIdentifier": "disk4s1",
+                                "Content": "Apple_APFS",
+                            }
+                        ],
+                    },
+                    {
+                        "DeviceIdentifier": "disk5",
+                        "APFSPhysicalStores": [{"DeviceIdentifier": "disk4s1"}],
+                        "APFSVolumes": [
+                            {
+                                "DeviceIdentifier": "disk5s1",
+                                "MountPoint": "/System/Volumes/Data",
+                            }
+                        ],
+                    },
+                ]
+            }
+        )
+        mounts_by_disk, system_disks = _parse_macos_disk_mounts_and_system(all_disks)
+        self.assertIn("disk0", system_disks)
+        self.assertIn("disk4", system_disks)
+        self.assertIn("/", mounts_by_disk["disk0"])
+
+        external_boot_info = {
+            "DeviceNode": "/dev/disk4",
+            "External": True,
+            "Internal": False,
+            "RemovableMedia": False,
+            "SystemImage": False,
+            "TotalSize": 500000000000,
+            "BusProtocol": "USB",
+            "MediaName": "External macOS SSD",
+        }
+        dev = build_macos_device_from_info(
+            "disk4",
+            external_boot_info,
+            is_system_override=("disk4" in system_disks),
+            mountpoints=mounts_by_disk.get("disk4"),
+            hardware_serial="EXTSSD001",
+        )
+        self.assertTrue(dev["is_system"])
+        self.assertFalse(dev["is_eligible"])
+
+    def test_virtual_and_readonly_macos_disks_blocked(self):
+        virtual_info = {
+            "DeviceNode": "/dev/disk2",
+            "External": True,
+            "Internal": False,
+            "RemovableMedia": True,
+            "SystemImage": False,
+            "VirtualOrPhysical": "Virtual",
+            "TotalSize": 24000000000,
+            "BusProtocol": "Disk Image",
+            "MediaName": "Apple Disk Image",
+        }
+        vdev = build_macos_device_from_info("disk2", virtual_info)
+        self.assertFalse(vdev["is_eligible"])
+        self.assertTrue(any("virtual" in r.lower() for r in vdev["block_reasons"]))
+
+        ro_info = {
+            "DeviceNode": "/dev/disk3",
+            "External": True,
+            "Internal": False,
+            "RemovableMedia": True,
+            "SystemImage": False,
+            "WritableMedia": False,
+            "TotalSize": 16000000000,
+            "BusProtocol": "Secure Digital",
+            "MediaName": "SD Card",
+        }
+        rdev = build_macos_device_from_info("disk3", ro_info, hardware_serial="SD001")
+        self.assertFalse(rdev["is_eligible"])
+        self.assertTrue(any("read-only" in r.lower() for r in rdev["block_reasons"]))
+
     def test_parse_invalid_plist(self):
         self.assertEqual(parse_macos_disk_list(b"not a plist"), [])
         self.assertEqual(parse_macos_disk_info(b"not a plist"), {})
 
 
 class TestLinuxScanner(unittest.TestCase):
+    def test_lsblk_fallback_parses_real_size_and_ro(self):
+        lsblk_json = json.dumps(
+            {
+                "blockdevices": [
+                    {
+                        "name": "sdb",
+                        "size": 16000000000,
+                        "rm": True,
+                        "ro": False,
+                        "tran": "usb",
+                        "serial": "LNXUSB1",
+                        "label": "RESCUE",
+                        "fstype": "vfat",
+                        "mountpoint": None,
+                    },
+                    {
+                        "name": "sdc",
+                        "size": 8000000000,
+                        "rm": True,
+                        "ro": True,
+                        "tran": "usb",
+                        "serial": "LNXRO2",
+                        "label": "LOCKED",
+                        "fstype": "vfat",
+                        "mountpoint": None,
+                    },
+                ]
+            }
+        )
+        with patch("device_scanner._run_command", return_value=(0, lsblk_json, "")):
+            devices, warnings = scan_linux_lsblk_fallback()
+        self.assertEqual(warnings, [])
+        self.assertEqual(len(devices), 2)
+        self.assertEqual(devices[0]["size_bytes"], 16000000000)
+        self.assertTrue(devices[0]["is_eligible"])
+        self.assertEqual(devices[0]["serial"], "LNXUSB1")
+        self.assertFalse(devices[1]["is_eligible"])
+        self.assertTrue(
+            any("read-only" in r.lower() for r in devices[1]["block_reasons"])
+        )
+
     def test_parse_udevadm_output(self):
         props = parse_udevadm_output(MOCK_UDEVADM_OUTPUT)
         self.assertEqual(props["ID_SERIAL_SHORT"], "KT123456789")

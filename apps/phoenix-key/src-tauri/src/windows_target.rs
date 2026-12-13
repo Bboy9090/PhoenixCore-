@@ -18,16 +18,17 @@ impl TargetResolution {
 }
 
 pub fn resolve_target(value: &str) -> Result<TargetResolution, String> {
-    let requested_path = value.trim().replace('/', "\\");
-    if requested_path.is_empty() {
+    let raw_trimmed = value.trim();
+    if raw_trimmed.is_empty() {
         return Err("target_drive_empty".to_string());
     }
 
-    let upper = requested_path.to_ascii_uppercase();
+    let slash_normalized = raw_trimmed.replace('/', "\\");
+    let upper = slash_normalized.to_ascii_uppercase();
     let Some(marker_index) = upper.find(PHYSICAL_DRIVE_MARKER) else {
         return Ok(TargetResolution {
-            canonical_path: requested_path.clone(),
-            requested_path,
+            canonical_path: raw_trimmed.to_string(),
+            requested_path: raw_trimmed.to_string(),
             resolution_source: "phoenix_key_bridge_passthrough",
             target_kind: "filesystem_or_volume_path",
             canonicalized: false,
@@ -53,10 +54,10 @@ pub fn resolve_target(value: &str) -> Result<TargetResolution, String> {
         .parse::<u32>()
         .map_err(|_| "invalid_windows_physicaldrive_number".to_string())?;
     let canonical_path = format!(r"\\.\PHYSICALDRIVE{disk_number}");
-    let canonicalized = requested_path != canonical_path;
+    let canonicalized = raw_trimmed != canonical_path;
 
     Ok(TargetResolution {
-        requested_path,
+        requested_path: raw_trimmed.to_string(),
         canonical_path,
         resolution_source: "phoenix_key_bridge",
         target_kind: "windows_physical_drive",
@@ -116,6 +117,17 @@ mod tests {
         assert_eq!(resolution.canonical_path, "E:\\");
         assert!(!resolution.canonicalized);
         assert!(!resolution.is_windows_physical_drive());
+    }
+
+    #[test]
+    fn preserves_posix_disk_and_volume_paths_unchanged() {
+        for path in ["/dev/disk2", "/dev/sdb", "/dev/nvme1n1", "/Volumes/USB"] {
+            let resolution = resolve_target(path).unwrap();
+            assert_eq!(resolution.requested_path, path);
+            assert_eq!(resolution.canonical_path, path);
+            assert!(!resolution.canonicalized);
+            assert!(!resolution.is_windows_physical_drive());
+        }
     }
 
     #[test]
