@@ -550,7 +550,10 @@ class TestLinuxScanner(unittest.TestCase):
         self.assertTrue(devices[0]["is_eligible"])
         self.assertEqual(devices[0]["serial"], "LNXUSB1")
         self.assertFalse(devices[1]["is_eligible"])
-        self.assertTrue(any("read-only" in r.lower() for r in devices[1]["block_reasons"]))
+        self.assertTrue(
+            any("read-only" in r.lower() for r in devices[1]["block_reasons"])
+        )
+
     def test_parse_udevadm_output(self):
         props = parse_udevadm_output(MOCK_UDEVADM_OUTPUT)
         self.assertEqual(props["ID_SERIAL_SHORT"], "KT123456789")

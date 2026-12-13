@@ -421,9 +421,7 @@ class TestDriveSafety(unittest.TestCase):
         with patch(
             "usb_creator.build_image_inspection_payload", return_value=mock_image
         ):
-            plan = usb_creator.build_write_plan_payload(
-                "/dev/disk2", "/tmp/ubuntu.iso"
-            )
+            plan = usb_creator.build_write_plan_payload("/dev/disk2", "/tmp/ubuntu.iso")
         self.assertTrue(plan["eligible"])
         self.assertFalse(plan["blocked"])
 
@@ -444,9 +442,7 @@ class TestDriveSafety(unittest.TestCase):
         with patch(
             "usb_creator.build_image_inspection_payload", return_value=mock_image
         ):
-            plan = usb_creator.build_write_plan_payload(
-                "/dev/sdb", "/tmp/debian.iso"
-            )
+            plan = usb_creator.build_write_plan_payload("/dev/sdb", "/tmp/debian.iso")
         self.assertFalse(plan["eligible"])
         self.assertTrue(plan["blocked"])
 

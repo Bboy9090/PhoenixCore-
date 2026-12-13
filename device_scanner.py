@@ -378,9 +378,7 @@ def build_macos_device_from_info(
     is_removable = info.get("Removable", False) or info.get("RemovableMedia", False)
     is_external = info.get("External", False)
     is_internal = info.get("Internal", False)
-    is_virtual = (
-        str(info.get("VirtualOrPhysical") or "").strip().lower() == "virtual"
-    )
+    is_virtual = str(info.get("VirtualOrPhysical") or "").strip().lower() == "virtual"
     writable_media = info.get("WritableMedia")
     writable = info.get("Writable")
     is_read_only = (writable_media is False) or (writable is False)

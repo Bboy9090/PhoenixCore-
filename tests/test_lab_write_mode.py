@@ -210,7 +210,9 @@ class TestLabWriteMode(unittest.TestCase):
         self.assertFalse(res.verification_passed)
         self.assertTrue(any("mismatch" in r.lower() for r in res.block_reasons))
 
-    def test_08_file_backed_lab_writer_blocks_raw_system_symlink_dir_and_self_targets(self):
+    def test_08_file_backed_lab_writer_blocks_raw_system_symlink_dir_and_self_targets(
+        self,
+    ):
         from real_writer_interface import FileBackedLabWriterAdapter, RealWriterRequest
 
         adapter = FileBackedLabWriterAdapter()

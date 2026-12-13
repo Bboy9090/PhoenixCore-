@@ -64,7 +64,9 @@ class TestMacOSDriveEvidence(unittest.TestCase):
             source_commit="a" * 40,
             evidence_source="fixture",
         )
-        self.assertEqual(receipt["schema_version"], "bws.macos-physical-drive-evidence/v1")
+        self.assertEqual(
+            receipt["schema_version"], "bws.macos-physical-drive-evidence/v1"
+        )
         self.assertTrue(receipt["disk"]["write_candidate"])
         self.assertEqual(receipt["disk"]["serial_number"], "USB_SER_001")
         self.assertIsNotNone(receipt["disk"]["stable_identity_sha256"])
@@ -80,7 +82,9 @@ class TestMacOSDriveEvidence(unittest.TestCase):
             with self.assertRaises(MOD.EvidenceError):
                 MOD.parse_target(bad)
 
-    def test_blocks_internal_disk0_with_apfs_root_mount_even_when_system_image_false(self):
+    def test_blocks_internal_disk0_with_apfs_root_mount_even_when_system_image_false(
+        self,
+    ):
         all_disks = {
             "AllDisksAndPartitions": [
                 {
@@ -186,7 +190,9 @@ class TestMacOSDriveEvidence(unittest.TestCase):
 
         virtual = MOD.build_receipt(
             target="/dev/disk2",
-            disk_info=make_disk_info(virtual_or_physical="Virtual", bus_protocol="Disk Image"),
+            disk_info=make_disk_info(
+                virtual_or_physical="Virtual", bus_protocol="Disk Image"
+            ),
             hardware_serial="VIRT1",
             source_commit="d" * 40,
             evidence_source="fixture",
@@ -196,7 +202,9 @@ class TestMacOSDriveEvidence(unittest.TestCase):
 
         readonly = MOD.build_receipt(
             target="/dev/disk2",
-            disk_info=make_disk_info(writable_media=False, bus_protocol="Secure Digital"),
+            disk_info=make_disk_info(
+                writable_media=False, bus_protocol="Secure Digital"
+            ),
             hardware_serial="SD1",
             source_commit="d" * 40,
             evidence_source="fixture",
@@ -212,7 +220,9 @@ class TestMacOSDriveEvidence(unittest.TestCase):
             evidence_source="fixture",
         )
         self.assertFalse(no_id["disk"]["write_candidate"])
-        self.assertIn("stable-device-identity-missing", no_id["disk"]["write_block_reasons"])
+        self.assertIn(
+            "stable-device-identity-missing", no_id["disk"]["write_block_reasons"]
+        )
 
     def test_live_host_disk0_smoke_check_blocks_safely(self):
         if sys.platform != "darwin":
@@ -234,8 +244,12 @@ class TestMacOSDriveEvidence(unittest.TestCase):
             self.assertFalse(loaded["physical_write_attempted"])
             self.assertEqual(loaded["bytes_written"], 0)
             self.assertFalse(loaded["disk"]["write_candidate"])
-            self.assertIn("target-is-internal-disk", loaded["disk"]["write_block_reasons"])
-            self.assertIn("target-is-system-disk", loaded["disk"]["write_block_reasons"])
+            self.assertIn(
+                "target-is-internal-disk", loaded["disk"]["write_block_reasons"]
+            )
+            self.assertIn(
+                "target-is-system-disk", loaded["disk"]["write_block_reasons"]
+            )
 
 
 if __name__ == "__main__":

@@ -643,9 +643,7 @@ def _build_posix_physical_drive_safety_payload(drive_path):
     )
 
     if device is None:
-        payload["error"] = (
-            "Raw device was not found in trusted POSIX scanner evidence."
-        )
+        payload["error"] = "Raw device was not found in trusted POSIX scanner evidence."
         return payload
 
     total_size_gb = float(device.get("size_gb") or 0.0)

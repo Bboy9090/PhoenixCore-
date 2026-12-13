@@ -218,7 +218,9 @@ class LinuxLabWriterAdapter(PlatformWriterAdapter):
         )
 
 
-def validate_lab_fixture_target(target_file: str, image_path: str | None = None) -> list[str]:
+def validate_lab_fixture_target(
+    target_file: str, image_path: str | None = None
+) -> list[str]:
     """Validate that a lab-mode file-backed target is a safe regular-file fixture."""
     reasons: list[str] = []
     if not target_file or not str(target_file).strip():
@@ -254,12 +256,18 @@ class FileBackedLabWriterAdapter(PlatformWriterAdapter):
     """
 
     def execute_write(self, request: RealWriterRequest) -> RealWriterResult:
-        if not request.image_path or not os.path.isfile(request.image_path) or os.path.islink(request.image_path):
+        if (
+            not request.image_path
+            or not os.path.isfile(request.image_path)
+            or os.path.islink(request.image_path)
+        ):
             return RealWriterResult(
                 request_id=request.request_id,
                 adapter="FileBackedLabWriterAdapter",
                 blocked=True,
-                block_reasons=["Source image file not found, not a regular file, or inaccessible."],
+                block_reasons=[
+                    "Source image file not found, not a regular file, or inaccessible."
+                ],
                 next_required_action="provide_valid_source_image",
             )
 
