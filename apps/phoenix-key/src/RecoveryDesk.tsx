@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/tauri";
 import { open } from "@tauri-apps/api/dialog";
 
@@ -51,6 +51,53 @@ interface ImageInspectionReceipt {
   read_only: boolean; static_inspection_only: boolean; bootability_proven: boolean;
   warnings: string[];
 }
+interface OsCatalogEntry {
+  id: string; name: string; family: string; version: string;
+  supported_architectures: string[]; publisher: string; source_url: string;
+  official_checksum_source_url: string; checksum_verification_mode: string;
+  published_sha256?: string | null; image_type: string;
+  expected_container_types: string[]; expected_size_gb_range: number[];
+  licensing_requirements: string; redistribution_permitted: boolean;
+  release_status: string; eol_warning?: string | null;
+  hardware_compatibility: string; boot_requirements: string;
+  minimum_media_gb: number; requires_dedicated_media: boolean;
+  fat32_single_file_risk: boolean; known_limitations: string[];
+  last_verified_utc: string;
+}
+interface OsImageCatalog {
+  schema_version: string; last_verified_utc: string;
+  authority_notes: string[]; entries: OsCatalogEntry[];
+}
+interface DriverMatchCandidate {
+  hardware_id_queried: string; matched_id: string; match_tier: string;
+  heuristic_score: number; provenance_state: string; catalog_present: boolean;
+  notes: string;
+  package: {
+    inf_path: string; inf_file_name: string; inf_sha256: string;
+    class_name?: string | null; provider?: string | null;
+    driver_version?: string | null; catalog_file?: string | null;
+  };
+}
+interface DriverReadinessReceipt {
+  schema: string; omnidriver_source_commit: string; repository_path: string;
+  target_os: string; target_arch: string; queried_hardware_ids: string[];
+  packages_indexed: number; scan_limited: boolean;
+  matches: DriverMatchCandidate[]; unmatched_hardware_ids: string[];
+  read_only: boolean; installed: boolean; working_verified: boolean;
+  heuristic_is_not_verified_probability: boolean; warnings: string[];
+}
+interface StageTransitionRecord {
+  stage: string; status: string; detail: string;
+}
+interface PrecisionPreflightReceipt {
+  schema: string; highest_completed_stage?: string | null;
+  stages: StageTransitionRecord[]; failure_codes: string[];
+  compatible: boolean; recommended_recovery_path: string;
+  alternative_paths: string[]; required_media_capacity_gb: number;
+  dedicated_media_required: boolean; can_advance_to_media_write: boolean;
+  vm_boot_qualified_only: boolean; physical_boot_qualified: boolean;
+  destructive_actions_performed: boolean; warnings: string[]; plan_sha256: string;
+}
 
 const hex = (v: number) => v.toString(16).padStart(4, "0").toUpperCase();
 const label = (d: UsbRecord) => d.product_name || d.vendor_name || "USB endpoint";
@@ -72,18 +119,45 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
   const [fileError, setFileError] = useState("");
   const [choosing, setChoosing] = useState(false);
 
+  const [mode, setMode] = useState<"beginner" | "professional">("beginner");
+  const [catalog, setCatalog] = useState<OsImageCatalog | null>(null);
+  const [selectedCatalogId, setSelectedCatalogId] = useState("windows-11");
+  const [targetModel, setTargetModel] = useState("");
+  const [targetArch, setTargetArch] = useState("x86_64");
+  const [appleSilicon, setAppleSilicon] = useState(false);
+  const [problemCategory, setProblemCategory] = useState("os_reinstall");
+  const [driverRepoPath, setDriverRepoPath] = useState("");
+  const [hardwareIdsInput, setHardwareIdsInput] = useState("");
+  const [driverReceipt, setDriverReceipt] = useState<DriverReadinessReceipt | null>(null);
+  const [preflight, setPreflight] = useState<PrecisionPreflightReceipt | null>(null);
+  const [preflightBusy, setPreflightBusy] = useState(false);
+  const [preflightError, setPreflightError] = useState("");
+
   const inspectAvailable = available || isDesktopRuntime();
-  const activeBusy = hashing || inspectingImage || choosing;
+  const activeBusy = hashing || inspectingImage || choosing || preflightBusy;
   const expectedValid = !expected.trim() || /^[a-f0-9]{64}$/i.test(expected.trim());
   const observedDigest = imageReport?.sha256 ?? identity?.sha256 ?? null;
   const checksum = observedDigest && expectedValid && expected.trim()
     ? (observedDigest.toLowerCase() === expected.trim().toLowerCase() ? "match" : "mismatch")
     : null;
   const selectedDevice = selected === null ? null : devices[selected] || null;
+  const activeCatalogEntry = catalog?.entries.find(e => e.id === selectedCatalogId) ?? null;
   const visible = devices.map((device, index) => ({device, index})).filter(({device}) =>
     [label(device), device.manufacturer, device.mode, device.transport, hex(device.vendor_id)+":"+hex(device.product_id)]
       .filter(Boolean).join(" ").toLowerCase().includes(filter.trim().toLowerCase())
   );
+
+  useEffect(() => {
+    if (!isDesktopRuntime()) return;
+    invoke<OsImageCatalog>("load_os_image_catalog")
+      .then((loaded) => {
+        setCatalog(loaded);
+        if (loaded.entries.length && !loaded.entries.some(e => e.id === selectedCatalogId)) {
+          setSelectedCatalogId(loaded.entries[0].id);
+        }
+      })
+      .catch(() => setCatalog(null));
+  }, []);
 
   async function scan() {
     if (!available || phase === "reading") return;
@@ -133,9 +207,62 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
     finally { setInspectingImage(false); }
   }
 
+  async function assessDrivers() {
+    if (!inspectAvailable || activeBusy || !driverRepoPath.trim()) return;
+    setPreflightBusy(true); setPreflightError(""); setDriverReceipt(null);
+    try {
+      const hardwareIds = hardwareIdsInput.split(",").map(s => s.trim()).filter(Boolean);
+      const res = await invoke<DriverReadinessReceipt>("assess_driver_readiness", {
+        repositoryPath: driverRepoPath.trim(),
+        hardwareIds,
+        targetOs: activeCatalogEntry?.family ?? "windows",
+        targetArch,
+      });
+      setDriverReceipt(res);
+    } catch (e) { setPreflightError(String(e)); }
+    finally { setPreflightBusy(false); }
+  }
+
+  async function evaluatePreflight() {
+    if (!inspectAvailable || activeBusy || !expectedValid) return;
+    setPreflightBusy(true); setPreflightError(""); setPreflight(null);
+    try {
+      const hardwareIds = hardwareIdsInput.split(",").map(s => s.trim()).filter(Boolean);
+      const res = await invoke<PrecisionPreflightReceipt>("evaluate_precision_preflight", {
+        request: {
+          target_model: targetModel,
+          target_arch: targetArch,
+          apple_silicon: appleSilicon,
+          problem_category: problemCategory,
+          catalog_entry_id: selectedCatalogId,
+          image_path: filePath.trim() || null,
+          expected_sha256: expected.trim() || null,
+          driver_repo_path: driverRepoPath.trim() || null,
+          hardware_ids: hardwareIds,
+          require_offline_drivers: false,
+          media_target: null,
+          media_prepared: false,
+          readback_verified: false,
+          qemu_vm_boot_verified: false,
+          physical_boot_verified: false,
+          installation_guided: false,
+          post_install_verified: false,
+        },
+      });
+      setPreflight(res);
+    } catch (e) { setPreflightError(String(e)); }
+    finally { setPreflightBusy(false); }
+  }
+
   return <section className="bib-desk" aria-label="Boot It Back inspection">
-    <div className="bib-intro"><div><p className="eyebrow">BOOT IT BACK · READ-ONLY OBSERVER</p><h2>See the evidence. Preserve the source.</h2><p>Inspect USB endpoints, image container headers, EFI/WIM layouts, and SHA-256 digests without modifying attached devices.</p></div><span className="suite-tag">Read-only</span></div>
-    {!available && <p className="suite-notice" role="status">Live USB bus scanning requires a direct desktop distribution with hardware scanning enabled. Read-only InspectIt image inspection remains available on desktop.</p>}
+    <div className="bib-intro">
+      <div><p className="eyebrow">BOOT IT BACK · READ-ONLY OBSERVER</p><h2>See the evidence. Preserve the source.</h2><p>Inspect USB endpoints, image container headers, official OS catalog compatibility, OmniDriver readiness, and the 13-stage Precision USB pre-flight state machine.</p></div>
+      <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+        <button className="suite-secondary" type="button" onClick={() => setMode(mode === "beginner" ? "professional" : "beginner")}>Mode: {mode === "beginner" ? "Beginner" : "Professional"}</button>
+        <span className="suite-tag">Read-only</span>
+      </div>
+    </div>
+    {!available && <p className="suite-notice" role="status">Live USB bus scanning requires a direct desktop distribution with hardware scanning enabled. Read-only InspectIt, OS Catalog, OmniDriver INF readiness, and Precision Pre-Flight remain available on desktop.</p>}
     <div className="bib-grid">
       <section className="panel bib-panel">
         <div className="panel-heading"><div><p className="eyebrow">HARDWARE SIGNAL</p><h3>USB bus inventory</h3></div><button className="scan-button" disabled={!available || phase==="reading"} onClick={scan}>{phase==="reading"?"Reading…":"Scan bus"}</button></div>
@@ -176,6 +303,43 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
             <p className="suite-muted">Static structure inspection only — does not prove physical or VM bootability.</p>
           </div>}
           {!imageReport && identity && <div className="bib-receipt" role="status"><strong className={checksum==="mismatch"?"suite-error":checksum==="match"?"suite-match":""}>{checksum==="match"?"Digest matches supplied reference":checksum==="mismatch"?"Digest mismatch":"Digest calculated — no reference verified"}</strong><p>{identity.size_bytes.toLocaleString()} bytes read</p><code>{identity.sha256}</code><p className="suite-muted">{identity.canonical_path}</p><p className="suite-muted">Digest equality does not certify publisher authenticity or bootability.</p></div>}
+        </div>
+      </section>
+      <section className="panel bib-panel">
+        <div className="panel-heading"><div><p className="eyebrow">TRUSTED CATALOG &amp; OMNIDRIVER</p><h3>Precision USB pre-flight plan</h3></div><span>13 STATES</span></div>
+        <div className="bib-inner">
+          <label className="path-field"><span>Target OS Catalog Entry</span>
+            <select disabled={activeBusy} value={selectedCatalogId} onChange={e=>setSelectedCatalogId(e.target.value)}>
+              {(catalog?.entries ?? [{id:"windows-11",name:"Windows 11"} as OsCatalogEntry]).map(entry=><option key={entry.id} value={entry.id}>{entry.name} {entry.release_status==="eol_warning"?"(EOL Warning)":""}</option>)}
+            </select>
+          </label>
+          {activeCatalogEntry && <div className="bib-receipt">
+            <strong>{activeCatalogEntry.publisher} · min {activeCatalogEntry.minimum_media_gb} GB{activeCatalogEntry.requires_dedicated_media ? " · Dedicated USB required" : ""}</strong>
+            <p className="suite-muted">Official URL: {activeCatalogEntry.source_url}</p>
+            {activeCatalogEntry.eol_warning && <p className="suite-error">{activeCatalogEntry.eol_warning}</p>}
+            {mode === "professional" && <p className="suite-muted">{activeCatalogEntry.boot_requirements} · {activeCatalogEntry.licensing_requirements}</p>}
+          </div>}
+          <label className="path-field"><span>Target computer model</span><input disabled={activeBusy} value={targetModel} onChange={e=>setTargetModel(e.target.value)} placeholder="e.g. ThinkPad X1 or MacBookPro16,1" /></label>
+          <label className="path-field"><span>Target architecture</span><select disabled={activeBusy} value={targetArch} onChange={e=>setTargetArch(e.target.value)}><option value="x86_64">x86_64</option><option value="arm64">arm64</option><option value="x86">x86</option></select></label>
+          <label className="path-field"><span>Problem category</span><select disabled={activeBusy} value={problemCategory} onChange={e=>setProblemCategory(e.target.value)}><option value="os_reinstall">OS Reinstall</option><option value="will_not_boot">Computer Will Not Boot</option><option value="data_rescue">Data Rescue First</option><option value="bootcamp_windows">Boot Camp Windows (Intel Mac)</option><option value="missing_driver">Missing Storage / Network Driver</option><option value="chromebook_recovery">Chromebook Recovery</option></select></label>
+          <label className="acknowledgement"><input type="checkbox" checked={appleSilicon} onChange={e=>setAppleSilicon(e.target.checked)} /><span>Target is Apple Silicon (blocks native x86_64 Windows / Boot Camp)</span></label>
+          <label className="path-field"><span>Offline driver repository (optional .INF folder)</span><input disabled={activeBusy} value={driverRepoPath} onChange={e=>setDriverRepoPath(e.target.value)} placeholder="/path/to/driver-inf-folder" /></label>
+          <label className="path-field"><span>Hardware IDs (comma-separated, optional)</span><input disabled={activeBusy} value={hardwareIdsInput} onChange={e=>setHardwareIdsInput(e.target.value)} placeholder="HID\VID_05AC&PID_0340&MI_02, PCI\VEN_8086&DEV_09AB" /></label>
+          <button className="suite-secondary" disabled={!inspectAvailable||activeBusy||!driverRepoPath.trim()} onClick={assessDrivers}>Inspect OmniDriver INF Readiness</button>
+          <button className="plan-button" disabled={!inspectAvailable||activeBusy||!expectedValid} onClick={evaluatePreflight}>{preflightBusy?"Evaluating pre-flight…":"Evaluate Precision Pre-Flight Plan"}</button>
+          {preflightError && <p className="suite-error" role="alert">{preflightError}</p>}
+          {driverReceipt && <div className="bib-receipt" role="status">
+            <strong>OmniDriver: {driverReceipt.packages_indexed} .INF indexed · {driverReceipt.matches.length} candidate(s)</strong>
+            <p className="suite-muted">Read-only assessment · Installed: {String(driverReceipt.installed)} · Working verified: {String(driverReceipt.working_verified)}</p>
+            {mode === "professional" && driverReceipt.matches.map((m, idx)=><p key={idx} className="suite-muted">[{m.provenance_state}] {m.match_tier} ({m.heuristic_score}%) → {m.package.inf_file_name}</p>)}
+          </div>}
+          {preflight && <div className="bib-receipt" role="status">
+            <strong className={preflight.failure_codes.length?"suite-error":"suite-match"}>{preflight.recommended_recovery_path}</strong>
+            <p>Highest completed stage: {preflight.highest_completed_stage || "None"} · Write ready: {preflight.can_advance_to_media_write ? "Yes" : "Locked"}</p>
+            {preflight.failure_codes.length > 0 && <p className="suite-error">Blocking codes: {preflight.failure_codes.join(", ")}</p>}
+            {preflight.warnings.map(w => <p key={w} className="suite-error">{w}</p>)}
+            {mode === "professional" && <><code>plan_sha256: {preflight.plan_sha256}</code><div className="bib-list">{preflight.stages.map(s=><p key={s.stage} className="suite-muted">[{s.status}] {s.stage}</p>)}</div></>}
+          </div>}
         </div>
       </section>
     </div>
