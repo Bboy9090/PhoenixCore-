@@ -12,6 +12,9 @@ mod recovery_evidence_bundle;
 mod recovery_hardware_campaign;
 mod final_recovery_preflight;
 mod image_inspector;
+mod omnidriver_adapter;
+mod os_catalog;
+mod preflight_state_machine;
 mod recovery_session;
 mod restore_preflight;
 mod rollback_destination;
@@ -2033,6 +2036,37 @@ fn inspect_image_artifact(
 }
 
 #[tauri::command]
+fn load_os_image_catalog() -> Result<os_catalog::OsImageCatalog, String> {
+    os_catalog::load_os_image_catalog()
+}
+
+#[tauri::command]
+fn assess_driver_readiness(
+    repository_path: String,
+    hardware_ids: Vec<String>,
+    target_os: String,
+    target_arch: String,
+) -> Result<omnidriver_adapter::DriverReadinessReceipt, String> {
+    let trimmed = repository_path.trim();
+    if trimmed.is_empty() {
+        return Err("driver repository directory path is required".to_string());
+    }
+    omnidriver_adapter::assess_driver_readiness(
+        Path::new(trimmed),
+        &hardware_ids,
+        &target_os,
+        &target_arch,
+    )
+}
+
+#[tauri::command]
+fn evaluate_precision_preflight(
+    request: preflight_state_machine::PrecisionPreflightRequest,
+) -> Result<preflight_state_machine::PrecisionPreflightReceipt, String> {
+    preflight_state_machine::evaluate_precision_preflight(&request)
+}
+
+#[tauri::command]
 fn boot_workspace_catalog() -> Result<serde_json::Value, String> {
     let facts=boot_workspace::model_facts()?;
     Ok(serde_json::json!({"models": boot_workspace::MODELS, "version": boot_workspace::OCLP_VERSION, "revision": boot_workspace::OCLP_REVISION, "facts": facts}))
@@ -2059,6 +2093,9 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         distribution_profile,
         inspect_image_artifact,
+        load_os_image_catalog,
+        assess_driver_readiness,
+        evaluate_precision_preflight,
         analyze_windows_recovery_source,
         plan_windows_recovery_source,
         verify_windows_recovery_source_identity
@@ -2068,6 +2105,9 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         distribution_profile,
         inspect_image_artifact,
+        load_os_image_catalog,
+        assess_driver_readiness,
+        evaluate_precision_preflight,
         boot_workspace_catalog,
         plan_opencore_target,
         inspect_boot_workspace,

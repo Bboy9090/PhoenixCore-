@@ -49,6 +49,9 @@ if (storeSafeStart === -1 || directStart === -1 || directStart <= storeSafeStart
   for (const required of [
     "distribution_profile",
     "inspect_image_artifact",
+    "load_os_image_catalog",
+    "assess_driver_readiness",
+    "evaluate_precision_preflight",
     "analyze_windows_recovery_source",
     "plan_windows_recovery_source",
   ]) {
@@ -82,7 +85,10 @@ if (!recoveryUi.includes("Freshly Re-Verify Exact Target")) failures.push("Recov
 const desk = normalizeNewlines(readFileSync(new URL("../src/RecoveryDesk.tsx", import.meta.url), "utf8"));
 if (!ui.includes('view === "inspection"') || !ui.includes("<RecoveryDesk available=")) failures.push("Boot It Back inspection workspace is not integrated");
 if (!desk.includes('invoke<UsbRecord[]>("scan_bootforge_inventory")') || !desk.includes('invoke<FileIdentity>("inspect_bootforge_file"') || !desk.includes('invoke<ImageInspectionReceipt>("inspect_image_artifact"')) failures.push("Boot It Back native commands are not wired");
-if (!rust.slice(directStart).includes("inspect_image_artifact")) failures.push("InspectIt command is missing from direct Tauri command surface");
+for (const cmd of ["inspect_image_artifact", "load_os_image_catalog", "assess_driver_readiness", "evaluate_precision_preflight"]) {
+  if (!rust.slice(directStart).includes(cmd)) failures.push(`Recovery command is missing from direct Tauri command surface: ${cmd}`);
+  if (!desk.includes(`"${cmd}"`)) failures.push(`Boot It Back workspace is not wired to ${cmd}`);
+}
 if (desk.includes("demoDevices") || desk.includes("DEMO-DEVICE")) failures.push("Boot It Back has fabricated hardware");
 if (!rust.includes("capture_source_identity(path)?")) failures.push("Boot It Back integrity does not reuse the source identity engine");
 if (!ui.includes("setSelectedMedia(null); // Operator must explicitly choose")) failures.push("physical media is not explicitly selected");
