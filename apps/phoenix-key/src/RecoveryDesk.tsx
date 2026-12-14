@@ -98,6 +98,23 @@ interface PrecisionPreflightReceipt {
   vm_boot_qualified_only: boolean; physical_boot_qualified: boolean;
   destructive_actions_performed: boolean; warnings: string[]; plan_sha256: string;
 }
+interface ToolkitProfileSpec {
+  id: string; name: string; description: string; default_entry_ids: string[];
+}
+interface ToolkitPlanReceipt {
+  schema: string; profile_id: string; profile_name: string;
+  coexistence_allowed: boolean; dedicated_media_split_recommended: boolean;
+  total_required_gb: number; warnings: string[];
+  selected_entries: { catalog_entry_id: string; name: string; multiboot_supported: boolean; minimum_media_gb: number }[];
+}
+interface MobilePairingSession {
+  schema: string; session_id: string; approval_code: string; expires_at_unix: number;
+  allowed_scopes: string[]; desktop_write_confirmation_mandatory: boolean; qr_payload_json: string;
+}
+interface OfflineRecoveryGuide {
+  schema: string; target_model: string; os_name: string; official_download_url: string;
+  boot_selection_guidance: string[]; recovery_steps: string[]; guide_sha256: string;
+}
 
 const hex = (v: number) => v.toString(16).padStart(4, "0").toUpperCase();
 const label = (d: UsbRecord) => d.product_name || d.vendor_name || "USB endpoint";
@@ -132,6 +149,11 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
   const [preflight, setPreflight] = useState<PrecisionPreflightReceipt | null>(null);
   const [preflightBusy, setPreflightBusy] = useState(false);
   const [preflightError, setPreflightError] = useState("");
+  const [toolkitProfiles, setToolkitProfiles] = useState<ToolkitProfileSpec[]>([]);
+  const [selectedToolkitId, setSelectedToolkitId] = useState("technician-universal");
+  const [toolkitPlan, setToolkitPlan] = useState<ToolkitPlanReceipt | null>(null);
+  const [pairingSession, setPairingSession] = useState<MobilePairingSession | null>(null);
+  const [offlineGuide, setOfflineGuide] = useState<OfflineRecoveryGuide | null>(null);
 
   const inspectAvailable = available || isDesktopRuntime();
   const activeBusy = hashing || inspectingImage || choosing || preflightBusy;
@@ -157,6 +179,9 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
         }
       })
       .catch(() => setCatalog(null));
+    invoke<ToolkitProfileSpec[]>("list_toolkit_profiles")
+      .then((profiles) => setToolkitProfiles(profiles))
+      .catch(() => setToolkitProfiles([]));
   }, []);
 
   async function scan() {
@@ -254,6 +279,38 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
     finally { setPreflightBusy(false); }
   }
 
+  async function buildToolkitPlan() {
+    if (!inspectAvailable || activeBusy) return;
+    setPreflightBusy(true); setPreflightError(""); setToolkitPlan(null);
+    try {
+      const customIds = selectedToolkitId === "custom" ? [selectedCatalogId] : [];
+      const res = await invoke<ToolkitPlanReceipt>("plan_toolkit_profile", {
+        profileId: selectedToolkitId, customEntryIds: customIds, mediaCapacityGb: null,
+      });
+      setToolkitPlan(res);
+    } catch (e) { setPreflightError(String(e)); }
+    finally { setPreflightBusy(false); }
+  }
+
+  async function createPairingAndGuide() {
+    if (!inspectAvailable || activeBusy) return;
+    setPreflightBusy(true); setPreflightError("");
+    try {
+      const session = await invoke<MobilePairingSession>("create_mobile_pairing_preview", {
+        desktopHostId: "phoenix-key-desktop", ttlSeconds: 300,
+      });
+      setPairingSession(session);
+      const guide = await invoke<OfflineRecoveryGuide>("generate_offline_recovery_guide", {
+        targetModel: targetModel.trim() || "Target PC / Mac",
+        targetArch,
+        catalogEntryId: selectedCatalogId,
+        planSha256: preflight?.plan_sha256 ?? null,
+      });
+      setOfflineGuide(guide);
+    } catch (e) { setPreflightError(String(e)); }
+    finally { setPreflightBusy(false); }
+  }
+
   return <section className="bib-desk" aria-label="Boot It Back inspection">
     <div className="bib-intro">
       <div><p className="eyebrow">BOOT IT BACK · READ-ONLY OBSERVER</p><h2>See the evidence. Preserve the source.</h2><p>Inspect USB endpoints, image container headers, official OS catalog compatibility, OmniDriver readiness, and the 13-stage Precision USB pre-flight state machine.</p></div>
@@ -339,6 +396,33 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
             {preflight.failure_codes.length > 0 && <p className="suite-error">Blocking codes: {preflight.failure_codes.join(", ")}</p>}
             {preflight.warnings.map(w => <p key={w} className="suite-error">{w}</p>)}
             {mode === "professional" && <><code>plan_sha256: {preflight.plan_sha256}</code><div className="bib-list">{preflight.stages.map(s=><p key={s.stage} className="suite-muted">[{s.status}] {s.stage}</p>)}</div></>}
+          </div>}
+        </div>
+      </section>
+      <section className="panel bib-panel">
+        <div className="panel-heading"><div><p className="eyebrow">MULTIBOOT TOOLKIT &amp; MOBILE PAIRING</p><h3>Toolkits &amp; offline manual</h3></div><span>9 PROFILES</span></div>
+        <div className="bib-inner">
+          <label className="path-field"><span>Toolkit profile</span>
+            <select disabled={activeBusy} value={selectedToolkitId} onChange={e=>setSelectedToolkitId(e.target.value)}>
+              {(toolkitProfiles.length ? toolkitProfiles : [{id:"technician-universal",name:"Technician Universal Toolkit"} as ToolkitProfileSpec]).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>
+          <button className="suite-secondary" disabled={!inspectAvailable||activeBusy} onClick={buildToolkitPlan}>Plan Toolkit Capacity &amp; Multiboot Matrix</button>
+          {toolkitPlan && <div className="bib-receipt" role="status">
+            <strong>{toolkitPlan.profile_name} · min {toolkitPlan.total_required_gb} GB</strong>
+            <p className={toolkitPlan.coexistence_allowed ? "suite-match" : "suite-error"}>{toolkitPlan.coexistence_allowed ? "Multiboot coexistence supported for selected items" : "Dedicated USB split recommended — cannot coexist on one generic drive"}</p>
+            {toolkitPlan.warnings.map(w => <p key={w} className="suite-error">{w}</p>)}
+          </div>}
+          <button className="suite-secondary" disabled={!inspectAvailable||activeBusy} onClick={createPairingAndGuide}>Create Short-TTL QR Pairing &amp; Offline Guide</button>
+          {pairingSession && <div className="bib-receipt" role="status">
+            <strong>Pairing {pairingSession.session_id} · PIN {pairingSession.approval_code}</strong>
+            <p className="suite-muted">Read/propose scopes only ({pairingSession.allowed_scopes.join(", ")}) · Desktop write confirmation mandatory</p>
+            {mode === "professional" && <code>{pairingSession.qr_payload_json}</code>}
+          </div>}
+          {offlineGuide && <div className="bib-receipt" role="status">
+            <strong>Offline Guide: {offlineGuide.os_name}</strong>
+            <p className="suite-muted">{offlineGuide.boot_selection_guidance[offlineGuide.boot_selection_guidance.length - 1]}</p>
+            {mode === "professional" && <code>guide_sha256: {offlineGuide.guide_sha256}</code>}
           </div>}
         </div>
       </section>

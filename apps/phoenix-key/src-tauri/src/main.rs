@@ -12,10 +12,14 @@ mod recovery_evidence_bundle;
 mod recovery_hardware_campaign;
 mod final_recovery_preflight;
 mod image_inspector;
+mod mobile_pairing;
 mod omnidriver_adapter;
 mod os_catalog;
 mod preflight_state_machine;
 mod recovery_session;
+mod toolkit_builder;
+#[cfg(test)]
+mod adversarial_safety_tests;
 mod restore_preflight;
 mod rollback_destination;
 mod restore_readiness;
@@ -2067,6 +2071,43 @@ fn evaluate_precision_preflight(
 }
 
 #[tauri::command]
+fn list_toolkit_profiles() -> Vec<toolkit_builder::ToolkitProfileSpec> {
+    toolkit_builder::list_toolkit_profiles()
+}
+
+#[tauri::command]
+fn plan_toolkit_profile(
+    profile_id: String,
+    custom_entry_ids: Vec<String>,
+    media_capacity_gb: Option<u64>,
+) -> Result<toolkit_builder::ToolkitPlanReceipt, String> {
+    toolkit_builder::plan_toolkit_profile(&profile_id, &custom_entry_ids, media_capacity_gb)
+}
+
+#[tauri::command]
+fn create_mobile_pairing_preview(
+    desktop_host_id: String,
+    ttl_seconds: Option<u64>,
+) -> Result<mobile_pairing::MobilePairingSession, String> {
+    mobile_pairing::create_mobile_pairing_session(&desktop_host_id, ttl_seconds, None)
+}
+
+#[tauri::command]
+fn generate_offline_recovery_guide(
+    target_model: String,
+    target_arch: String,
+    catalog_entry_id: String,
+    plan_sha256: Option<String>,
+) -> Result<mobile_pairing::OfflineRecoveryGuide, String> {
+    mobile_pairing::generate_offline_recovery_guide(
+        &target_model,
+        &target_arch,
+        &catalog_entry_id,
+        plan_sha256,
+    )
+}
+
+#[tauri::command]
 fn boot_workspace_catalog() -> Result<serde_json::Value, String> {
     let facts=boot_workspace::model_facts()?;
     Ok(serde_json::json!({"models": boot_workspace::MODELS, "version": boot_workspace::OCLP_VERSION, "revision": boot_workspace::OCLP_REVISION, "facts": facts}))
@@ -2096,6 +2137,10 @@ fn main() {
         load_os_image_catalog,
         assess_driver_readiness,
         evaluate_precision_preflight,
+        list_toolkit_profiles,
+        plan_toolkit_profile,
+        create_mobile_pairing_preview,
+        generate_offline_recovery_guide,
         analyze_windows_recovery_source,
         plan_windows_recovery_source,
         verify_windows_recovery_source_identity
@@ -2108,6 +2153,10 @@ fn main() {
         load_os_image_catalog,
         assess_driver_readiness,
         evaluate_precision_preflight,
+        list_toolkit_profiles,
+        plan_toolkit_profile,
+        create_mobile_pairing_preview,
+        generate_offline_recovery_guide,
         boot_workspace_catalog,
         plan_opencore_target,
         inspect_boot_workspace,
