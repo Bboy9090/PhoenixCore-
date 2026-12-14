@@ -1047,6 +1047,13 @@ def build_write_plan_payload(drive_path, image_path):
         block_reasons.append(image_err)
     if not drive_ok:
         block_reasons.append(drive_err)
+    if image_ok and drive_ok:
+        img_bytes = int((image_inspection.get("image") or {}).get("size_bytes") or 0)
+        drive_gb = float((drive_safety.get("drive") or {}).get("total_size_gb") or 0.0)
+        if img_bytes > 0 and drive_gb > 0.0 and img_bytes > int(drive_gb * (1024**3)):
+            block_reasons.append(
+                f"Insufficient media capacity: image ({img_bytes} bytes) exceeds target drive capacity ({drive_gb} GB)."
+            )
 
     if block_reasons:
         payload["eligible"] = False
@@ -1223,6 +1230,9 @@ def build_write_plan_audit_payload(drive_path, image_path):
     safe_mode_confirmed = (
         write_plan.get("safe_mode") is True and write_plan.get("destructive") is False
     )
+    write_plan_eligible = bool(write_plan.get("eligible")) and not bool(
+        write_plan.get("blocked")
+    )
 
     checks = [
         {
@@ -1254,6 +1264,11 @@ def build_write_plan_audit_payload(drive_path, image_path):
             "id": "safe_mode_confirmed",
             "label": "Safe mode is confirmed",
             "passed": safe_mode_confirmed,
+        },
+        {
+            "id": "write_plan_eligible",
+            "label": "Underlying write plan is unblocked and eligible",
+            "passed": write_plan_eligible,
         },
     ]
 
