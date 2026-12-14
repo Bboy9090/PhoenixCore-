@@ -115,6 +115,20 @@ interface OfflineRecoveryGuide {
   schema: string; target_model: string; os_name: string; official_download_url: string;
   boot_selection_guidance: string[]; recovery_steps: string[]; guide_sha256: string;
 }
+interface OsStudioPlanReceipt {
+  schema: string; studio_kind: string; status: string; recommended_layout: string;
+  minimum_media_gb: number; dedicated_media_required: boolean; persistence_status?: string | null;
+  host_capability_ok: boolean; blocked_reasons: string[]; warnings: string[]; receipt_sha256: string;
+}
+interface BootItBackPlanReceipt {
+  schema: string; recommended_path: string; destructive_reinstall_recommended: boolean;
+  backup_required_before_reinstall: boolean; bobclone_raw_disk_writes_prohibited: boolean;
+  steps: string[]; limitations: string[]; receipt_sha256: string;
+}
+interface InstallItVerificationReceipt {
+  schema: string; verification_status: string; evidence_class: string;
+  blockers: string[]; next_steps: string[]; receipt_sha256: string;
+}
 
 const hex = (v: number) => v.toString(16).padStart(4, "0").toUpperCase();
 const label = (d: UsbRecord) => d.product_name || d.vendor_name || "USB endpoint";
@@ -154,6 +168,10 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
   const [toolkitPlan, setToolkitPlan] = useState<ToolkitPlanReceipt | null>(null);
   const [pairingSession, setPairingSession] = useState<MobilePairingSession | null>(null);
   const [offlineGuide, setOfflineGuide] = useState<OfflineRecoveryGuide | null>(null);
+  const [studioKind, setStudioKind] = useState("windows_media");
+  const [studioPlan, setStudioPlan] = useState<OsStudioPlanReceipt | null>(null);
+  const [bootItBackPlan, setBootItBackPlan] = useState<BootItBackPlanReceipt | null>(null);
+  const [installItReport, setInstallItReport] = useState<InstallItVerificationReceipt | null>(null);
 
   const inspectAvailable = available || isDesktopRuntime();
   const activeBusy = hashing || inspectingImage || choosing || preflightBusy;
@@ -311,6 +329,72 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
     finally { setPreflightBusy(false); }
   }
 
+  async function runOsStudioPlanner() {
+    if (!inspectAvailable || activeBusy) return;
+    setPreflightBusy(true); setPreflightError(""); setStudioPlan(null);
+    try {
+      const res = await invoke<OsStudioPlanReceipt>("plan_os_studio_workflow", {
+        request: {
+          studio_kind: studioKind,
+          host_os: "",
+          target_arch: appleSilicon ? "arm64" : targetArch,
+          firmware_mode: "uefi_gpt",
+          distro_or_edition: selectedCatalogId,
+          install_wim_size_bytes: imageReport?.size_bytes ?? null,
+          media_capacity_gb: studioKind === "windows_portable" ? 64 : 16,
+          persistence_requested: studioKind === "linux_live",
+          chromebook_board_id: null,
+          managed_device: false,
+          bypass_requested: false,
+          external_ssd_usb3: studioKind === "windows_portable",
+        },
+      });
+      setStudioPlan(res);
+    } catch (e) { setPreflightError(String(e)); }
+    finally { setPreflightBusy(false); }
+  }
+
+  async function runBootItBackAndInstallIt() {
+    if (!inspectAvailable || activeBusy) return;
+    setPreflightBusy(true); setPreflightError("");
+    try {
+      const bib = await invoke<BootItBackPlanReceipt>("plan_bootitback_recovery", {
+        request: {
+          target_model: targetModel.trim() || "Target Computer",
+          installed_os: activeCatalogEntry?.name ?? "Windows 11",
+          symptom: problemCategory === "will_not_boot" ? "wont_boot" : problemCategory === "data_rescue" ? "data_rescue_first" : "os_reinstall_requested",
+          has_accessible_user_data: true,
+          encrypted_volume_detected: false,
+          smart_or_io_failure_evidence: false,
+          bobclone_backup_verified: false,
+        },
+      });
+      setBootItBackPlan(bib);
+      const inst = await invoke<InstallItVerificationReceipt>("evaluate_installit_verification", {
+        input: {
+          target_model: targetModel.trim() || "Target Computer",
+          target_os: activeCatalogEntry?.name ?? "Windows 11",
+          expected_os_version: activeCatalogEntry?.version ?? "24H2",
+          media_created: Boolean(preflight?.can_advance_to_media_write),
+          media_readback_verified: Boolean(imageReport),
+          boot_qualified: Boolean(preflight?.vm_boot_qualified_only),
+          installer_loaded: false,
+          os_booted_without_usb: false,
+          observed_os_version: null,
+          hardware_recognized: false,
+          storage_available: false,
+          network_ready: false,
+          required_drivers_verified: false,
+          critical_errors: [],
+          unattended_requested: false,
+          contains_embedded_credentials: false,
+        },
+      });
+      setInstallItReport(inst);
+    } catch (e) { setPreflightError(String(e)); }
+    finally { setPreflightBusy(false); }
+  }
+
   return <section className="bib-desk" aria-label="Boot It Back inspection">
     <div className="bib-intro">
       <div><p className="eyebrow">BOOT IT BACK · READ-ONLY OBSERVER</p><h2>See the evidence. Preserve the source.</h2><p>Inspect USB endpoints, image container headers, official OS catalog compatibility, OmniDriver readiness, and the 13-stage Precision USB pre-flight state machine.</p></div>
@@ -423,6 +507,37 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
             <strong>Offline Guide: {offlineGuide.os_name}</strong>
             <p className="suite-muted">{offlineGuide.boot_selection_guidance[offlineGuide.boot_selection_guidance.length - 1]}</p>
             {mode === "professional" && <code>guide_sha256: {offlineGuide.guide_sha256}</code>}
+          </div>}
+        </div>
+      </section>
+      <section className="panel bib-panel">
+        <div className="panel-heading"><div><p className="eyebrow">OS STUDIOS · BOOTITBACK · INSTALLIT</p><h3>Media studios &amp; install check</h3></div><span>W10-16 · 20 · 22</span></div>
+        <div className="bib-inner">
+          <label className="path-field"><span>OS Studio Adapter</span>
+            <select disabled={activeBusy} value={studioKind} onChange={e=>setStudioKind(e.target.value)}>
+              <option value="windows_media">Windows Media Studio (FAT32 / WIM)</option>
+              <option value="linux_live">Linux Live &amp; Persistence Studio</option>
+              <option value="macos_installer">macOS createinstallmedia Studio</option>
+              <option value="chromebook_recovery">Chromebook / ChromeOS Recovery</option>
+              <option value="windows_portable">Windows Portable Workspace (SSD)</option>
+            </select>
+          </label>
+          <button className="suite-secondary" disabled={!inspectAvailable||activeBusy} onClick={runOsStudioPlanner}>Evaluate OS Studio Layout</button>
+          {studioPlan && <div className="bib-receipt" role="status">
+            <strong className={studioPlan.status==="ready_for_guided_media_prep"?"suite-match":"suite-error"}>{studioPlan.studio_kind} · {studioPlan.status}</strong>
+            <p className="suite-muted">Layout: {studioPlan.recommended_layout} · min {studioPlan.minimum_media_gb} GB{studioPlan.persistence_status ? " · Persistence: "+studioPlan.persistence_status : ""}</p>
+            {studioPlan.blocked_reasons.map(b => <p key={b} className="suite-error">{b}</p>)}
+            {mode === "professional" && studioPlan.warnings.slice(0, 2).map(w => <p key={w} className="suite-muted">{w}</p>)}
+          </div>}
+          <button className="suite-secondary" disabled={!inspectAvailable||activeBusy} onClick={runBootItBackAndInstallIt}>Evaluate BootItBack &amp; InstallIt Check</button>
+          {bootItBackPlan && <div className="bib-receipt" role="status">
+            <strong>BootItBack: {bootItBackPlan.recommended_path}</strong>
+            <p className="suite-muted">Backup required first: {String(bootItBackPlan.backup_required_before_reinstall)} · BobClone raw writes blocked: {String(bootItBackPlan.bobclone_raw_disk_writes_prohibited)}</p>
+          </div>}
+          {installItReport && <div className="bib-receipt" role="status">
+            <strong className={installItReport.verification_status==="verified_complete"?"suite-match":"suite-error"}>InstallIt: {installItReport.verification_status}</strong>
+            <p className="suite-muted">{installItReport.evidence_class}</p>
+            {mode === "professional" && <code>receipt_sha256: {installItReport.receipt_sha256}</code>}
           </div>}
         </div>
       </section>

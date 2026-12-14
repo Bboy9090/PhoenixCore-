@@ -56,6 +56,9 @@ if (storeSafeStart === -1 || directStart === -1 || directStart <= storeSafeStart
     "plan_toolkit_profile",
     "create_mobile_pairing_preview",
     "generate_offline_recovery_guide",
+    "plan_os_studio_workflow",
+    "plan_bootitback_recovery",
+    "evaluate_installit_verification",
     "analyze_windows_recovery_source",
     "plan_windows_recovery_source",
   ]) {
@@ -98,6 +101,9 @@ for (const cmd of [
   "plan_toolkit_profile",
   "create_mobile_pairing_preview",
   "generate_offline_recovery_guide",
+  "plan_os_studio_workflow",
+  "plan_bootitback_recovery",
+  "evaluate_installit_verification",
 ]) {
   if (!rust.slice(directStart).includes(cmd)) failures.push(`Recovery command is missing from direct Tauri command surface: ${cmd}`);
   if (!desk.includes(`"${cmd}"`)) failures.push(`Boot It Back workspace is not wired to ${cmd}`);
