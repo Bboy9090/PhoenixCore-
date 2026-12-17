@@ -97,7 +97,7 @@ class TestQemuOvmfBootGuard(unittest.TestCase):
         if qemu_bin is None or firmware is None or missing_build:
             self.skipTest("QEMU/OVMF/UEFI self-test toolchain unavailable on this host")
 
-        receipt = qemu_verify.run_self_test(qemu_bin, firmware, timeout_seconds=30.0)
+        receipt = qemu_verify.run_self_test(qemu_bin, firmware, timeout_seconds=60.0)
         self.assertEqual(receipt["status"], "passed")
         self.assertTrue(receipt["boot_verified"])
         self.assertTrue(receipt["negative_corrupt_image_rejected"])

@@ -15,7 +15,9 @@ mod image_inspector;
 mod mobile_pairing;
 mod omnidriver_adapter;
 mod os_catalog;
+mod os_studio_planner;
 mod preflight_state_machine;
+mod recovery_install_engine;
 mod recovery_session;
 mod toolkit_builder;
 #[cfg(test)]
@@ -2108,6 +2110,27 @@ fn generate_offline_recovery_guide(
 }
 
 #[tauri::command]
+fn plan_os_studio_workflow(
+    request: os_studio_planner::OsStudioRequest,
+) -> Result<os_studio_planner::OsStudioPlanReceipt, String> {
+    os_studio_planner::plan_os_studio_workflow(&request)
+}
+
+#[tauri::command]
+fn plan_bootitback_recovery(
+    request: recovery_install_engine::BootItBackRequest,
+) -> Result<recovery_install_engine::BootItBackPlanReceipt, String> {
+    recovery_install_engine::plan_bootitback_recovery(&request)
+}
+
+#[tauri::command]
+fn evaluate_installit_verification(
+    input: recovery_install_engine::InstallItVerificationInput,
+) -> Result<recovery_install_engine::InstallItVerificationReceipt, String> {
+    recovery_install_engine::evaluate_installit_verification(&input)
+}
+
+#[tauri::command]
 fn boot_workspace_catalog() -> Result<serde_json::Value, String> {
     let facts=boot_workspace::model_facts()?;
     Ok(serde_json::json!({"models": boot_workspace::MODELS, "version": boot_workspace::OCLP_VERSION, "revision": boot_workspace::OCLP_REVISION, "facts": facts}))
@@ -2141,6 +2164,9 @@ fn main() {
         plan_toolkit_profile,
         create_mobile_pairing_preview,
         generate_offline_recovery_guide,
+        plan_os_studio_workflow,
+        plan_bootitback_recovery,
+        evaluate_installit_verification,
         analyze_windows_recovery_source,
         plan_windows_recovery_source,
         verify_windows_recovery_source_identity
@@ -2157,6 +2183,9 @@ fn main() {
         plan_toolkit_profile,
         create_mobile_pairing_preview,
         generate_offline_recovery_guide,
+        plan_os_studio_workflow,
+        plan_bootitback_recovery,
+        evaluate_installit_verification,
         boot_workspace_catalog,
         plan_opencore_target,
         inspect_boot_workspace,
