@@ -5,7 +5,14 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-pub const OMNIDRIVER_COMMIT: &str = "913e0d522e2f296e078b826085e71e665253871e";
+pub const OMNIDRIVER_COMMIT: &str = "fb6dabe142685503eff5594f0549469d9d636335";
+pub const EVIDENCE_EXACT_ID_MATCH: &str = "EXACT_ID_MATCH";
+pub const EVIDENCE_COMPATIBLE_ID_MATCH: &str = "COMPATIBLE_ID_MATCH";
+pub const EVIDENCE_VENDOR_FAMILY_CANDIDATE: &str = "VENDOR_FAMILY_CANDIDATE";
+pub const EVIDENCE_NAME_HEURISTIC_CANDIDATE: &str = "NAME_HEURISTIC_CANDIDATE";
+pub const EVIDENCE_INSUFFICIENT: &str = "INSUFFICIENT_EVIDENCE";
+pub const EVIDENCE_INCOMPATIBLE: &str = "INCOMPATIBLE";
+pub const EVIDENCE_UNSUPPORTED_PLATFORM: &str = "UNSUPPORTED_PLATFORM";
 const MAX_SCAN_DEPTH: usize = 6;
 const MAX_INF_FILES: usize = 256;
 const MAX_INF_BYTES: usize = 1024 * 1024;
@@ -30,11 +37,21 @@ pub struct DriverMatchCandidate {
     pub hardware_id_queried: String,
     pub matched_id: String,
     pub match_tier: String,
-    pub heuristic_score: u8,
+    pub evidence_class: String,
     pub provenance_state: String,
     pub catalog_present: bool,
     pub package: ParsedInfPackage,
     pub notes: String,
+}
+
+fn evidence_rank(evidence_class: &str) -> u8 {
+    match evidence_class {
+        EVIDENCE_EXACT_ID_MATCH => 4,
+        EVIDENCE_COMPATIBLE_ID_MATCH => 3,
+        EVIDENCE_VENDOR_FAMILY_CANDIDATE => 2,
+        EVIDENCE_NAME_HEURISTIC_CANDIDATE => 1,
+        _ => 0,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -310,11 +327,11 @@ fn match_package(target_hwid: &str, pkg: &ParsedInfPackage) -> Option<DriverMatc
                 hardware_id_queried: target_hwid.to_string(),
                 matched_id: inf_id.clone(),
                 match_tier: "exact_hardware_id".to_string(),
-                heuristic_score: 100,
+                evidence_class: EVIDENCE_EXACT_ID_MATCH.to_string(),
                 provenance_state: provenance.to_string(),
                 catalog_present: pkg.catalog_present,
                 package: pkg.clone(),
-                notes: "Exact hardware identifier match; local INF/CAT SHA-256 computed without claiming OS installation.".to_string(),
+                notes: "Exact hardware identifier match; local INF/CAT SHA-256 computed without claiming OS/signature/installation verification.".to_string(),
             });
         }
     }
@@ -324,9 +341,9 @@ fn match_package(target_hwid: &str, pkg: &ParsedInfPackage) -> Option<DriverMatc
         for inf_id in &pkg.supported_hardware_ids {
             if inf_id.contains(&vid_pid) {
                 let inf_mi = extract_mi(inf_id);
-                let (tier, score) = match (&target_mi, &inf_mi) {
-                    (Some(a), Some(b)) if a == b => ("vid_pid_interface", 95),
-                    _ => ("vid_pid_core", 90),
+                let (tier, evidence_class) = match (&target_mi, &inf_mi) {
+                    (Some(a), Some(b)) if a == b => ("vid_pid_interface", EVIDENCE_EXACT_ID_MATCH),
+                    _ => ("vid_pid_core", EVIDENCE_COMPATIBLE_ID_MATCH),
                 };
                 let provenance = if pkg.catalog_present {
                     "integrity_verified"
@@ -337,7 +354,7 @@ fn match_package(target_hwid: &str, pkg: &ParsedInfPackage) -> Option<DriverMatc
                     hardware_id_queried: target_hwid.to_string(),
                     matched_id: inf_id.clone(),
                     match_tier: tier.to_string(),
-                    heuristic_score: score,
+                    evidence_class: evidence_class.to_string(),
                     provenance_state: provenance.to_string(),
                     catalog_present: pkg.catalog_present,
                     package: pkg.clone(),
@@ -354,11 +371,11 @@ fn match_package(target_hwid: &str, pkg: &ParsedInfPackage) -> Option<DriverMatc
                     hardware_id_queried: target_hwid.to_string(),
                     matched_id: inf_id.clone(),
                     match_tier: "heuristic_vendor_family".to_string(),
-                    heuristic_score: 65,
+                    evidence_class: EVIDENCE_VENDOR_FAMILY_CANDIDATE.to_string(),
                     provenance_state: "candidate".to_string(),
                     catalog_present: pkg.catalog_present,
                     package: pkg.clone(),
-                    notes: "Vendor-family heuristic candidate only (never treated as verified compatibility probability).".to_string(),
+                    notes: "Vendor-family candidate only; hardware-ID text is not proof of compatibility or safety.".to_string(),
                 });
             }
         }
@@ -439,7 +456,7 @@ pub fn assess_driver_readiness(
             .iter()
             .filter_map(|pkg| match_package(hwid, pkg))
             .collect();
-        hwid_matches.sort_by(|a, b| b.heuristic_score.cmp(&a.heuristic_score));
+        hwid_matches.sort_by(|a, b| evidence_rank(&b.evidence_class).cmp(&evidence_rank(&a.evidence_class)));
         if hwid_matches.is_empty() {
             unmatched_hardware_ids.push(hwid.clone());
         } else {
@@ -505,6 +522,7 @@ mod tests {
         assert_eq!(receipt.packages_indexed, 1);
         assert_eq!(receipt.matches.len(), 1);
         assert_eq!(receipt.matches[0].match_tier, "exact_hardware_id");
+        assert_eq!(receipt.matches[0].evidence_class, EVIDENCE_EXACT_ID_MATCH);
         assert_eq!(receipt.matches[0].provenance_state, "integrity_verified");
         assert!(receipt.matches[0].catalog_present);
         assert_eq!(receipt.unmatched_hardware_ids, vec!["PCI\\VEN_8086&DEV_9999"]);
@@ -542,6 +560,7 @@ mod tests {
         .unwrap();
         assert_eq!(receipt.matches.len(), 1);
         assert_eq!(receipt.matches[0].match_tier, "heuristic_vendor_family");
+        assert_eq!(receipt.matches[0].evidence_class, EVIDENCE_VENDOR_FAMILY_CANDIDATE);
         assert_eq!(receipt.matches[0].provenance_state, "candidate");
         assert!(receipt.heuristic_is_not_verified_probability);
 

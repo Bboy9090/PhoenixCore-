@@ -29,6 +29,7 @@ class TestOmniDriverReadiness(unittest.TestCase):
             self.assertEqual(receipt["packages_indexed"], 1)
             self.assertEqual(len(receipt["matches"]), 1)
             self.assertEqual(receipt["matches"][0]["match_tier"], "exact_hardware_id")
+            self.assertEqual(receipt["matches"][0]["evidence_class"], "EXACT_ID_MATCH")
             self.assertEqual(
                 receipt["matches"][0]["provenance_state"], "integrity_verified"
             )
@@ -60,6 +61,9 @@ class TestOmniDriverReadiness(unittest.TestCase):
             self.assertEqual(len(heuristic["matches"]), 1)
             self.assertEqual(
                 heuristic["matches"][0]["match_tier"], "heuristic_vendor_family"
+            )
+            self.assertEqual(
+                heuristic["matches"][0]["evidence_class"], "VENDOR_FAMILY_CANDIDATE"
             )
             self.assertEqual(heuristic["matches"][0]["provenance_state"], "candidate")
 
