@@ -15,7 +15,13 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = "bws.omnidriver-readiness/v1"
-OMNIDRIVER_SOURCE_COMMIT = "913e0d522e2f296e078b826085e71e665253871e"
+OMNIDRIVER_SOURCE_COMMIT = "fb6dabe142685503eff5594f0549469d9d636335"
+EVIDENCE_RANK = {
+    "EXACT_ID_MATCH": 4,
+    "COMPATIBLE_ID_MATCH": 3,
+    "VENDOR_FAMILY_CANDIDATE": 2,
+    "NAME_HEURISTIC_CANDIDATE": 1,
+}
 MAX_SCAN_DEPTH = 6
 MAX_INF_FILES = 256
 MAX_INF_BYTES = 1024 * 1024
@@ -201,7 +207,7 @@ def match_hwid(target_hwid: str, pkg: dict[str, Any]) -> dict[str, Any] | None:
             "hardware_id_queried": target_hwid,
             "matched_id": target,
             "match_tier": "exact_hardware_id",
-            "heuristic_score": 100,
+            "evidence_class": "EXACT_ID_MATCH",
             "provenance_state": provenance_core,
             "catalog_present": cat_present,
             "package": pkg,
@@ -215,14 +221,14 @@ def match_hwid(target_hwid: str, pkg: dict[str, Any]) -> dict[str, Any] | None:
             if token in cand:
                 c_mi = MI_RE.search(cand)
                 if t_mi and c_mi and t_mi.group(0).upper() == c_mi.group(0).upper():
-                    tier, score = "vid_pid_interface", 95
+                    tier, ev_class = "vid_pid_interface", "EXACT_ID_MATCH"
                 else:
-                    tier, score = "vid_pid_core", 90
+                    tier, ev_class = "vid_pid_core", "COMPATIBLE_ID_MATCH"
                 return {
                     "hardware_id_queried": target_hwid,
                     "matched_id": cand,
                     "match_tier": tier,
-                    "heuristic_score": score,
+                    "evidence_class": ev_class,
                     "provenance_state": provenance_core,
                     "catalog_present": cat_present,
                     "package": pkg,
@@ -237,7 +243,7 @@ def match_hwid(target_hwid: str, pkg: dict[str, Any]) -> dict[str, Any] | None:
                     "hardware_id_queried": target_hwid,
                     "matched_id": cand,
                     "match_tier": "heuristic_vendor_family",
-                    "heuristic_score": 65,
+                    "evidence_class": "VENDOR_FAMILY_CANDIDATE",
                     "provenance_state": "candidate",
                     "catalog_present": cat_present,
                     "package": pkg,
@@ -302,7 +308,9 @@ def inspect_omnidriver_readiness(
     unmatched: list[str] = []
     for hwid in cleaned_hwids:
         found = [m for pkg in packages if (m := match_hwid(hwid, pkg)) is not None]
-        found.sort(key=lambda item: item["heuristic_score"], reverse=True)
+        found.sort(
+            key=lambda item: EVIDENCE_RANK.get(item["evidence_class"], 0), reverse=True
+        )
         if found:
             matches.extend(found)
         else:

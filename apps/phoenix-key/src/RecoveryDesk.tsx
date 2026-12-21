@@ -70,7 +70,7 @@ interface OsImageCatalog {
 }
 interface DriverMatchCandidate {
   hardware_id_queried: string; matched_id: string; match_tier: string;
-  heuristic_score: number; provenance_state: string; catalog_present: boolean;
+  evidence_class: string; provenance_state: string; catalog_present: boolean;
   notes: string;
   package: {
     inf_path: string; inf_file_name: string; inf_sha256: string;
@@ -472,7 +472,7 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
           {driverReceipt && <div className="bib-receipt" role="status">
             <strong>OmniDriver: {driverReceipt.packages_indexed} .INF indexed · {driverReceipt.matches.length} candidate(s)</strong>
             <p className="suite-muted">Read-only assessment · Installed: {String(driverReceipt.installed)} · Working verified: {String(driverReceipt.working_verified)}</p>
-            {mode === "professional" && driverReceipt.matches.map((m, idx)=><p key={idx} className="suite-muted">[{m.provenance_state}] {m.match_tier} ({m.heuristic_score}%) → {m.package.inf_file_name}</p>)}
+            {mode === "professional" && driverReceipt.matches.map((m, idx)=><p key={idx} className="suite-muted">[{m.provenance_state}] {m.evidence_class} ({m.match_tier}) → {m.package.inf_file_name}</p>)}
           </div>}
           {preflight && <div className="bib-receipt" role="status">
             <strong className={preflight.failure_codes.length?"suite-error":"suite-match"}>{preflight.recommended_recovery_path}</strong>
