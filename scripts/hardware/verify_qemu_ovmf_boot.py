@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Disposable copy-on-write QEMU/OVMF UEFI boot verifier (Phoenix Key Wave 21).
+"""Disposable copy-on-write QEMU/OVMF UEFI boot verifier (ARCWYRE Drive Wave 21).
 
 Verifies whether a regular-file image boots under sandboxed QEMU x86_64 + OVMF
 using strictly read-only firmware flash and copy-on-write `-snapshot` storage.

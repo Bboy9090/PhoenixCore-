@@ -34,13 +34,13 @@ This file records current PhoenixCore limitations. It is intentionally stricter 
 - PhoenixCore’s historical simulated ISO assembler does not create a real ISO and must not be used as production evidence.
 - Real ARCWYRE edition ISOs belong to the native repository build pipeline.
 
-## Phoenix Key
+## ARCWYRE Drive
 
 - Windows MSI and NSIS preview installers have source, checksum, install, launch, uninstall, and cleanup evidence.
 - They are unsigned.
 - Update and rollback have not been proven.
 - ARCWYRE embedding and native runtime compatibility have not been proven.
-- Phoenix Key remains a verified unsigned preview with partial lifecycle evidence, not a release artifact.
+- ARCWYRE Drive remains a verified unsigned preview with partial lifecycle evidence, not a release artifact.
 
 ## PhoenixCore Desktop and Mobile
 

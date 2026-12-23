@@ -59,4 +59,4 @@ verified completion.
 
 ## Repository-specific requirements
 
-Phoenix Key: preserve the actual recovery product boundary, approved Mac design, existing Windows parity and independently verified boot-media evidence. Never infer physical bootability from an image inspection or successful build. Keep all drive operations authorization-gated.
+ARCWYRE Drive (formerly Phoenix Key): preserve the actual recovery product boundary, approved Mac design, existing Windows parity and independently verified boot-media evidence. Never infer physical bootability from an image inspection or successful build. Keep all drive operations authorization-gated.

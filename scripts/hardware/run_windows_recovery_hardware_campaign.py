@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-r"""Orchestrate Phoenix Key's read-only Windows Recovery Forge hardware campaign.
+r"""Orchestrate ARCWYRE Drive's read-only Windows Recovery Forge hardware campaign.
 
 This harness never formats, repartitions, mounts, dismounts, writes to, or restores
 the target. It records evidence around operator-performed physical reconnect and

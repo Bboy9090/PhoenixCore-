@@ -14,7 +14,7 @@ const packageJson = JSON.parse(readFileSync(resolve(appRoot, "package.json"), "u
 const signatureObservations = JSON.parse(
   readFileSync(join(bundleRoot, "phoenix-key.signature-observation.json"), "utf8")
 );
-const buildWorkflow = process.env.PHOENIX_KEY_BUILD_WORKFLOW ?? "Phoenix Key Desktop";
+const buildWorkflow = process.env.PHOENIX_KEY_BUILD_WORKFLOW ?? "ARCWYRE Drive Desktop";
 const buildCommand = process.env.PHOENIX_KEY_BUILD_COMMAND ?? "npm run desktop:build";
 
 function requireValue(condition, message) {
@@ -74,7 +74,7 @@ function findArtifacts(directory, extension, kind) {
 
 const sourceCommit = process.env.SOURCE_COMMIT ?? "";
 requireValue(/^[0-9a-f]{40}$/.test(sourceCommit), "SOURCE_COMMIT must be a 40-character lowercase Git commit");
-requireValue(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(packageJson.version), "Phoenix Key package version must be semantic");
+requireValue(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(packageJson.version), "ARCWYRE Drive package version must be semantic");
 
 const artifacts = [
   ...findArtifacts("msi", ".msi", "windows-msi"),
@@ -85,8 +85,8 @@ requireValue(signatureByFilename.size === artifacts.length, "signature observati
 const receipt = {
   schema_version: "bws.source-app-artifact/v1",
   app_id: "phoenix-usb-creator",
-  product_alias: "Phoenix Key",
-  display_name: "Phoenix USB Creator / Phoenix Key",
+  product_alias: "ARCWYRE Drive",
+  display_name: "ARCWYRE Drive (formerly ARCWYRE Drive / Phoenix USB Creator)",
   source: {
     repository: "Bboy9090/PhoenixCore-",
     commit: sourceCommit,

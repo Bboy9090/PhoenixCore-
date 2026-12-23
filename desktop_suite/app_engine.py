@@ -1,4 +1,4 @@
-"""Phoenix Key (PhoenixCore) — Serves compiled dashboard + full in-process read-only USB/Image/Contract bridge."""
+"""ARCWYRE Drive (PhoenixCore) — Serves compiled dashboard + full in-process read-only USB/Image/Contract bridge."""
 
 from __future__ import annotations
 

@@ -6,7 +6,7 @@
     "devPath": "http://localhost:1420",
     "distDir": "../dist"
   },
-  "package": { "productName": "Phoenix Key", "version": "3.2.0" },
+  "package": { "productName": "ARCWYRE Drive", "version": "3.2.0" },
   "tauri": {
     "allowlist": {
       "all": false,
@@ -19,12 +19,12 @@
       "copyright": "Copyright © 2026 Bobby's World",
       "identifier": "com.bobbysworld.phoenixkey",
       "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
-      "longDescription": "PhoenixCore guarded recovery-media writing and connected-device discovery powered by BootForge.",
+      "longDescription": "Guarded recovery-media creation, connected-device discovery, and recovery analysis powered by PhoenixCore and libbootforge.",
       "shortDescription": "Reignite. Rebuild. Reboot.",
       "targets": ["msi", "nsis"],
-      "windows": { "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true } }
+      "windows": { "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true }, "wix": { "fragmentPaths": ["windows/legacy-phoenix-key-upgrade.wxs"], "componentRefs": ["LegacyPhoenixKeyUpgrade"] }, "nsis": { "template": "windows/installer.nsi" } }
     },
     "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" },
-    "windows": [{ "center": true, "fullscreen": false, "height": 820, "minHeight": 720, "minWidth": 1040, "resizable": true, "title": "Phoenix Key · PhoenixCore", "width": 1320 }]
+    "windows": [{ "center": true, "fullscreen": false, "height": 820, "minHeight": 720, "minWidth": 1040, "resizable": true, "title": "ARCWYRE Drive", "width": 1320 }]
   }
 }

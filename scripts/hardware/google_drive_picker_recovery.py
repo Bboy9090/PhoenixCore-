@@ -190,8 +190,8 @@ class PickerCallbackHandler(BaseHTTPRequestHandler):
             return
         type(self).callback_query = parsed.query
         body = (
-            b"Phoenix Key received the Google Drive selection. "
-            b"You can close this browser tab and return to Phoenix Key."
+            b"ARCWYRE Drive received the Google Drive selection. "
+            b"You can close this browser tab and return to ARCWYRE Drive."
         )
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -230,7 +230,7 @@ def picker_download(
             challenge=challenge,
         )
         if not browser_open(authorization_url, new=2):
-            raise PickerError("Phoenix Key could not open the system browser.")
+            raise PickerError("ARCWYRE Drive could not open the system browser.")
         deadline = time.monotonic() + CALLBACK_TIMEOUT_SECONDS
         while (
             PickerCallbackHandler.callback_query is None and time.monotonic() < deadline

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture read-only macOS whole-disk evidence for Phoenix Key.
+"""Capture read-only macOS whole-disk evidence for ARCWYRE Drive.
 
 This collector never opens a raw device for writing and never mounts, unmounts,
 formats, partitions, or otherwise mutates storage. It qualifies whether a macOS

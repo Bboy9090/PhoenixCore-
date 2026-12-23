@@ -1,8 +1,8 @@
-# Phoenix Key Repository Boundary
+# ARCWYRE Drive (formerly ARCWYRE Drive) Repository Boundary
 
 ## Decision
 
-Phoenix Key is a PhoenixCore application. `Bootforge-usb` remains the low-level connected-device detection project and is consumed as a pinned dependency.
+ARCWYRE Drive is a PhoenixCore application. `Bootforge-usb` remains the low-level connected-device detection project and is consumed as a pinned dependency.
 
 ## Ownership
 
@@ -16,7 +16,7 @@ Phoenix Key is a PhoenixCore application. `Bootforge-usb` remains the low-level 
 
 ## Integration contract
 
-Phoenix Key has two intentionally different hardware lanes:
+ARCWYRE Drive has two intentionally different hardware lanes:
 
 1. Device Forge calls the pinned `libbootforge` Rust API for phones and USB peripherals.
 2. Media Builder calls the canonical PhoenixCore Python scanner and `--plan-write` dry-run contract for removable storage.
@@ -34,4 +34,4 @@ The desktop binary embeds the canonical PhoenixCore Python sources at compile ti
 
 ## Migration rule
 
-Do not delete the donor Phoenix Key application from `Bootforge-usb` until the PhoenixCore installer passes CI and real Windows hardware validation. After parity, the donor UI may be reduced to a library integration example while `apps/phoenix-key` remains the product source of truth.
+Do not delete the donor ARCWYRE Drive application from `Bootforge-usb` until the PhoenixCore installer passes CI and real Windows hardware validation. After parity, the donor UI may be reduced to a library integration example while `apps/phoenix-key` remains the product source of truth.
