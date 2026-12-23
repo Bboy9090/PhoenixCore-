@@ -21,7 +21,11 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$ProductName = "ARCWYRE Drive"
+# The 3.1.0 baseline shipped as "Phoenix Key"; the candidate is the renamed
+# "ARCWYRE Drive". Updating must replace the old registration in place.
+$BaselineProductName = "Phoenix Key"
+$CandidateProductName = "ARCWYRE Drive"
+$KnownProductNames = @($BaselineProductName, $CandidateProductName)
 $BaselineVersion = "3.1.0"
 $CandidateVersion = "3.2.0"
 $BaselineInstaller = (Resolve-Path -LiteralPath $BaselineInstaller).Path
@@ -39,6 +43,7 @@ function Invoke-CheckedProcess {
 }
 
 function Get-UninstallEntries {
+    param([string[]]$Names = $KnownProductNames)
     $paths = @(
         "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
         "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
@@ -47,35 +52,37 @@ function Get-UninstallEntries {
     $entries = @()
     foreach ($path in $paths) {
         $entries += Get-ItemProperty -Path $path -ErrorAction SilentlyContinue |
-            Where-Object { $_.PSObject.Properties.Name -contains "DisplayName" -and $_.DisplayName -eq $ProductName }
+            Where-Object { $_.PSObject.Properties.Name -contains "DisplayName" -and $Names -contains $_.DisplayName }
     }
     return @($entries)
 }
 
 function Find-Executable {
-    $entries = @(Get-UninstallEntries)
+    param([string]$Name = $CandidateProductName)
+    $entries = @(Get-UninstallEntries @($Name))
     $candidates = @()
     foreach ($entry in $entries) {
         if ($entry.PSObject.Properties.Name -contains "InstallLocation" -and -not [string]::IsNullOrWhiteSpace([string]$entry.InstallLocation)) {
-            $candidates += Join-Path ([string]$entry.InstallLocation).Trim().Trim('"') "ARCWYRE Drive.exe"
+            $candidates += Join-Path ([string]$entry.InstallLocation).Trim().Trim('"') "$Name.exe"
         }
         if ($entry.PSObject.Properties.Name -contains "DisplayIcon" -and -not [string]::IsNullOrWhiteSpace([string]$entry.DisplayIcon)) {
             $candidates += ([string]$entry.DisplayIcon).Trim().Trim('"').Split(',')[0]
         }
     }
-    if ($env:ProgramFiles) { $candidates += Join-Path $env:ProgramFiles "ARCWYRE Drive\ARCWYRE Drive.exe" }
-    if ($env:LOCALAPPDATA) { $candidates += Join-Path $env:LOCALAPPDATA "ARCWYRE Drive\ARCWYRE Drive.exe" }
+    if ($env:ProgramFiles) { $candidates += Join-Path $env:ProgramFiles "$Name\$Name.exe" }
+    if ($env:LOCALAPPDATA) { $candidates += Join-Path $env:LOCALAPPDATA "$Name\$Name.exe" }
     foreach ($candidate in $candidates | Select-Object -Unique) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { return (Resolve-Path -LiteralPath $candidate).Path }
     }
-    throw "Installed ARCWYRE Drive executable not found."
+    throw "Installed $Name executable not found."
 }
 
 function Find-NsisUninstaller {
-    $exe = Find-Executable
+    param([string]$Name = $CandidateProductName)
+    $exe = Find-Executable $Name
     $local = Join-Path (Split-Path -Parent $exe) "uninstall.exe"
     if (Test-Path -LiteralPath $local -PathType Leaf) { return (Resolve-Path -LiteralPath $local).Path }
-    foreach ($entry in @(Get-UninstallEntries)) {
+    foreach ($entry in @(Get-UninstallEntries @($Name))) {
         if ($entry.PSObject.Properties.Name -contains "UninstallString") {
             $raw = [string]$entry.UninstallString
             if ($raw -match '^"([^"]+\.exe)"' -and (Test-Path -LiteralPath $Matches[1] -PathType Leaf)) {
@@ -95,17 +102,17 @@ function Install-Package {
 }
 
 function Uninstall-Current {
-    param([string]$MsiPath, [string]$Tag)
+    param([string]$MsiPath, [string]$Tag, [string]$Name = $CandidateProductName)
     if ($InstallerKind -eq "msi") {
         return Invoke-CheckedProcess "msiexec.exe" "/x `"$MsiPath`" /qn /norestart /L*V `"$(Join-Path $OutputDirectory "$Tag-uninstall.log")`"" @(0, 3010)
     }
-    $uninstaller = Find-NsisUninstaller
+    $uninstaller = Find-NsisUninstaller $Name
     return Invoke-CheckedProcess $uninstaller "/S" @(0)
 }
 
 function Assert-Smoke {
-    param([string]$ExpectedVersion, [string]$ExpectedCommit, [string]$Tag)
-    $exe = Find-Executable
+    param([string]$ExpectedVersion, [string]$ExpectedCommit, [string]$Tag, [string]$Name = $CandidateProductName)
+    $exe = Find-Executable $Name
     $receiptPath = Join-Path $OutputDirectory "$Tag-smoke.json"
     $old = $env:PHOENIX_KEY_SMOKE_RECEIPT
     try {
@@ -132,29 +139,35 @@ if (@(Get-UninstallEntries).Count -ne 0) { throw "Runner is not clean before upd
 
 $baselineInstallExit = Install-Package $BaselineInstaller "baseline"
 Start-Sleep -Seconds 2
-$baselineBefore = Assert-Smoke $BaselineVersion $BaselineCommit "baseline-before-update"
+$baselineBefore = Assert-Smoke $BaselineVersion $BaselineCommit "baseline-before-update" $BaselineProductName
 
 $candidateInstallExit = Install-Package $CandidateInstaller "candidate-update"
 Start-Sleep -Seconds 2
-$candidateAfter = Assert-Smoke $CandidateVersion $CandidateCommit "candidate-after-update"
+$candidateAfter = Assert-Smoke $CandidateVersion $CandidateCommit "candidate-after-update" $CandidateProductName
+if (@(Get-UninstallEntries @($BaselineProductName)).Count -ne 0) {
+    throw "Updating to $CandidateProductName left the old $BaselineProductName registration installed side by side."
+}
 
-$candidateUninstallExit = Uninstall-Current $CandidateInstaller "candidate-rollback-remove"
+$candidateUninstallExit = Uninstall-Current $CandidateInstaller "candidate-rollback-remove" $CandidateProductName
 Start-Sleep -Seconds 2
 if (@(Get-UninstallEntries).Count -ne 0) { throw "Candidate registration remains before rollback reinstall." }
 
 $baselineRollbackInstallExit = Install-Package $BaselineInstaller "baseline-rollback"
 Start-Sleep -Seconds 2
-$baselineAfter = Assert-Smoke $BaselineVersion $BaselineCommit "baseline-after-rollback"
+$baselineAfter = Assert-Smoke $BaselineVersion $BaselineCommit "baseline-after-rollback" $BaselineProductName
 
-$baselineCleanupExit = Uninstall-Current $BaselineInstaller "baseline-cleanup"
+$baselineCleanupExit = Uninstall-Current $BaselineInstaller "baseline-cleanup" $BaselineProductName
 Start-Sleep -Seconds 2
 if (@(Get-UninstallEntries).Count -ne 0) { throw "ARCWYRE Drive registration remains after final cleanup." }
-try { [void](Find-Executable); throw "ARCWYRE Drive executable remains after final cleanup." } catch { if ($_.Exception.Message -eq "ARCWYRE Drive executable remains after final cleanup.") { throw } }
+foreach ($name in $KnownProductNames) {
+    try { [void](Find-Executable $name); throw "$name executable remains after final cleanup." } catch { if ($_.Exception.Message -eq "$name executable remains after final cleanup.") { throw } }
+}
 
 $receipt = [ordered]@{
     schema_version = "bws.phoenix-key-update-rollback/v1"
     app_id = "phoenix-usb-creator"
-    product_name = "ARCWYRE Drive"
+    product_name = $CandidateProductName
+    baseline_product_name = $BaselineProductName
     installer_kind = $InstallerKind
     baseline = [ordered]@{
         version = $BaselineVersion
