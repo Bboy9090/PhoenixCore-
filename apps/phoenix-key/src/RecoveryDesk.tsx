@@ -64,6 +64,13 @@ interface OsCatalogEntry {
   fat32_single_file_risk: boolean; known_limitations: string[];
   last_verified_utc: string;
 }
+interface OsImageVerificationReceipt {
+  schema_version: string; catalog_entry_id: string; catalog_entry_name: string;
+  checksum_verification_mode: string; image_path: string; image_sha256: string | null;
+  verified: boolean; method: string; trust_note: string; container_warning: string | null;
+  authenticity_claim: string; bootability_claim: string; feed_file?: string;
+}
+
 interface OsImageCatalog {
   schema_version: string; last_verified_utc: string;
   authority_notes: string[]; entries: OsCatalogEntry[];
@@ -172,9 +179,13 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
   const [studioPlan, setStudioPlan] = useState<OsStudioPlanReceipt | null>(null);
   const [bootItBackPlan, setBootItBackPlan] = useState<BootItBackPlanReceipt | null>(null);
   const [installItReport, setInstallItReport] = useState<InstallItVerificationReceipt | null>(null);
+  const [catalogVerification, setCatalogVerification] = useState<OsImageVerificationReceipt | null>(null);
+  const [verifyBoard, setVerifyBoard] = useState("");
+  const [verifyManifest, setVerifyManifest] = useState("");
+  const [verifying, setVerifying] = useState(false);
 
   const inspectAvailable = available || isDesktopRuntime();
-  const activeBusy = hashing || inspectingImage || choosing || preflightBusy;
+  const activeBusy = hashing || inspectingImage || choosing || preflightBusy || verifying;
   const expectedValid = !expected.trim() || /^[a-f0-9]{64}$/i.test(expected.trim());
   const observedDigest = imageReport?.sha256 ?? identity?.sha256 ?? null;
   const checksum = observedDigest && expectedValid && expected.trim()
@@ -248,6 +259,25 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
       setImageReport(result);
     } catch (e) { setFileError(String(e)); }
     finally { setInspectingImage(false); }
+  }
+
+  async function verifyAgainstCatalog() {
+    if (!available || activeBusy || !filePath.trim() || !expectedValid || !activeCatalogEntry) return;
+    setVerifying(true); setCatalogVerification(null); setFileError("");
+    try {
+      const result = await invoke<OsImageVerificationReceipt>("verify_os_image", {
+        catalogEntryId: activeCatalogEntry.id,
+        imagePath: filePath.trim(),
+        sha256: expected.trim() || null,
+        manifestPath: verifyManifest.trim() || null,
+        board: verifyBoard.trim() || null,
+      });
+      if (result.schema_version !== "bws.os-image-verification/v1" || result.bootability_claim !== "none" ||
+          typeof result.verified !== "boolean" || result.catalog_entry_id !== activeCatalogEntry.id)
+        throw new Error("Incomplete or invalid image verification receipt");
+      setCatalogVerification(result);
+    } catch (e) { setFileError(String(e)); }
+    finally { setVerifying(false); }
   }
 
   async function assessDrivers() {
@@ -427,7 +457,23 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
           {!expectedValid && <p className="suite-error" role="alert">Enter a complete 64-character hexadecimal digest.</p>}
           <button className="plan-button" disabled={!inspectAvailable||activeBusy||!filePath.trim()||!expectedValid} onClick={inspectImageStructure}>{inspectingImage?"Inspecting image…":"Inspect image structure (InspectIt)"}</button>
           <button className="suite-secondary" disabled={!available||activeBusy||!filePath.trim()||!expectedValid} onClick={inspect}>{hashing?"Reading file…":"Calculate SHA-256"}</button>
-          {(hashing || inspectingImage) && <p className="suite-muted" role="status">Reading source bytes. Completion depends on file size and storage speed.</p>}
+          {activeCatalogEntry && <div className="bib-receipt">
+            <strong>Verify against the catalog: {activeCatalogEntry.name}</strong>
+            {activeCatalogEntry.checksum_verification_mode === "chromeos_recovery_manifest" && activeCatalogEntry.id !== "chromeos-flex" &&
+              <label className="path-field"><span>Exact Chromebook board (e.g. hatch, dedede)</span><input disabled={activeBusy} value={verifyBoard} onChange={e=>{setVerifyBoard(e.target.value);setCatalogVerification(null);}} placeholder="board name" /></label>}
+            {activeCatalogEntry.checksum_verification_mode === "official_publisher_manifest_or_user_supplied" &&
+              <label className="path-field"><span>Publisher checksum file (SHA256SUMS), or use the expected SHA-256 above</span><input disabled={activeBusy} value={verifyManifest} onChange={e=>{setVerifyManifest(e.target.value);setCatalogVerification(null);}} placeholder="/path/to/SHA256SUMS" /></label>}
+            {activeCatalogEntry.checksum_verification_mode === "apple_signed_installer_bundle" &&
+              <p className="suite-muted">Checks Apple's own signature on a .pkg, .app or .dmg with the macOS tools. Runs on a Mac only.</p>}
+            <button className="suite-secondary" disabled={!available||activeBusy||!filePath.trim()||!expectedValid} onClick={verifyAgainstCatalog}>{verifying?"Verifying…":"Verify image"}</button>
+            {catalogVerification && <div role="status">
+              <strong className={catalogVerification.verified?"suite-match":"suite-error"}>{catalogVerification.verified?"Verified: matches the official reference":"Not verified"}</strong>
+              <p>{catalogVerification.trust_note}</p>
+              {catalogVerification.container_warning && <p className="suite-error">{catalogVerification.container_warning}</p>}
+              <p className="suite-muted">Method: {catalogVerification.method}{catalogVerification.feed_file ? " · " + catalogVerification.feed_file : ""}. A verified checksum does not prove the image boots on your hardware.</p>
+            </div>}
+          </div>}
+          {(hashing || inspectingImage || verifying) && <p className="suite-muted" role="status">Reading source bytes. Completion depends on file size and storage speed.</p>}
           {fileError && <p className="suite-error" role="alert">{fileError}</p>}
           {imageReport && <div className="bib-receipt" role="status">
             <strong className={checksum==="mismatch"?"suite-error":checksum==="match"?"suite-match":""}>{checksum==="match"?"Digest matches supplied reference":checksum==="mismatch"?"Digest mismatch":"InspectIt static summary — digest computed"}</strong>
