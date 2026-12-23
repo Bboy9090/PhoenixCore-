@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/tauri";
 import RecoveryCenter from "./RecoveryCenter";
+import PhoneLink, { type PhoneProposal } from "./PhoneLink";
 import RecoveryDesk from "./RecoveryDesk";
 import BootStudio from "./BootStudio";
 import "./styles.css";
@@ -9,7 +10,7 @@ import "./unified-shell.css";
 import StudioPalette from "./StudioPalette";
 import "./obsidian-studio.css";
 
-type View = "overview" | "devices" | "media" | "recovery" | "inspection" | "opencore" | "portable";
+type View = "overview" | "devices" | "media" | "recovery" | "inspection" | "opencore" | "portable" | "phone";
 type DeviceMode = "Normal" | "Recovery" | "Dfu" | "Bootloader" | "Fastboot" | "Adb" | "MassStorage" | "Unknown";
 
 interface DeviceInfo {
@@ -100,6 +101,7 @@ function App() {
   const [media, setMedia] = useState<MediaTarget[]>([]);
   const [selectedDevice, setSelectedDevice] = useState<number | null>(null);
   const [selectedMedia, setSelectedMedia] = useState<number | null>(null);
+  const [phoneProposal, setPhoneProposal] = useState<PhoneProposal | null>(null);
   const [imagePath, setImagePath] = useState("");
   const [driveEvidence, setDriveEvidence] = useState<Record<string, unknown> | null>(null);
   const [plan, setPlan] = useState<Record<string, unknown> | null>(null);
@@ -308,6 +310,8 @@ function App() {
     ? { eyebrow: "CONNECTED DEVICE FORGE", title: "Know what is connected before a tool acts." }
     : view === "media"
       ? { eyebrow: "PHOENIX MEDIA BUILDER", title: "Prove the target and image before a byte moves." }
+    : view === "phone"
+      ? { eyebrow: "PHONE LINK", title: "Diagnose from the phone. Write from the desk." }
       : { eyebrow: "WINDOWS RECOVERY FORGE", title: "Understand the backup before recovery changes anything." };
 
   return (
@@ -322,6 +326,7 @@ function App() {
           <button className={`nav-item ${view === "devices" ? "active" : ""}`} onClick={() => setView("devices")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}><span>⌁</span> Device Forge</button>
           <button className={`nav-item ${view === "media" ? "active" : ""}`} onClick={() => setView("media")} disabled={busy || (isDesktopRuntime() && distributionProfile?.media_planning !== true)}><span>◇</span> Media Builder</button>
           <button className={`nav-item ${view === "recovery" ? "active" : ""}`} onClick={() => setView("recovery")} disabled={busy}><span>↻</span> Recovery Center</button>
+          {distributionProfile?.store_safe !== true && <button className={`nav-item ${view === "phone" ? "active" : ""}`} onClick={() => setView("phone")} disabled={busy}><span>◫</span> Phone Link</button>}
           <p className="nav-section-label nav-roadmap-label">BOOT SPECIALISTS</p>
           <button className={`nav-item ${view === "opencore" ? "active" : ""}`} onClick={() => setView("opencore")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}>OpenCore Studio</button>
           <button className={`nav-item ${view === "portable" ? "active" : ""}`} onClick={() => setView("portable")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}>Portable Windows</button>
@@ -369,6 +374,14 @@ function App() {
           <CommandCenter navigate={setView} hardwareAvailable={distributionProfile?.hardware_scan === true || !isDesktopRuntime()} mediaAvailable={distributionProfile?.media_planning === true || !isDesktopRuntime()} />
         ) : view === "opencore" || view === "portable" ? (
           <BootStudio key={view} mode={view} available={isDesktopRuntime() && distributionProfile?.hardware_scan === true} />
+        ) : view === "phone" ? (
+          <PhoneLink onUseProposal={(proposal) => {
+            setPhoneProposal(proposal);
+            const match = media.findIndex((item) => item.drive_path === proposal.target_drive_path);
+            setSelectedMedia(match >= 0 ? match : null);
+            setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null);
+            setView("media");
+          }} />
         ) : view === "inspection" ? (
           <RecoveryDesk available={isDesktopRuntime() && distributionProfile?.hardware_scan === true} />
         ) : view === "devices" ? (
@@ -383,6 +396,7 @@ function App() {
           </>
         ) : view === "media" ? (
           <>
+            {phoneProposal && <div className="warning-box" role="status"><strong>Proposal from ARCWYRE Drive Mobile</strong><p>{phoneProposal.catalog_entry_id ? `Image: ${phoneProposal.catalog_entry_id}. ` : ""}{phoneProposal.target_drive_path ? `Target drive: ${phoneProposal.target_drive_path}. ` : ""}{phoneProposal.target_drive_path && !media.some((item) => item.drive_path === phoneProposal.target_drive_path) ? "Scan media targets to find this drive. " : ""}Choose the image file, generate the plan and complete the authorization here; the phone cannot write.</p><button className="suite-secondary" onClick={() => setPhoneProposal(null)}>Dismiss</button></div>}
             <div className="metric-grid"><Metric label="Targets" value={media.length.toString()} detail="storage devices inspected" /><Metric label="Eligible" value={media.filter((item) => item.is_eligible).length.toString()} detail="removable, non-system targets" /><Metric label="Write mode" value="GUARDED" detail="safe external devices only" accent /></div>
             <div className="content-grid">
               <Inventory title="Media targets" count={media.length} empty="Connect a removable USB drive, then scan media targets.">
