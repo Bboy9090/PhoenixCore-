@@ -154,6 +154,8 @@ const RESTORE_TARGET_BOOT_METADATA_SOURCE: &str =
 #[cfg(not(feature = "store-safe"))]
 const SACRIFICIAL_WRITER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/write_windows_sacrificial_drive.py");
+const POSIX_WRITER_SOURCE: &str =
+    include_str!("../../../../scripts/hardware/write_posix_sacrificial_drive.py");
 const SMOKE_RECEIPT_ENV: &str = "PHOENIX_KEY_SMOKE_RECEIPT";
 const TARGET_RESOLUTION_SCHEMA: &str = "phoenix_key.target_resolution.v1";
 const WRITE_UNLOCK_ENV: &str = "BWS_ENABLE_SACRIFICIAL_DRIVE_WRITE";
@@ -198,7 +200,7 @@ fn current_distribution_profile() -> DistributionProfile {
             store_safe: false,
             hardware_scan: true,
             media_planning: true,
-            physical_media_write: cfg!(windows),
+            physical_media_write: cfg!(any(windows, target_os = "linux", target_os = "macos")),
             external_helper_execution: true,
             cloud_acquisition: true,
             native_recovery_analysis: true,
@@ -468,6 +470,11 @@ fn bridge_directory() -> Result<PathBuf, String> {
         SACRIFICIAL_WRITER_SOURCE,
     )
     .map_err(|error| format!("cannot stage embedded physical writer: {error}"))?;
+    fs::write(
+        directory.join("write_posix_sacrificial_drive.py"),
+        POSIX_WRITER_SOURCE,
+    )
+    .map_err(|error| format!("cannot stage embedded Linux/macOS physical writer: {error}"))?;
     Ok(directory)
 }
 
@@ -511,6 +518,63 @@ fn run_python_json(
         "ARCWYRE Drive Python helper unavailable: {}",
         failures.join(" | ")
     ))
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn shell_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+/// Run a helper as root on Linux (pkexec) or macOS (the system administrator
+/// prompt). The user approves every elevation; nothing is cached by this app.
+#[cfg(not(windows))]
+fn run_python_json_elevated(
+    script: &Path,
+    args: &[&str],
+    environment: &[(&str, &str)],
+) -> Result<Value, String> {
+    let mut words: Vec<String> = vec!["/usr/bin/env".to_string()];
+    for (key, value) in environment {
+        words.push(format!("{key}={value}"));
+    }
+    words.push("python3".to_string());
+    words.push(script.to_string_lossy().to_string());
+    words.extend(args.iter().map(|arg| arg.to_string()));
+
+    let output = if cfg!(target_os = "macos") {
+        let shell = words
+            .iter()
+            .map(|word| shell_single_quote(word))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let applescript = format!(
+            "do shell script \"{}\" with administrator privileges",
+            shell.replace('\\', "\\\\").replace('"', "\\\"")
+        );
+        Command::new("/usr/bin/osascript")
+            .arg("-e")
+            .arg(applescript)
+            .output()
+    } else {
+        Command::new("pkexec").args(&words).output()
+    }
+    .map_err(|error| format!("cannot request administrator rights for the writer: {error}"))?;
+
+    if !output.status.success() {
+        return Err(format!(
+            "writer did not complete: {} {}",
+            String::from_utf8_lossy(&output.stderr).trim(),
+            String::from_utf8_lossy(&output.stdout).trim()
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout
+        .lines()
+        .rev()
+        .find(|line| line.trim_start().starts_with('{'))
+        .ok_or_else(|| format!("writer returned no JSON receipt: {stdout}"))?;
+    serde_json::from_str::<Value>(line.trim())
+        .map_err(|error| format!("writer returned invalid JSON: {error}; stdout={stdout}"))
 }
 
 fn run_phoenixcore(args: &[&str]) -> Result<Value, String> {
@@ -579,11 +643,69 @@ fn require_write_candidate(evidence: &Value) -> Result<(&str, &str, u64), String
     Ok((target, identity, size))
 }
 
-fn capture_write_evidence(directory: &Path, target: &str, name: &str) -> Result<Value, String> {
-    if !cfg!(windows) {
-        return Err("physical media writing is supported only on Windows".to_string());
+/// Which host writer handles a target. Each backend keeps the same contract:
+/// live identity-locked evidence, typed authorization, exact byte cap and full
+/// SHA-256 read-back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WriteBackend {
+    Windows,
+    Linux,
+    MacOs,
+}
+
+impl WriteBackend {
+    fn evidence_script(self) -> &'static str {
+        match self {
+            WriteBackend::Windows => "capture_windows_drive_evidence.py",
+            WriteBackend::Linux => "capture_linux_drive_evidence.py",
+            WriteBackend::MacOs => "capture_macos_drive_evidence.py",
+        }
     }
-    let script = directory.join("capture_windows_drive_evidence.py");
+
+    fn writer_script(self) -> &'static str {
+        match self {
+            WriteBackend::Windows => "write_windows_sacrificial_drive.py",
+            WriteBackend::Linux | WriteBackend::MacOs => "write_posix_sacrificial_drive.py",
+        }
+    }
+}
+
+/// Route a resolved target to this host's writer. The Python collectors do the
+/// exact whole-disk validation; this only refuses targets for another OS.
+fn write_backend_for(resolution: &TargetResolution) -> Result<WriteBackend, String> {
+    let path = resolution.canonical_path.as_str();
+    if resolution.is_windows_physical_drive() {
+        return if cfg!(windows) {
+            Ok(WriteBackend::Windows)
+        } else {
+            Err("a Windows PHYSICALDRIVE target can only be written on Windows".to_string())
+        };
+    }
+    if cfg!(target_os = "linux") && path.starts_with("/dev/") {
+        return Ok(WriteBackend::Linux);
+    }
+    if cfg!(target_os = "macos") && path.starts_with("/dev/disk") {
+        return Ok(WriteBackend::MacOs);
+    }
+    Err(if cfg!(windows) {
+        "write target must be an exact Windows PHYSICALDRIVE path".to_string()
+    } else if cfg!(target_os = "macos") {
+        "write target must be an exact macOS whole disk such as /dev/disk4".to_string()
+    } else {
+        "write target must be an exact Linux whole disk such as /dev/sdb".to_string()
+    })
+}
+
+fn capture_write_evidence(
+    directory: &Path,
+    backend: WriteBackend,
+    target: &str,
+    name: &str,
+) -> Result<Value, String> {
+    if backend == WriteBackend::Windows && !cfg!(windows) {
+        return Err("Windows drive evidence can only be captured on Windows".to_string());
+    }
+    let script = directory.join(backend.evidence_script());
     let output = directory.join(name);
     let output_text = output.to_string_lossy().to_string();
     run_python_json(
@@ -1615,6 +1737,7 @@ fn verify_windows_recovery_target_identity(
     let result = (|| {
         let evidence = capture_write_evidence(
             &directory,
+            WriteBackend::Windows,
             &resolution.canonical_path,
             "phoenix-key-target-revalidation-evidence.json",
         )?;
@@ -1672,6 +1795,7 @@ fn inspect_windows_recovery_target_reenumeration(
     let result = (|| {
         let evidence = capture_write_evidence(
             &directory,
+            WriteBackend::Windows,
             &resolution.canonical_path,
             "phoenix-key-target-reenumeration-evidence.json",
         )?;
@@ -1812,6 +1936,7 @@ fn capture_restore_target_rollback_artifacts(
         let target_evidence_name = "phoenix-key-restore-rollback-target-evidence.json";
         let target_evidence = capture_write_evidence(
             &directory,
+            WriteBackend::Windows,
             &target_resolution.canonical_path,
             target_evidence_name,
         )?;
@@ -1994,6 +2119,7 @@ fn capture_restore_target_boot_metadata(
         let evidence_name = "phoenix-key-boot-metadata-target-evidence.json";
         let evidence = capture_write_evidence(
             &directory,
+            WriteBackend::Windows,
             &target_resolution.canonical_path,
             evidence_name,
         )?;
@@ -2071,6 +2197,7 @@ fn inspect_restore_rollback_destination(
     let result = (|| {
         let target_evidence = capture_write_evidence(
             &directory,
+            WriteBackend::Windows,
             &target_resolution.canonical_path,
             "phoenix-key-rollback-destination-target-evidence.json",
         )?;
@@ -2118,6 +2245,7 @@ fn inspect_recovery_target_safety(
     let result = (|| {
         let evidence = capture_write_evidence(
             &directory,
+            WriteBackend::Windows,
             &resolution.canonical_path,
             "phoenix-key-recovery-target-evidence.json",
         )?;
@@ -2245,9 +2373,7 @@ fn prepare_media_write(target_drive: String, image_path: String) -> Result<Value
         return Err("target drive and image path are required".to_string());
     }
     let resolution = resolve_target(&target_drive)?;
-    if !resolution.is_windows_physical_drive() {
-        return Err("write target must be an exact Windows PHYSICALDRIVE path".to_string());
-    }
+    let backend = write_backend_for(&resolution)?;
     let image = PathBuf::from(image_path.trim());
     if !image.is_file() {
         return Err("source image does not exist or is not a regular file".to_string());
@@ -2257,6 +2383,7 @@ fn prepare_media_write(target_drive: String, image_path: String) -> Result<Value
     let result = (|| {
         let evidence = capture_write_evidence(
             &directory,
+            backend,
             &resolution.canonical_path,
             "phoenix-key-prewrite-evidence.json",
         )?;
@@ -2309,9 +2436,7 @@ fn execute_media_write(
         return Err("destructive acknowledgement is required".to_string());
     }
     let resolution = resolve_target(&target_drive)?;
-    if !resolution.is_windows_physical_drive() {
-        return Err("write target must be an exact Windows PHYSICALDRIVE path".to_string());
-    }
+    let backend = write_backend_for(&resolution)?;
     let image = PathBuf::from(image_path.trim());
     if !image.is_file() {
         return Err("source image does not exist or is not a regular file".to_string());
@@ -2321,6 +2446,7 @@ fn execute_media_write(
     let result = (|| {
         let evidence = capture_write_evidence(
             &directory,
+            backend,
             &resolution.canonical_path,
             "phoenix-key-write-evidence.json",
         )?;
@@ -2339,7 +2465,7 @@ fn execute_media_write(
             return Err("authorization phrase does not match the freshly scanned target".to_string());
         }
 
-        let script = directory.join("write_windows_sacrificial_drive.py");
+        let script = directory.join(backend.writer_script());
         let evidence_path = directory.join("phoenix-key-write-evidence.json");
         let receipt_path = receipt_directory()?.join(format!(
             "phoenix-key-write-receipt-{}-{}.json",
@@ -2349,25 +2475,33 @@ fn execute_media_write(
         let evidence_text = evidence_path.to_string_lossy().to_string();
         let image_text = image.to_string_lossy().to_string();
         let receipt_text = receipt_path.to_string_lossy().to_string();
-        let mut receipt = run_python_json(
-            &script,
-            &[
-                "--drive-receipt",
-                &evidence_text,
-                "--image",
-                &image_text,
-                "--target",
-                target,
-                "--authorization",
-                &authorization,
-                "--source-commit",
-                source_commit()?,
-                "--output",
-                &receipt_text,
-                "--execute",
-            ],
-            &[(WRITE_UNLOCK_ENV, WRITE_UNLOCK_VALUE)],
-        )?;
+        let writer_args = [
+            "--drive-receipt",
+            evidence_text.as_str(),
+            "--image",
+            image_text.as_str(),
+            "--target",
+            target,
+            "--authorization",
+            authorization.as_str(),
+            "--source-commit",
+            source_commit()?,
+            "--output",
+            receipt_text.as_str(),
+            "--execute",
+        ];
+        let unlock = [(WRITE_UNLOCK_ENV, WRITE_UNLOCK_VALUE)];
+        let mut receipt = match backend {
+            WriteBackend::Windows => run_python_json(&script, &writer_args, &unlock)?,
+            #[cfg(not(windows))]
+            WriteBackend::Linux | WriteBackend::MacOs => {
+                run_python_json_elevated(&script, &writer_args, &unlock)?
+            }
+            #[cfg(windows)]
+            WriteBackend::Linux | WriteBackend::MacOs => {
+                return Err("Linux/macOS writers cannot run on Windows".to_string())
+            }
+        };
         let object = receipt
             .as_object_mut()
             .ok_or_else(|| "writer receipt is not a JSON object".to_string())?;
@@ -2652,7 +2786,8 @@ mod tests {
         assert_eq!(profile.native_recovery_analysis, true);
         assert_eq!(
             profile.physical_media_write,
-            !cfg!(feature = "store-safe") && cfg!(windows)
+            !cfg!(feature = "store-safe")
+                && cfg!(any(windows, target_os = "linux", target_os = "macos"))
         );
         assert_eq!(profile.external_helper_execution, !cfg!(feature = "store-safe"));
     }
