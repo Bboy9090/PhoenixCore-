@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ARCWYRE Drive was published as "Phoenix Key". Tauri 1 derives the MSI
+  UpgradeCode from the product name (UUIDv5 of "<product name>.app.x64" in the
+  DNS namespace), so the renamed MSI would otherwise install side by side.
+  This Upgrade entry makes RemoveExistingProducts (scheduled by the template's
+  MajorUpgrade) remove any installed Phoenix Key MSI as part of the install.
+  27b38493-6ed4-5c33-968e-fa01ed88f66a = uuid5(DNS, "Phoenix Key.app.x64").
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <Upgrade Id="27b38493-6ed4-5c33-968e-fa01ed88f66a">
+      <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" OnlyDetect="no" Property="LEGACYPHOENIXKEYFOUND" />
+    </Upgrade>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="LegacyPhoenixKeyUpgrade" Guid="*">
+        <RegistryKey Root="HKCU" Key="Software\bobbysworld\ARCWYRE Drive">
+          <RegistryValue Name="ReplacesPhoenixKey" Type="integer" Value="1" KeyPath="yes" />
+        </RegistryKey>
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>
