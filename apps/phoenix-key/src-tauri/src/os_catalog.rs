@@ -1,7 +1,7 @@
 use crate::image_inspector::ImageInspectionReceipt;
 use serde::{Deserialize, Serialize};
 
-const EMBEDDED_CATALOG_JSON: &str = include_str!("../../../../catalog/os_image_catalog.json");
+pub(crate) const EMBEDDED_CATALOG_JSON: &str = include_str!("../../../../catalog/os_image_catalog.json");
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct OsImageCatalog {

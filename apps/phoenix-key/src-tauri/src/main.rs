@@ -154,6 +154,8 @@ const RESTORE_TARGET_BOOT_METADATA_SOURCE: &str =
 #[cfg(not(feature = "store-safe"))]
 const SACRIFICIAL_WRITER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/write_windows_sacrificial_drive.py");
+const OS_IMAGE_VERIFIER_SOURCE: &str =
+    include_str!("../../../../scripts/hardware/verify_os_image.py");
 const POSIX_WRITER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/write_posix_sacrificial_drive.py");
 const SMOKE_RECEIPT_ENV: &str = "PHOENIX_KEY_SMOKE_RECEIPT";
@@ -475,6 +477,13 @@ fn bridge_directory() -> Result<PathBuf, String> {
         POSIX_WRITER_SOURCE,
     )
     .map_err(|error| format!("cannot stage embedded Linux/macOS physical writer: {error}"))?;
+    fs::write(directory.join("verify_os_image.py"), OS_IMAGE_VERIFIER_SOURCE)
+        .map_err(|error| format!("cannot stage embedded OS image verifier: {error}"))?;
+    fs::write(
+        directory.join("os_image_catalog.json"),
+        os_catalog::EMBEDDED_CATALOG_JSON,
+    )
+    .map_err(|error| format!("cannot stage embedded OS image catalog: {error}"))?;
     Ok(directory)
 }
 
@@ -2527,6 +2536,53 @@ fn inspect_image_artifact(
     image_inspector::inspect_image_artifact(Path::new(trimmed))
 }
 
+/// Read-only: hash a local image and check it with the verification mode its
+/// catalog entry declares (publisher checksum, Google's ChromeOS recovery feed,
+/// or Apple's installer signature on macOS). Never writes media.
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+fn verify_os_image(
+    catalog_entry_id: String,
+    image_path: String,
+    sha256: Option<String>,
+    manifest_path: Option<String>,
+    board: Option<String>,
+) -> Result<Value, String> {
+    let entry_id = catalog_entry_id.trim().to_string();
+    if entry_id.is_empty() || image_path.trim().is_empty() {
+        return Err("catalog entry and image path are required".to_string());
+    }
+    let catalog = os_catalog::load_os_image_catalog()?;
+    if os_catalog::find_catalog_entry(&catalog, &entry_id).is_none() {
+        return Err(format!("unknown catalog entry {entry_id}"));
+    }
+    let directory = bridge_directory()?;
+    let result = (|| {
+        let script = directory.join("verify_os_image.py");
+        let catalog_path = directory.join("os_image_catalog.json").to_string_lossy().to_string();
+        let image = image_path.trim().to_string();
+        let mut args: Vec<String> = vec![
+            "--catalog-entry".into(),
+            entry_id.clone(),
+            "--image".into(),
+            image,
+            "--catalog".into(),
+            catalog_path,
+            "--receipt-only".into(),
+        ];
+        for (flag, value) in [("--sha256", &sha256), ("--manifest", &manifest_path), ("--board", &board)] {
+            if let Some(value) = value.as_ref().map(|v| v.trim()).filter(|v| !v.is_empty()) {
+                args.push(flag.to_string());
+                args.push(value.to_string());
+            }
+        }
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        run_python_json(&script, &arg_refs, &[])
+    })();
+    let _ = fs::remove_dir_all(&directory);
+    result
+}
+
 #[tauri::command]
 fn load_os_image_catalog() -> Result<os_catalog::OsImageCatalog, String> {
     os_catalog::load_os_image_catalog()
@@ -2684,6 +2740,7 @@ fn main() {
         plan_media_build,
         prepare_media_write,
         execute_media_write,
+        verify_os_image,
         analyze_windows_recovery_source,
         plan_windows_recovery_source,
         verify_windows_recovery_source_identity,
