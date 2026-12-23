@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="75%"><stop offset="0" stop-color="#14212f"/><stop offset="1" stop-color="#08070d"/></radialGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffdcae"/><stop offset="1" stop-color="#dc8a45"/></linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <g transform="rotate(45 512 512) translate(0 10)">
+    <!-- key bow: solid rounded head with a small hole -->
+    <rect x="372" y="150" width="280" height="250" rx="96" fill="url(#metal)"/>
+    <circle cx="512" cy="250" r="40" fill="#0d1520"/>
+    <!-- shaft with teeth -->
+    <rect x="478" y="390" width="68" height="200" fill="url(#metal)"/>
+    <rect x="546" y="430" width="46" height="34" rx="4" fill="url(#metal)"/>
+    <rect x="546" y="490" width="34" height="34" rx="4" fill="url(#metal)"/>
+    <!-- USB blade -->
+    <rect x="422" y="580" width="180" height="270" rx="24" fill="url(#metal)"/>
+    <rect x="458" y="760" width="40" height="52" rx="7" fill="#08070d"/>
+    <rect x="526" y="760" width="40" height="52" rx="7" fill="#08070d"/>
+  </g>
+  <!-- verified node -->
+  <circle cx="742" cy="742" r="92" fill="#7bd7ff" stroke="#08070d" stroke-width="18"/>
+  <path d="M698 744 l32 32 l58 -66" fill="none" stroke="#08070d" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

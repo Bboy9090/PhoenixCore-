@@ -46,7 +46,7 @@ This file records current PhoenixCore limitations. It is intentionally stricter 
 
 - The current dashboard is a Vite browser application, not a verified desktop package.
 - A desktop runtime, installer, lifecycle receipt, update path, rollback path, and ARCWYRE package remain open.
-- PhoenixCore Mobile’s complete phone-to-desktop-to-USB handoff is not yet proven end to end.
+- ARCWYRE Drive Mobile (formerly PhoenixCore Mobile, `apps/arcwyre-mobile`) pairs with the desktop phone link and its client is tested against the real Rust bridge, but it has not run on a physical phone or simulator and has no signed store build. The phone never writes media; its plans are reviewed and authorized on the desktop.
 
 ## External tool retrieval
 
