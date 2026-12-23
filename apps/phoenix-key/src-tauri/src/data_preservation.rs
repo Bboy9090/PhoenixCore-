@@ -650,12 +650,16 @@ mod tests {
     }
 
     fn backup_receipt() -> (Value, PathBuf) {
+        // Parallel tests share one process, and macOS clocks only resolve
+        // microseconds, so a timestamp alone can collide; add a counter.
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "phoenix-key-preserve-test-{}-{nonce}",
+            "phoenix-key-preserve-test-{}-{nonce}-{sequence}",
             std::process::id()
         ));
         fs::create_dir_all(&root).unwrap();
