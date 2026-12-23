@@ -36,6 +36,8 @@ pub struct ImageInspectionReceipt {
 pub struct PartitionLayoutSummary {
     pub scheme: String,
     pub has_mbr: bool,
+    pub mbr_boot_code_present: bool,
+    pub mbr_protective_only: bool,
     pub has_gpt: bool,
     pub has_el_torito: bool,
     pub has_udf_anchor: bool,
@@ -965,6 +967,8 @@ pub fn inspect_image_artifact(path: impl AsRef<Path>) -> Result<ImageInspectionR
 
     let head512 = read_at_bounded(&mut file, 0, 512, size_bytes)?;
     let (has_mbr, has_protective_ee, mbr_parts) = parse_mbr_partitions(&head512, size_bytes);
+    let mbr_protective_only =
+        has_mbr && mbr_parts.iter().all(|part| part.type_code_or_guid == "0xEE");
     let (has_gpt, gpt_parts) = parse_gpt_partitions(&mut file, size_bytes)?;
     let (has_iso9660, has_udf_anchor, el_torito_entries) =
         inspect_iso_structures(&mut file, size_bytes, &mut observed_files);
@@ -1018,6 +1022,11 @@ pub fn inspect_image_artifact(path: impl AsRef<Path>) -> Result<ImageInspectionR
     };
 
     let is_hybrid_iso = has_iso9660 && (has_gpt || has_mbr);
+    let mbr_boot_code_present = head512.len() >= 512
+        && head512[510] == 0x55
+        && head512[511] == 0xAA
+        && head512[..440].iter().any(|byte| *byte != 0);
+
     let has_el_torito = !el_torito_entries.is_empty();
     let has_efi_system_partition = partitions.iter().any(|p| p.is_efi_system);
     let scheme = match (has_iso9660 || has_udf_anchor, has_gpt, has_mbr, has_el_torito, raw_fat_found) {
@@ -1116,6 +1125,8 @@ pub fn inspect_image_artifact(path: impl AsRef<Path>) -> Result<ImageInspectionR
         partition_layout: PartitionLayoutSummary {
             scheme: scheme.to_string(),
             has_mbr,
+            mbr_boot_code_present,
+            mbr_protective_only,
             has_gpt,
             has_el_torito,
             has_udf_anchor,
@@ -1146,12 +1157,269 @@ pub fn inspect_image_artifact(path: impl AsRef<Path>) -> Result<ImageInspectionR
     })
 }
 
+
+/// Whether a byte-for-byte copy of an inspected image onto a whole USB drive
+/// has the on-disk structures firmware looks for. This is a static layout
+/// check only: it never claims the resulting drive will boot.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct RawWriteAssessment {
+    pub schema: &'static str,
+    pub container_type: String,
+    pub scheme: String,
+    pub raw_write_allowed: bool,
+    pub media_family: &'static str,
+    pub bios_boot_structures: Vec<String>,
+    pub uefi_boot_structures: Vec<String>,
+    pub efi_loaders_observed: Vec<String>,
+    pub optical_el_torito_platforms: Vec<String>,
+    pub linux_kernel_observed: bool,
+    pub refusal_reason: Option<String>,
+    pub notes: Vec<String>,
+    pub bootability_claim: &'static str,
+}
+
+pub fn assess_raw_write_compatibility(report: &ImageInspectionReceipt) -> RawWriteAssessment {
+    let layout = &report.partition_layout;
+    let artifacts = &report.boot_artifacts;
+    let windows = &report.windows_media;
+
+    // USB firmware reads LBA 0 and the partition table. El Torito entries
+    // only matter for optical media, so they are reported as context.
+    let mut bios = Vec::new();
+    if layout.mbr_boot_code_present && !layout.mbr_protective_only && layout.has_mbr {
+        bios.push("MBR boot code with a non-protective partition table at LBA 0".to_string());
+    } else if layout.mbr_boot_code_present {
+        bios.push("MBR boot code at LBA 0".to_string());
+    }
+
+    let mut uefi = Vec::new();
+    if layout.has_efi_system_partition {
+        uefi.push("EFI system partition in the partition table".to_string());
+    }
+    let mut optical_el_torito = Vec::new();
+    for entry in layout.el_torito_entries.iter().filter(|entry| entry.bootable) {
+        push_unique(&mut optical_el_torito, entry.platform_label.clone());
+    }
+    let mut efi_loaders = Vec::new();
+    if artifacts.efi_boot_x64 {
+        efi_loaders.push("/EFI/BOOT/BOOTX64.EFI".to_string());
+    }
+    if artifacts.efi_boot_aa64 {
+        efi_loaders.push("/EFI/BOOT/BOOTAA64.EFI".to_string());
+    }
+
+    let linux_kernel_observed = !artifacts.linux_kernel_paths.is_empty();
+    let is_windows_media = windows.has_boot_wim
+        || windows.has_install_wim
+        || windows.has_install_esd
+        || windows.has_split_wim;
+    let media_family = if is_windows_media {
+        "windows_installer"
+    } else if artifacts.macos_boot_efi {
+        "macos"
+    } else if linux_kernel_observed {
+        "linux"
+    } else {
+        "unclassified"
+    };
+
+    let has_partition_table = layout.has_mbr || layout.has_gpt;
+    let mut notes = Vec::new();
+    let refusal_reason = match report.container_type.as_str() {
+        "ISO" if !has_partition_table => Some(if is_windows_media {
+            "This is a Windows installer ISO without a USB partition table. A raw copy will not start from USB; use Windows installation media creation instead.".to_string()
+        } else {
+            "This ISO has no MBR or GPT partition table (it is not a hybrid ISO). Firmware does not boot a raw copy of it from USB.".to_string()
+        }),
+        "ISO" | "IMG" => None,
+        "DMG" => Some(
+            "Apple disk images are not raw disk images. Use the macOS installer workflow instead.".to_string(),
+        ),
+        "WIM" | "ESD" => Some(
+            "A standalone Windows image file is not a bootable disk image.".to_string(),
+        ),
+        _ => Some(
+            "No ISO-9660, MBR or GPT structures were found, so this is not a disk image.".to_string(),
+        ),
+    };
+    let raw_write_allowed = refusal_reason.is_none();
+    if raw_write_allowed {
+        if bios.is_empty() && uefi.is_empty() {
+            notes.push(
+                "No BIOS or UEFI boot structure was observed. The copy is allowed but may only be useful as a data image."
+                    .to_string(),
+            );
+        } else if uefi.is_empty() {
+            notes.push("No EFI system partition was observed; expect legacy BIOS start only.".to_string());
+        } else if bios.is_empty() {
+            notes.push("No MBR boot code was observed; expect UEFI start only.".to_string());
+        }
+        if !uefi.is_empty() && efi_loaders.is_empty() {
+            notes.push(
+                "An EFI system partition exists but no /EFI/BOOT fallback loader was read from it."
+                    .to_string(),
+            );
+        }
+        if is_windows_media {
+            notes.push(
+                "Windows installer content was detected. A raw copy keeps the image's own layout; Windows installation media creation is the supported path."
+                    .to_string(),
+            );
+        }
+    }
+
+    RawWriteAssessment {
+        schema: "bws.raw-write-compatibility/v1",
+        container_type: report.container_type.clone(),
+        scheme: layout.scheme.clone(),
+        raw_write_allowed,
+        media_family,
+        bios_boot_structures: bios,
+        uefi_boot_structures: uefi,
+        efi_loaders_observed: efi_loaders,
+        optical_el_torito_platforms: optical_el_torito,
+        linux_kernel_observed,
+        refusal_reason,
+        notes,
+        bootability_claim: "none",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+
+    fn receipt_for_assessment(
+        container: &str,
+        has_mbr: bool,
+        has_gpt: bool,
+        el_torito: &[u8],
+    ) -> ImageInspectionReceipt {
+        ImageInspectionReceipt {
+            schema: "test",
+            canonical_path: "/x.iso".to_string(),
+            size_bytes: 4096,
+            sha256: "0".repeat(64),
+            container_type: container.to_string(),
+            extension_hint: None,
+            is_hybrid_iso: container == "ISO" && (has_mbr || has_gpt),
+            partition_layout: PartitionLayoutSummary {
+                scheme: "TEST".to_string(),
+                has_mbr,
+                mbr_boot_code_present: has_mbr,
+                mbr_protective_only: false,
+                has_gpt,
+                has_el_torito: !el_torito.is_empty(),
+                has_udf_anchor: false,
+                has_efi_system_partition: false,
+                partitions: Vec::new(),
+                el_torito_entries: el_torito
+                    .iter()
+                    .map(|platform| ElToritoEntry {
+                        platform_id: *platform,
+                        platform_label: platform_label(*platform).to_string(),
+                        bootable: true,
+                        media_type: 0,
+                        load_rba: 20,
+                        sector_count: 4,
+                    })
+                    .collect(),
+            },
+            boot_artifacts: BootArtifactsSummary {
+                efi_boot_x64: false,
+                efi_boot_aa64: false,
+                linux_kernel_paths: Vec::new(),
+                linux_initrd_paths: Vec::new(),
+                macos_boot_efi: false,
+                observed_boot_paths: Vec::new(),
+            },
+            windows_media: WindowsMediaSummary {
+                has_boot_wim: false,
+                has_install_wim: false,
+                has_install_esd: false,
+                has_split_wim: false,
+                fat32_single_file_limit_exceeded: false,
+                wim_headers: Vec::new(),
+            },
+            read_only: true,
+            static_inspection_only: true,
+            bootability_proven: false,
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn raw_write_allows_hybrid_linux_iso_with_bios_and_uefi() {
+        let mut report = receipt_for_assessment("ISO", true, false, &[0x00, 0xEF]);
+        report.partition_layout.has_efi_system_partition = true;
+        report.boot_artifacts.linux_kernel_paths.push("/casper/vmlinuz".to_string());
+        report.boot_artifacts.efi_boot_x64 = true;
+        let assessment = assess_raw_write_compatibility(&report);
+        assert!(assessment.raw_write_allowed);
+        assert_eq!(assessment.media_family, "linux");
+        assert_eq!(assessment.bios_boot_structures.len(), 1);
+        assert_eq!(assessment.uefi_boot_structures.len(), 1);
+        assert_eq!(assessment.efi_loaders_observed, vec!["/EFI/BOOT/BOOTX64.EFI".to_string()]);
+        assert_eq!(assessment.optical_el_torito_platforms, vec!["BIOS-x86", "UEFI"]);
+        assert!(assessment.notes.is_empty(), "{:?}", assessment.notes);
+        assert_eq!(assessment.bootability_claim, "none");
+    }
+
+    #[test]
+    fn raw_write_refuses_el_torito_only_iso() {
+        let report = receipt_for_assessment("ISO", false, false, &[0x00, 0xEF]);
+        let assessment = assess_raw_write_compatibility(&report);
+        assert!(!assessment.raw_write_allowed);
+        assert!(assessment.refusal_reason.unwrap().contains("not a hybrid ISO"));
+    }
+
+    #[test]
+    fn raw_write_refuses_windows_installer_iso_and_points_to_media_creation() {
+        let mut report = receipt_for_assessment("ISO", false, false, &[0x00, 0xEF]);
+        report.windows_media.has_install_wim = true;
+        let assessment = assess_raw_write_compatibility(&report);
+        assert!(!assessment.raw_write_allowed);
+        assert_eq!(assessment.media_family, "windows_installer");
+        assert!(assessment
+            .refusal_reason
+            .unwrap()
+            .contains("Windows installation media creation"));
+    }
+
+    #[test]
+    fn raw_write_refuses_dmg_wim_and_unknown() {
+        for container in ["DMG", "WIM", "ESD", "UNKNOWN"] {
+            let report = receipt_for_assessment(container, false, false, &[]);
+            assert!(
+                !assess_raw_write_compatibility(&report).raw_write_allowed,
+                "{container} must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn raw_write_notes_missing_firmware_paths() {
+        let gpt_only = receipt_for_assessment("IMG", false, true, &[]);
+        let assessment = assess_raw_write_compatibility(&gpt_only);
+        assert!(assessment.raw_write_allowed);
+        assert!(assessment.notes[0].contains("No BIOS or UEFI boot structure"));
+
+        let bios_only = receipt_for_assessment("ISO", true, false, &[0x00]);
+        let assessment = assess_raw_write_compatibility(&bios_only);
+        assert!(assessment.notes[0].contains("legacy BIOS start only"));
+
+        let mut protective = receipt_for_assessment("ISO", true, true, &[0xEF]);
+        protective.partition_layout.mbr_boot_code_present = false;
+        protective.partition_layout.mbr_protective_only = true;
+        protective.partition_layout.has_efi_system_partition = true;
+        let assessment = assess_raw_write_compatibility(&protective);
+        assert!(assessment.bios_boot_structures.is_empty());
+        assert!(assessment.notes.iter().any(|note| note.contains("UEFI start only")));
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

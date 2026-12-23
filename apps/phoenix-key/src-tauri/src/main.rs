@@ -2376,6 +2376,26 @@ fn plan_media_build(target_drive: String, image_path: String) -> Result<Value, S
     Ok(plan)
 }
 
+/// Inspect the source image once (this also produces its SHA-256) and refuse
+/// raw writes of images whose on-disk layout firmware cannot start from a USB
+/// drive, such as non-hybrid ISOs or Apple disk images.
+fn assess_raw_write_source(
+    image: &Path,
+) -> Result<(String, image_inspector::RawWriteAssessment), String> {
+    let report = image_inspector::inspect_image_artifact(image)?;
+    let assessment = image_inspector::assess_raw_write_compatibility(&report);
+    if !assessment.raw_write_allowed {
+        return Err(format!(
+            "raw write refused: {}",
+            assessment
+                .refusal_reason
+                .clone()
+                .unwrap_or_else(|| "image layout is not raw-writable".to_string())
+        ));
+    }
+    Ok((report.sha256, assessment))
+}
+
 #[tauri::command]
 fn prepare_media_write(target_drive: String, image_path: String) -> Result<Value, String> {
     if target_drive.trim().is_empty() || image_path.trim().is_empty() {
@@ -2407,10 +2427,7 @@ fn prepare_media_write(target_drive: String, image_path: String) -> Result<Value
         if image_size > size {
             return Err("source image is larger than the selected target".to_string());
         }
-        let source_identity = capture_source_identity(&image)?;
-        if !source_identity.complete {
-            return Err("source image identity is incomplete".to_string());
-        }
+        let (image_sha256, raw_write) = assess_raw_write_source(&image)?;
         Ok(json!({
             "schema": "phoenix_key.write_preparation.v1",
             "target": target,
@@ -2418,12 +2435,13 @@ fn prepare_media_write(target_drive: String, image_path: String) -> Result<Value
             "target_size_bytes": size,
             "image_path": image.to_string_lossy(),
             "image_size_bytes": image_size,
-            "image_sha256": source_identity.sha256.clone(),
+            "image_sha256": image_sha256.clone(),
+            "raw_write_assessment": raw_write,
             "authorization_phrase": expected_authorization(
                 target,
                 identity,
                 size,
-                &source_identity.sha256,
+                &image_sha256,
             ),
             "write_candidate": true,
             "physical_write_attempted": false,
@@ -2460,16 +2478,8 @@ fn execute_media_write(
             "phoenix-key-write-evidence.json",
         )?;
         let (target, identity, size) = require_write_candidate(&evidence)?;
-        let source_identity = capture_source_identity(&image)?;
-        if !source_identity.complete {
-            return Err("source image identity is incomplete".to_string());
-        }
-        let required = expected_authorization(
-            target,
-            identity,
-            size,
-            &source_identity.sha256,
-        );
+        let (image_sha256, _raw_write) = assess_raw_write_source(&image)?;
+        let required = expected_authorization(target, identity, size, &image_sha256);
         if authorization != required {
             return Err("authorization phrase does not match the freshly scanned target".to_string());
         }
