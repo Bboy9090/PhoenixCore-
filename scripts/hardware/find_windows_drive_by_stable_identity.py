@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Locate a Windows physical disk by Phoenix Key stable hardware identity, read-only."""
+"""Locate a Windows physical disk by ARCWYRE Drive stable hardware identity, read-only."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 # ARCWYRE Drive capability convergence
 
-ARCWYRE Drive is the public desktop product that converges the preserved BootForge Studio workflows with the guarded Phoenix Key/PhoenixCore recovery interface. The product must not claim full parity until each row below is wired into the ARCWYRE Drive UI and passes its stated gate.
+ARCWYRE Drive is the public desktop product that converges the preserved BootForge Studio workflows with the guarded ARCWYRE Drive/PhoenixCore recovery interface. The product must not claim full parity until each row below is wired into the ARCWYRE Drive UI and passes its stated gate.
 
 ## Source authorities
 

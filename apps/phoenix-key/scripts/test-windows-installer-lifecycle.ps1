@@ -177,7 +177,7 @@ $InstalledEntries = @()
 try {
     $PreInstallEntries = @(Get-ArcwyreDriveUninstallEntries)
     if ($PreInstallEntries.Count -ne 0) {
-        throw "Runner is not clean: Phoenix Key is already registered before installation."
+        throw "Runner is not clean: ARCWYRE Drive is already registered before installation."
     }
 
     $InstallerInfo = Get-Item -LiteralPath $InstallerPath
@@ -199,7 +199,7 @@ try {
     Start-Sleep -Seconds 3
     $InstalledEntries = @(Get-ArcwyreDriveUninstallEntries)
     if ($InstalledEntries.Count -lt 1) {
-        throw "Phoenix Key did not create an uninstall registration after $InstallerKind installation."
+        throw "ARCWYRE Drive did not create an uninstall registration after $InstallerKind installation."
     }
 
     $InstalledExecutable = Find-ArcwyreDriveExecutable -UninstallEntries $InstalledEntries
@@ -221,10 +221,10 @@ try {
     }
 
     if ($LaunchProcess.ExitCode -ne 0) {
-        throw "Installed Phoenix Key smoke process exited with $($LaunchProcess.ExitCode)."
+        throw "Installed ARCWYRE Drive smoke process exited with $($LaunchProcess.ExitCode)."
     }
     if (-not (Test-Path -LiteralPath $SmokeReceiptPath -PathType Leaf)) {
-        throw "Installed Phoenix Key did not emit the expected smoke receipt."
+        throw "Installed ARCWYRE Drive did not emit the expected smoke receipt."
     }
 
     $SmokeReceipt = Get-Content -LiteralPath $SmokeReceiptPath -Raw | ConvertFrom-Json
@@ -264,10 +264,10 @@ try {
     $RemainingEntries = @(Get-ArcwyreDriveUninstallEntries)
     $ExecutableRemains = Test-Path -LiteralPath $InstalledExecutable -PathType Leaf
     if ($RemainingEntries.Count -ne 0) {
-        throw "Phoenix Key uninstall registration remains after uninstall."
+        throw "ARCWYRE Drive uninstall registration remains after uninstall."
     }
     if ($ExecutableRemains) {
-        throw "Phoenix Key executable remains after uninstall: $InstalledExecutable"
+        throw "ARCWYRE Drive executable remains after uninstall: $InstalledExecutable"
     }
 
     $LifecycleReceipt = [ordered]@{

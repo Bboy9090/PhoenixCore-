@@ -1,4 +1,4 @@
-name: Phoenix Key Windows Lifecycle
+name: ARCWYRE Drive Windows Lifecycle
 
 on:
   workflow_dispatch:
@@ -104,7 +104,7 @@ jobs:
       - name: Emit same-commit source artifact receipt
         env:
           SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-          PHOENIX_KEY_BUILD_WORKFLOW: Phoenix Key Windows Lifecycle
+          PHOENIX_KEY_BUILD_WORKFLOW: ARCWYRE Drive Windows Lifecycle
           PHOENIX_KEY_BUILD_COMMAND: npm run desktop:build
         run: node scripts/emit-artifact-receipt.mjs
 

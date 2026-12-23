@@ -21,7 +21,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$ProductName = "Phoenix Key"
+$ProductName = "ARCWYRE Drive"
 $BaselineVersion = "3.1.0"
 $CandidateVersion = "3.2.0"
 $BaselineInstaller = (Resolve-Path -LiteralPath $BaselineInstaller).Path
@@ -57,18 +57,18 @@ function Find-Executable {
     $candidates = @()
     foreach ($entry in $entries) {
         if ($entry.PSObject.Properties.Name -contains "InstallLocation" -and -not [string]::IsNullOrWhiteSpace([string]$entry.InstallLocation)) {
-            $candidates += Join-Path ([string]$entry.InstallLocation).Trim().Trim('"') "Phoenix Key.exe"
+            $candidates += Join-Path ([string]$entry.InstallLocation).Trim().Trim('"') "ARCWYRE Drive.exe"
         }
         if ($entry.PSObject.Properties.Name -contains "DisplayIcon" -and -not [string]::IsNullOrWhiteSpace([string]$entry.DisplayIcon)) {
             $candidates += ([string]$entry.DisplayIcon).Trim().Trim('"').Split(',')[0]
         }
     }
-    if ($env:ProgramFiles) { $candidates += Join-Path $env:ProgramFiles "Phoenix Key\Phoenix Key.exe" }
-    if ($env:LOCALAPPDATA) { $candidates += Join-Path $env:LOCALAPPDATA "Phoenix Key\Phoenix Key.exe" }
+    if ($env:ProgramFiles) { $candidates += Join-Path $env:ProgramFiles "ARCWYRE Drive\ARCWYRE Drive.exe" }
+    if ($env:LOCALAPPDATA) { $candidates += Join-Path $env:LOCALAPPDATA "ARCWYRE Drive\ARCWYRE Drive.exe" }
     foreach ($candidate in $candidates | Select-Object -Unique) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { return (Resolve-Path -LiteralPath $candidate).Path }
     }
-    throw "Installed Phoenix Key executable not found."
+    throw "Installed ARCWYRE Drive executable not found."
 }
 
 function Find-NsisUninstaller {
@@ -148,13 +148,13 @@ $baselineAfter = Assert-Smoke $BaselineVersion $BaselineCommit "baseline-after-r
 
 $baselineCleanupExit = Uninstall-Current $BaselineInstaller "baseline-cleanup"
 Start-Sleep -Seconds 2
-if (@(Get-UninstallEntries).Count -ne 0) { throw "Phoenix Key registration remains after final cleanup." }
-try { [void](Find-Executable); throw "Phoenix Key executable remains after final cleanup." } catch { if ($_.Exception.Message -eq "Phoenix Key executable remains after final cleanup.") { throw } }
+if (@(Get-UninstallEntries).Count -ne 0) { throw "ARCWYRE Drive registration remains after final cleanup." }
+try { [void](Find-Executable); throw "ARCWYRE Drive executable remains after final cleanup." } catch { if ($_.Exception.Message -eq "ARCWYRE Drive executable remains after final cleanup.") { throw } }
 
 $receipt = [ordered]@{
     schema_version = "bws.phoenix-key-update-rollback/v1"
     app_id = "phoenix-usb-creator"
-    product_name = "Phoenix Key"
+    product_name = "ARCWYRE Drive"
     installer_kind = $InstallerKind
     baseline = [ordered]@{
         version = $BaselineVersion

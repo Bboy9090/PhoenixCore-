@@ -1,4 +1,4 @@
-name: Phoenix Key Desktop
+name: ARCWYRE Drive Desktop
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
@@ -57,14 +57,14 @@ jobs:
           # Retain the Windows reference compiler until the native regression is resolved.
           toolchain: '1.99.1'
       - run: npm ci
-      - name: Run Phoenix Key Rust tests
+      - name: Run ARCWYRE Drive Rust tests
         env:
           PHOENIX_KEY_SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: cargo test --manifest-path src-tauri/Cargo.toml
       - name: Run safe-device writer tests
         working-directory: .
         run: python -m unittest tests.test_windows_sacrificial_writer -v
-      - name: Build Phoenix Key installers
+      - name: Build ARCWYRE Drive installers
         env:
           PHOENIX_KEY_SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: npm run desktop:build

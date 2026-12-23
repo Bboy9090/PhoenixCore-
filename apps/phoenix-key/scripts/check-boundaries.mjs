@@ -22,7 +22,9 @@ const publicRuntimeSources = [
 
 const failures = [];
 if (tauri.package.productName !== "ARCWYRE Drive") failures.push("public product name is not ARCWYRE Drive");
-if (tauri.tauri.bundle.identifier !== "com.bobbysworld.arcwyredrive") failures.push("ARCWYRE Drive bundle identifier is not canonical");
+// The bundle identifier deliberately stays com.bobbysworld.phoenixkey so existing installs,
+// store listings, signing and update channels keep the same app identity after the rename.
+if (tauri.tauri.bundle.identifier !== "com.bobbysworld.phoenixkey") failures.push("ARCWYRE Drive must keep the stable com.bobbysworld.phoenixkey bundle identifier");
 if (publicRuntimeSources.includes("Phoenix Key")) failures.push("public runtime still exposes the retired Phoenix Key name");
 for (const capability of [
   "Connected devices",

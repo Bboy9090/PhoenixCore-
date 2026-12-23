@@ -586,7 +586,7 @@ export default function RecoveryCenter({
   const [sourceVerification, setSourceVerification] = useState<SourceIdentityVerification | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(
-    "Choose the Windows backup or recovery source you want Phoenix Key to inspect. Analysis does not change disks.",
+    "Choose the Windows backup or recovery source you want ARCWYRE Drive to inspect. Analysis does not change disks.",
   );
   const [showTechnical, setShowTechnical] = useState(false);
   const [expectedSha256, setExpectedSha256] = useState("");
@@ -768,7 +768,7 @@ export default function RecoveryCenter({
       setDriveOperationId(operationId);
       setDriveProgress(null);
       setMessage(
-        "Opening Google Picker in your system browser. Select one recovery file; Phoenix Key will download and identity-lock it locally…",
+        "Opening Google Picker in your system browser. Select one recovery file; ARCWYRE Drive will download and identity-lock it locally…",
       );
       const poll = window.setInterval(() => {
         invoke<GoogleDriveProgress>("google_drive_acquisition_status", {
@@ -815,7 +815,7 @@ export default function RecoveryCenter({
         operationId: driveOperationId,
       });
       setMessage(
-        "Cancellation requested. Phoenix Key will stop at the next safe chunk boundary and keep resumable partial bytes.",
+        "Cancellation requested. ARCWYRE Drive will stop at the next safe chunk boundary and keep resumable partial bytes.",
       );
     } catch (error) {
       setMessage(`Cancellation request failed. ${String(error)}`);
@@ -835,7 +835,7 @@ export default function RecoveryCenter({
       setImagePath(metadataImagePathForAnalysis(sourcePath.trim(), result));
       setMessage(
         result.restore_candidate
-          ? "Analysis complete. Review what Phoenix Key found before building a plan."
+          ? "Analysis complete. Review what ARCWYRE Drive found before building a plan."
           : "Analysis complete, but this source is not safe to plan for restore yet.",
       );
     } catch (error) {
@@ -1419,7 +1419,7 @@ export default function RecoveryCenter({
     setBusy(true);
     setBootMetadataReceipt(null);
     setMessage(
-      "Capturing boot metadata only from target partitions Windows already exposes. Phoenix Key will not mount, assign, or write any target partition…",
+      "Capturing boot metadata only from target partitions Windows already exposes. ARCWYRE Drive will not mount, assign, or write any target partition…",
     );
     try {
       const result = await invoke<RestoreTargetBootMetadataReceipt>(
@@ -1433,7 +1433,7 @@ export default function RecoveryCenter({
       setMessage(
         result.resolved
           ? "Accessible target boot metadata was backed up to the separate rollback folder. Restore execution remains locked."
-          : "Boot-metadata capture is incomplete because one or more boot/recovery partitions are not already accessible. Phoenix Key did not mount them.",
+          : "Boot-metadata capture is incomplete because one or more boot/recovery partitions are not already accessible. ARCWYRE Drive did not mount them.",
       );
     } catch (error) {
       setBootMetadataReceipt(null);
@@ -1919,7 +1919,7 @@ export default function RecoveryCenter({
           <span className="read-only-pill">READ ONLY</span>
         </div>
         <p className="recovery-lead">
-          Phoenix Key inspects the source first, explains what it is, and tells you what this computer can safely do with it. Restore execution is intentionally separate.
+          ARCWYRE Drive inspects the source first, explains what it is, and tells you what this computer can safely do with it. Restore execution is intentionally separate.
         </p>
         {storeSafe && (
           <div className="warning-box">
@@ -1930,7 +1930,7 @@ export default function RecoveryCenter({
         {!isDesktopRuntime() && (
           <div className="warning-box">
             <strong>Desktop app required</strong>
-            <p>Local backup inspection is not available in the browser shell. Open Phoenix Key Desktop.</p>
+            <p>Local backup inspection is not available in the browser shell. Open ARCWYRE Drive Desktop.</p>
           </div>
         )}
         <div className="source-actions" aria-label="Choose recovery source">
@@ -2049,7 +2049,7 @@ export default function RecoveryCenter({
             <div className="recovery-list">
               <strong>FAT32 / UEFI installation-media readiness</strong>
               <p className="field-help">
-                Phoenix Key checks the entire extracted media tree for FAT32's file-size limit and verifies whether a Microsoft split-WIM layout is required. This check does not copy, format, split, or write anything.
+                ARCWYRE Drive checks the entire extracted media tree for FAT32's file-size limit and verifies whether a Microsoft split-WIM layout is required. This check does not copy, format, split, or write anything.
               </p>
               <button
                 className="plan-button"
@@ -2181,7 +2181,7 @@ export default function RecoveryCenter({
                   aria-describedby="recovery-hash-help"
                 />
               </label>
-              <p id="recovery-hash-help" className="field-help">Use the SHA-256 published with the trusted recovery source. Phoenix Key compares it locally and does not modify the package.</p>
+              <p id="recovery-hash-help" className="field-help">Use the SHA-256 published with the trusted recovery source. ARCWYRE Drive compares it locally and does not modify the package.</p>
               <button
                 className="plan-button"
                 type="button"
@@ -2317,7 +2317,7 @@ export default function RecoveryCenter({
             <div className="recovery-list">
               <strong>Windows physical target</strong>
               <p className="field-help">
-                This is a read-only identity/capacity check. Use an exact PHYSICALDRIVE number from Windows disk enumeration; Phoenix Key will also prove the source is on a different physical disk.
+                This is a read-only identity/capacity check. Use an exact PHYSICALDRIVE number from Windows disk enumeration; ARCWYRE Drive will also prove the source is on a different physical disk.
               </p>
               <label className="path-field">
                 <span>Target disk</span>
@@ -2374,7 +2374,7 @@ export default function RecoveryCenter({
                     <div className="recovery-list">
                       <strong>Reconnect / re-enumeration proof</strong>
                       <p className="field-help">
-                        After a real unplug/replug, enter the target's current PHYSICALDRIVE path here. Phoenix Key compares it against the frozen baseline without carrying old authorization forward.
+                        After a real unplug/replug, enter the target's current PHYSICALDRIVE path here. ARCWYRE Drive compares it against the frozen baseline without carrying old authorization forward.
                       </p>
                       <button
                         className="plan-button"
@@ -2564,7 +2564,7 @@ export default function RecoveryCenter({
                     <div className="recovery-list">
                       <strong>External target boot-metadata backup</strong>
                       <p className="field-help">
-                        Back up EFI/BCD/WinRE metadata only where the target partitions are already accessible. Phoenix Key will not mount or assign an inaccessible partition just to satisfy this gate.
+                        Back up EFI/BCD/WinRE metadata only where the target partitions are already accessible. ARCWYRE Drive will not mount or assign an inaccessible partition just to satisfy this gate.
                       </p>
                       <button
                         className="plan-button"

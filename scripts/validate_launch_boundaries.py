@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA = "bws.phoenixcore-launch-claims/v1"
-REQUIRED_PRODUCTS = {"PhoenixCore", "BootForge", "Phoenix Key", "ARCWYRE"}
+REQUIRED_PRODUCTS = {"PhoenixCore", "BootForge", "ARCWYRE Drive", "ARCWYRE"}
 FORBIDDEN_TRUE_CLAIMS = {
     "production_release",
     "release_candidate",
