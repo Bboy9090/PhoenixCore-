@@ -10,6 +10,7 @@ on:
     branches: ["main", "usb-creator-foundation-lock"]
     paths:
       - "apps/phoenix-key/**"
+      - "apps/arcwyre-mobile/**"
       - "usb_creator.py"
       - "device_scanner.py"
       - "scripts/hardware/capture_windows_drive_evidence.py"
@@ -65,6 +66,27 @@ jobs:
       - name: Loop-device write/read-back and mounted-refusal tests (disposable loop device only)
         if: runner.os == 'Linux'
         run: sudo -E env "PATH=$PATH" python -m unittest tests.test_posix_sacrificial_writer.LoopDeviceTests -v
+
+  mobile-companion:
+    name: ARCWYRE Drive Mobile (typecheck, protocol tests, bundles)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/arcwyre-mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/arcwyre-mobile/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Bundle Android and iOS JavaScript
+        run: |
+          CI=1 npx expo export --platform android --output-dir "$RUNNER_TEMP/expo-android"
+          CI=1 npx expo export --platform ios --output-dir "$RUNNER_TEMP/expo-ios"
 
   windows-installer:
     runs-on: windows-latest

@@ -2,6 +2,8 @@
 
 mod boot_repair_contract;
 mod boot_workspace;
+#[cfg(not(feature = "store-safe"))]
+mod companion_bridge;
 mod data_preservation;
 mod data_preservation_proof;
 mod intel_mac_restore_gate;
@@ -2638,6 +2640,89 @@ fn plan_toolkit_profile(
     toolkit_builder::plan_toolkit_profile(&profile_id, &custom_entry_ids, media_capacity_gb)
 }
 
+// ARCWYRE Drive Mobile phone link. Read/propose only; see companion_bridge.rs.
+#[cfg(not(feature = "store-safe"))]
+static COMPANION_BRIDGE: std::sync::Mutex<Option<companion_bridge::Bridge>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(not(feature = "store-safe"))]
+fn companion_providers() -> companion_bridge::BridgeProviders {
+    companion_bridge::BridgeProviders {
+        status: || {
+            let profile = current_distribution_profile();
+            json!({
+                "product": "ARCWYRE Drive",
+                "version": env!("CARGO_PKG_VERSION"),
+                "host_os": profile.host_os,
+                "host_arch": std::env::consts::ARCH,
+                "hardware_scan": profile.hardware_scan,
+                "physical_media_write_on_desktop": profile.physical_media_write,
+                "phone_can_write": false,
+            })
+        },
+        media_targets: scan_media_targets,
+        peripherals: || {
+            scan_connected_devices().and_then(|devices| {
+                serde_json::to_value(devices).map_err(|e| format!("cannot encode devices: {e}"))
+            })
+        },
+        catalog: || {
+            os_catalog::load_os_image_catalog().and_then(|catalog| {
+                serde_json::to_value(catalog).map_err(|e| format!("cannot encode catalog: {e}"))
+            })
+        },
+        guide: |body| {
+            let field = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+            let guide = mobile_pairing::generate_offline_recovery_guide(
+                &field("target_model"),
+                &field("target_arch"),
+                &field("catalog_entry_id"),
+                None,
+            )?;
+            serde_json::to_value(guide).map_err(|e| format!("cannot encode guide: {e}"))
+        },
+    }
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+fn start_companion_bridge(
+    ttl_seconds: Option<u64>,
+) -> Result<companion_bridge::PairingInfo, String> {
+    let mut slot = COMPANION_BRIDGE
+        .lock()
+        .map_err(|_| "phone link state is unavailable".to_string())?;
+    if let Some(existing) = slot.take() {
+        existing.stop();
+    }
+    let bridge = companion_bridge::Bridge::start(ttl_seconds, companion_providers())?;
+    let pairing = bridge.pairing().clone();
+    *slot = Some(bridge);
+    Ok(pairing)
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+fn companion_bridge_status() -> companion_bridge::BridgeStatus {
+    COMPANION_BRIDGE
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().map(|bridge| bridge.status()))
+        .unwrap_or_else(companion_bridge::inactive_status)
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+fn stop_companion_bridge() -> companion_bridge::BridgeStatus {
+    if let Ok(mut slot) = COMPANION_BRIDGE.lock() {
+        if let Some(bridge) = slot.take() {
+            bridge.stop();
+            return bridge.status();
+        }
+    }
+    companion_bridge::inactive_status()
+}
+
 #[tauri::command]
 fn create_mobile_pairing_preview(
     desktop_host_id: String,
@@ -2735,6 +2820,9 @@ fn main() {
         plan_toolkit_profile,
         create_mobile_pairing_preview,
         generate_offline_recovery_guide,
+        start_companion_bridge,
+        companion_bridge_status,
+        stop_companion_bridge,
         plan_os_studio_workflow,
         plan_bootitback_recovery,
         evaluate_installit_verification,

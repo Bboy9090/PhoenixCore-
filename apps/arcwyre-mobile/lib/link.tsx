@@ -1,0 +1,142 @@
+/**
+ * App-wide phone-link state: the stored pairing (in the OS keychain via
+ * expo-secure-store), signed requests, and guides saved for offline use.
+ */
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import * as SecureStore from 'expo-secure-store';
+import { getRandomBytes } from 'expo-crypto';
+import { File, Paths } from 'expo-file-system';
+import { decodePairingCode, verificationCode, type Pairing } from './protocol';
+import { LinkError, linkRequest, type ClientDeps } from './client';
+
+const PAIRING_KEY = 'arcwyre.pairing.v1';
+const nowUnix = () => Math.floor(Date.now() / 1000);
+const deps: ClientDeps = { fetch: (...args) => fetch(...args), nowUnix, randomBytes: getRandomBytes };
+
+export interface SavedGuide {
+  saved_at_unix: number;
+  guide: any;
+}
+
+interface LinkState {
+  pairing: Pairing | null;
+  verification: string | null;
+  loaded: boolean;
+  pair: (code: string) => Promise<void>;
+  forget: () => Promise<void>;
+  request: <T>(method: 'GET' | 'POST', path: string, payload?: unknown) => Promise<T>;
+  guides: SavedGuide[];
+  saveGuide: (guide: any) => Promise<void>;
+  deleteGuide: (index: number) => Promise<void>;
+}
+
+const Ctx = createContext<LinkState | null>(null);
+const guidesFile = () => new File(Paths.document, 'arcwyre-offline-guides.json');
+
+async function readGuides(): Promise<SavedGuide[]> {
+  try {
+    const file = guidesFile();
+    if (!file.exists) return [];
+    const parsed = JSON.parse(await file.text());
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeGuides(guides: SavedGuide[]) {
+  try {
+    const file = guidesFile();
+    if (!file.exists) file.create();
+    file.write(JSON.stringify(guides));
+  } catch {
+    // Storage unavailable (web preview): guides stay in memory for this session.
+  }
+}
+
+export function LinkProvider({ children }: { children: ReactNode }) {
+  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [guides, setGuides] = useState<SavedGuide[]>([]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const stored = await SecureStore.getItemAsync(PAIRING_KEY);
+        if (stored) {
+          const parsed: Pairing = JSON.parse(stored);
+          if (parsed.expiresAtUnix > nowUnix()) setPairing(parsed);
+          else await SecureStore.deleteItemAsync(PAIRING_KEY);
+        }
+      } catch {
+        await SecureStore.deleteItemAsync(PAIRING_KEY).catch(() => undefined);
+      }
+      setGuides(await readGuides());
+      setLoaded(true);
+    })();
+  }, []);
+
+  const pair = useCallback(async (code: string) => {
+    const next = decodePairingCode(code, nowUnix());
+    try {
+      await SecureStore.setItemAsync(PAIRING_KEY, JSON.stringify(next));
+    } catch {
+      // No keychain (for example the web preview): keep the pairing in memory only.
+    }
+    setPairing(next);
+  }, []);
+
+  const forget = useCallback(async () => {
+    await SecureStore.deleteItemAsync(PAIRING_KEY).catch(() => undefined);
+    setPairing(null);
+  }, []);
+
+  const request = useCallback(async <T,>(method: 'GET' | 'POST', path: string, payload?: unknown) => {
+    if (!pairing) throw new LinkError('not_paired', 'Pair with ARCWYRE Drive on your computer first.');
+    try {
+      return await linkRequest<T>(pairing, method, path, payload, deps);
+    } catch (error) {
+      if (error instanceof LinkError && ['pairing_expired', 'unknown_session', 'bad_signature'].includes(error.code)) {
+        await SecureStore.deleteItemAsync(PAIRING_KEY).catch(() => undefined);
+        setPairing(null);
+      }
+      throw error;
+    }
+  }, [pairing]);
+
+  const saveGuide = useCallback(async (guide: any) => {
+    const next = [{ saved_at_unix: nowUnix(), guide }, ...guides.filter((g) => g.guide?.guide_sha256 !== guide?.guide_sha256)].slice(0, 20);
+    writeGuides(next);
+    setGuides(next);
+  }, [guides]);
+
+  const deleteGuide = useCallback(async (index: number) => {
+    const next = guides.filter((_, i) => i !== index);
+    writeGuides(next);
+    setGuides(next);
+  }, [guides]);
+
+  const value = useMemo<LinkState>(() => ({
+    pairing,
+    verification: pairing ? verificationCode(pairing.secretHex) : null,
+    loaded,
+    pair,
+    forget,
+    request,
+    guides,
+    saveGuide,
+    deleteGuide,
+  }), [pairing, loaded, pair, forget, request, guides, saveGuide, deleteGuide]);
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function useLink(): LinkState {
+  const value = useContext(Ctx);
+  if (!value) throw new Error('useLink must be used inside LinkProvider');
+  return value;
+}
+
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

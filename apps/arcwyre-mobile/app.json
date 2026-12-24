@@ -1,0 +1,67 @@
+{
+  "expo": {
+    "name": "ARCWYRE Drive Mobile",
+    "slug": "arcwyre-drive-mobile",
+    "version": "1.0.0",
+    "scheme": "arcwyredrive",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#08070d",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#08070d"
+    },
+    "ios": {
+      "bundleIdentifier": "com.bobbysworld.arcwyredrive.mobile",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "ARCWYRE Drive Mobile uses the camera only to scan the pairing QR code shown by ARCWYRE Drive on your computer.",
+        "NSLocalNetworkUsageDescription": "ARCWYRE Drive Mobile connects to ARCWYRE Drive on your computer over your local network after you pair.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
+      }
+    },
+    "android": {
+      "package": "com.bobbysworld.arcwyredrive.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#08070d"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.INTERNET"
+      ],
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "ARCWYRE Drive Mobile uses the camera only to scan the pairing QR code shown by ARCWYRE Drive on your computer.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}
