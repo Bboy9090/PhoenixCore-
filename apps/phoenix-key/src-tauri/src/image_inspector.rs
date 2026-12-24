@@ -1208,6 +1208,13 @@ pub fn assess_raw_write_compatibility(report: &ImageInspectionReceipt) -> RawWri
         efi_loaders.push("/EFI/BOOT/BOOTAA64.EFI".to_string());
     }
 
+    // In a plain disk image (no ISO-9660 tree) a loader can only have been read
+    // from a FAT partition, which UEFI firmware starts via the removable-media
+    // fallback path even when the partition is not typed as an ESP.
+    if uefi.is_empty() && report.container_type == "IMG" && !efi_loaders.is_empty() {
+        uefi.push("FAT partition with the removable-media /EFI/BOOT loader".to_string());
+    }
+
     let linux_kernel_observed = !artifacts.linux_kernel_paths.is_empty();
     let is_windows_media = windows.has_boot_wim
         || windows.has_install_wim
@@ -1260,7 +1267,7 @@ pub fn assess_raw_write_compatibility(report: &ImageInspectionReceipt) -> RawWri
                     .to_string(),
             );
         }
-        if is_windows_media {
+        if is_windows_media && report.container_type == "ISO" {
             notes.push(
                 "Windows installer content was detected. A raw copy keeps the image's own layout; Windows installation media creation is the supported path."
                     .to_string(),
@@ -1399,6 +1406,20 @@ mod tests {
                 "{container} must be refused"
             );
         }
+    }
+
+    #[test]
+    fn raw_write_counts_fat_loader_in_plain_disk_image_as_uefi() {
+        let mut report = receipt_for_assessment("IMG", true, true, &[]);
+        report.partition_layout.mbr_boot_code_present = false;
+        report.partition_layout.mbr_protective_only = true;
+        report.boot_artifacts.efi_boot_x64 = true;
+        report.windows_media.has_boot_wim = true;
+        let assessment = assess_raw_write_compatibility(&report);
+        assert!(assessment.raw_write_allowed);
+        assert_eq!(assessment.uefi_boot_structures.len(), 1);
+        assert_eq!(assessment.media_family, "windows_installer");
+        assert_eq!(assessment.notes, vec!["No MBR boot code was observed; expect UEFI start only.".to_string()]);
     }
 
     #[test]

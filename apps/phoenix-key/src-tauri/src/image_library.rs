@@ -16,6 +16,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const LIBRARY_SOURCE: &str = include_str!("../../../../scripts/hardware/image_library.py");
 const VERIFIER_SOURCE: &str = include_str!("../../../../scripts/hardware/verify_os_image.py");
 const APP_FOLDER: &str = "com.bobbysworld.phoenixkey";
+const MEDIA_BUILDER_SOURCE: &str = include_str!("../../../../scripts/hardware/build_fat32_media_image.py");
+const MEDIA_PLAN_SOURCE: &str = include_str!("../../../../scripts/hardware/plan_fat32_windows_media.py");
 
 struct DownloadJob {
     child: Child,
@@ -229,6 +231,63 @@ pub fn verified_image_path(item_id: &str) -> Result<String, String> {
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| "library image file is missing".to_string())
+}
+
+/// Lay prepared Windows (or other UEFI) media out as a GPT + FAT32 image in the
+/// library's built-media folder. The image is written to a USB drive only by
+/// Media Builder's guarded writer, after its own scan and authorization.
+pub fn build_media_image(staging_directory: &str, prepared_manifest_json: &str) -> Result<Value, String> {
+    let staged = PathBuf::from(staging_directory.trim());
+    if !staged.is_dir() {
+        return Err("prepared media folder not found".to_string());
+    }
+    let manifest: Value = serde_json::from_str(prepared_manifest_json)
+        .map_err(|e| format!("prepared manifest is not valid JSON: {e}"))?;
+    if !manifest.is_object() {
+        return Err("prepared manifest must be an object".to_string());
+    }
+    let out_dir = library_root()?.join("built-media");
+    fs::create_dir_all(&out_dir).map_err(|e| format!("cannot create built-media folder: {e}"))?;
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let output = out_dir.join(format!("windows-install-media-{nanos}.img"));
+
+    let nanos_full = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let staging = std::env::temp_dir().join(format!("arcwyre-mediaimg-{}-{nanos_full}", std::process::id()));
+    fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+    let result = (|| {
+        fs::write(staging.join("build_fat32_media_image.py"), MEDIA_BUILDER_SOURCE).map_err(|e| e.to_string())?;
+        fs::write(staging.join("plan_fat32_windows_media.py"), MEDIA_PLAN_SOURCE).map_err(|e| e.to_string())?;
+        let manifest_path = staging.join("prepared-manifest.json");
+        fs::write(&manifest_path, serde_json::to_vec(&manifest).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let python = crate::python_candidates()
+            .iter()
+            .find(|c| Command::new(c).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false))
+            .ok_or_else(|| "Python 3 is required to build media images".to_string())?;
+        let mut command = Command::new(python);
+        if *python == "py" {
+            command.arg("-3");
+        }
+        let output_run = command
+            .arg(staging.join("build_fat32_media_image.py"))
+            .arg("--staged-root")
+            .arg(&staged)
+            .arg("--output")
+            .arg(&output)
+            .arg("--label")
+            .arg("ARCWYRE")
+            .arg("--expected-manifest")
+            .arg(&manifest_path)
+            .output()
+            .map_err(|e| format!("cannot run the media image builder: {e}"))?;
+        let value = last_json_line(&String::from_utf8_lossy(&output_run.stdout))
+            .map_err(|e| format!("{e} {}", String::from_utf8_lossy(&output_run.stderr).trim()))?;
+        if value.get("ok") != Some(&Value::Bool(true)) {
+            return Err(value.get("error").and_then(Value::as_str).unwrap_or("media image build failed").to_string());
+        }
+        Ok(value["receipt"].clone())
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    result
 }
 
 #[cfg(test)]
