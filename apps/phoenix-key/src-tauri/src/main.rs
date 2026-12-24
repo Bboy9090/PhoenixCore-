@@ -2654,6 +2654,15 @@ async fn library_remove(item_id: String) -> Result<Value, String> {
 
 #[cfg(not(feature = "store-safe"))]
 #[tauri::command]
+async fn build_windows_media_image(
+    staging_directory: String,
+    prepared_manifest: String,
+) -> Result<Value, String> {
+    blocking(move || image_library::build_media_image(&staging_directory, &prepared_manifest)).await
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
 async fn library_image_path(item_id: String) -> Result<String, String> {
     blocking(move || image_library::verified_image_path(&item_id)).await
 }
@@ -2893,6 +2902,7 @@ fn main() {
         library_verify,
         library_remove,
         library_image_path,
+        build_windows_media_image,
         plan_os_studio_workflow,
         plan_bootitback_recovery,
         evaluate_installit_verification,

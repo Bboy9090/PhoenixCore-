@@ -418,7 +418,7 @@ function App() {
             </div>
           </>
         ) : (
-          <RecoveryCenter distributionProfile={distributionProfile} />
+          <RecoveryCenter distributionProfile={distributionProfile} onUseMediaImage={(path) => { setImagePath(path); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); setView("media"); setMessage("Windows installation image loaded. Scan media targets, pick the USB drive, generate the plan and authorize the write."); }} />
         )}
       </section>
     </main>
