@@ -1,0 +1,160 @@
+import { useCallback, useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/tauri";
+
+export interface LibraryItem {
+  id: string;
+  catalog_entry_id: string;
+  catalog_entry_name?: string;
+  file_name: string;
+  size_bytes: number;
+  sha256: string;
+  status: "verified" | "failed" | "unverified" | "missing" | "modified";
+  source_url: string;
+  final_url?: string;
+  downloaded_at: string;
+  absolute_path?: string;
+  verification?: { method?: string; trust_note?: string; error?: string; verified?: boolean };
+}
+
+interface CatalogEntry { id: string; name: string; version: string; checksum_verification_mode: string; source_url: string; official_checksum_source_url: string }
+
+interface DownloadStatus {
+  active: boolean;
+  finished?: boolean;
+  url?: string;
+  progress?: { state?: string; downloaded_bytes?: number; total_bytes?: number | null; error?: string; file_name?: string } | null;
+  result?: { ok: boolean; detail?: string; item?: LibraryItem };
+}
+
+const isDesktopRuntime = () => "__TAURI__" in window;
+const gb = (bytes?: number | null) => bytes == null ? "?" : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${(bytes / 1e6).toFixed(1)} MB`;
+const STATUS_LABEL: Record<LibraryItem["status"], string> = { verified: "Verified", failed: "Not verified", unverified: "Not verified", missing: "File missing", modified: "Changed on disk" };
+
+export default function ImageLibrary() {
+  const [items, setItems] = useState<LibraryItem[]>([]);
+  const [partials, setPartials] = useState<{ url: string; downloaded_bytes: number; total_bytes: number | null }[]>([]);
+  const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
+  const [entryId, setEntryId] = useState("");
+  const [url, setUrl] = useState("");
+  const [manifestUrl, setManifestUrl] = useState("");
+  const [sha256, setSha256] = useState("");
+  const [board, setBoard] = useState("");
+  const [download, setDownload] = useState<DownloadStatus | null>(null);
+  const [message, setMessage] = useState("Download OS images from their publishers. An image is offered to Media Builder only after it verifies.");
+  const [busy, setBusy] = useState(false);
+  const [checkSha, setCheckSha] = useState<Record<string, string>>({});
+
+  const refresh = useCallback(async () => {
+    try {
+      const listing = await invoke<{ items: LibraryItem[]; partial_downloads: typeof partials }>("library_list");
+      setItems(listing.items);
+      setPartials(listing.partial_downloads);
+    } catch (error) {
+      setMessage(`Image library unavailable: ${String(error)}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isDesktopRuntime()) return;
+    refresh();
+    invoke<{ entries: CatalogEntry[] }>("load_os_image_catalog").then((c) => setCatalog(c.entries)).catch(() => undefined);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!isDesktopRuntime()) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const status = await invoke<DownloadStatus>("library_download_status");
+        if (status.active) setDownload(status);
+        else if (status.finished) {
+          setDownload(status);
+          setMessage(status.result?.ok
+            ? `${status.result.item?.file_name}: ${STATUS_LABEL[status.result.item!.status]}.${status.result.item?.status === "verified" ? "" : " Add the publisher's SHA-256 or checksum list and verify again."}`
+            : `Download stopped: ${status.result?.detail ?? status.progress?.error ?? "unknown error"}${status.progress?.state === "interrupted" ? " Start it again with the same URL to resume." : ""}`);
+          refresh();
+        }
+      } catch { /* status polling is best effort */ }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  const entry = catalog.find((e) => e.id === entryId);
+  const mode = entry?.checksum_verification_mode;
+
+  async function start() {
+    setBusy(true);
+    try {
+      await invoke("library_start_download", { catalogEntryId: entryId, url, manifestUrl: manifestUrl || null, sha256: sha256 || null, board: board || null });
+      setDownload({ active: true, url, progress: { state: "starting" } });
+      setMessage("Downloading. You can keep working; the download resumes if it is interrupted and started again with the same URL.");
+    } catch (error) {
+      setMessage(`Download could not start: ${String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function act(command: string, args: Record<string, unknown>, done: string) {
+    setBusy(true);
+    try {
+      await invoke(command, args);
+      setMessage(done);
+      await refresh();
+    } catch (error) {
+      setMessage(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!isDesktopRuntime()) return <section className="panel"><div className="detail-body"><p>The image library needs the ARCWYRE Drive desktop engine.</p></div></section>;
+
+  const progress = download?.progress;
+  const pct = progress?.total_bytes ? Math.min(100, Math.round(((progress.downloaded_bytes ?? 0) / progress.total_bytes) * 100)) : null;
+
+  return <div className="content-grid">
+    <section className="details panel">
+      <div className="panel-heading"><div><p className="eyebrow">DOWNLOAD</p><h3>Add an image</h3></div></div>
+      <div className="detail-body">
+        <p>{message}</p>
+        <label className="path-field"><span>Operating system</span>
+          <select value={entryId} onChange={(e) => setEntryId(e.target.value)}>
+            <option value="">Choose…</option>
+            {catalog.map((e) => <option key={e.id} value={e.id}>{e.name} {e.version}</option>)}
+          </select>
+        </label>
+        {entry && <p className="suite-muted">Get the direct download link from {entry.source_url}. {mode === "official_publisher_manifest_or_user_supplied" ? `Checksums: ${entry.official_checksum_source_url}` : mode === "chromeos_recovery_manifest" ? "Checked against Google's recovery feed for the exact board." : "Checked against Apple's installer signature on a Mac."}</p>}
+        <label className="path-field"><span>Direct download URL (https)</span><input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/image.iso" /></label>
+        {mode === "official_publisher_manifest_or_user_supplied" && <>
+          <label className="path-field"><span>Publisher checksum list URL (SHA256SUMS), optional</span><input value={manifestUrl} onChange={(e) => setManifestUrl(e.target.value)} placeholder="https://…/SHA256SUMS" /></label>
+          <label className="path-field"><span>Or the published SHA-256, optional</span><input value={sha256} onChange={(e) => setSha256(e.target.value.trim().toLowerCase())} placeholder="64 hex characters" /></label>
+        </>}
+        {mode === "chromeos_recovery_manifest" && <label className="path-field"><span>Chromebook board name</span><input value={board} onChange={(e) => setBoard(e.target.value.trim().toLowerCase())} placeholder={entryId === "chromeos-flex" ? "reven" : "e.g. octopus"} /></label>}
+        {download?.active ? <>
+          <p><strong>{progress?.state === "verifying" ? "Verifying…" : `Downloading ${progress?.file_name ?? ""}`}</strong> {gb(progress?.downloaded_bytes)} of {gb(progress?.total_bytes)}{pct != null ? ` (${pct}%)` : ""}</p>
+          {pct != null && <progress max={100} value={pct} style={{ width: "100%" }} />}
+          <button className="suite-secondary" onClick={() => act("library_cancel_download", {}, "Download paused. Start it again with the same URL to resume.")} disabled={busy}>Pause / cancel</button>
+        </> : <button className="scan-button" onClick={start} disabled={busy || !entryId || !url.trim().startsWith("https://")}>Download and verify</button>}
+        {partials.length > 0 && !download?.active && <p className="suite-muted">Paused downloads: {partials.map((p) => `${gb(p.downloaded_bytes)} of ${gb(p.total_bytes)}`).join(" · ")}. Start the same URL again to resume.</p>}
+      </div>
+    </section>
+    <section className="details panel">
+      <div className="panel-heading"><div><p className="eyebrow">LIBRARY</p><h3>Images on this computer</h3></div></div>
+      <div className="detail-body">
+        {items.length === 0 ? <p className="suite-muted">No images yet.</p> : items.map((item) => <div className={item.status === "verified" ? "recommendation" : "warning-box"} key={item.id}>
+          <strong>{item.file_name}</strong>
+          <p>{item.catalog_entry_name ?? item.catalog_entry_id} · {gb(item.size_bytes)} · {STATUS_LABEL[item.status]}</p>
+          <p className="suite-muted" style={{ wordBreak: "break-all" }}>SHA-256 {item.sha256}</p>
+          {item.verification?.trust_note && <p className="suite-muted">{item.verification.trust_note}</p>}
+          {item.verification?.error && <p className="suite-muted">{item.verification.error}</p>}
+          {item.status !== "verified" && item.status !== "missing" && <>
+            <label className="path-field"><span>Published SHA-256 to check against</span><input value={checkSha[item.id] ?? ""} onChange={(e) => setCheckSha({ ...checkSha, [item.id]: e.target.value.trim().toLowerCase() })} /></label>
+            <button className="suite-secondary" disabled={busy} onClick={() => act("library_verify", { itemId: item.id, sha256: checkSha[item.id] || null, manifestPath: null, board: null }, "Verification finished.")}>Verify again</button>
+          </>}
+          <button className="suite-secondary" disabled={busy} onClick={() => act("library_remove", { itemId: item.id }, `${item.file_name} removed from the library.`)}>Remove</button>
+        </div>)}
+        <p className="suite-muted">Verification checks the image against its publisher's checksum, Google's ChromeOS feed or Apple's signature. It does not prove the drive will boot.</p>
+      </div>
+    </section>
+  </div>;
+}

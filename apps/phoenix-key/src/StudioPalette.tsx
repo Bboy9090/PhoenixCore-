@@ -1,5 +1,5 @@
 import React, {useEffect,useRef,useState} from "react";
-type View = "overview" | "devices" | "media" | "recovery" | "inspection" | "opencore" | "portable" | "phone";
+type View = "overview" | "devices" | "media" | "recovery" | "inspection" | "opencore" | "portable" | "phone" | "library";
 type Props = {busy:boolean; current:View; navigate:(v:View)=>void; hardwareAvailable:boolean; mediaAvailable:boolean};
 export default function StudioPalette({busy,current,navigate,hardwareAvailable,mediaAvailable}:Props) {
  const dialog=useRef<HTMLDialogElement>(null);
@@ -23,6 +23,7 @@ export default function StudioPalette({busy,current,navigate,hardwareAvailable,m
   {id:"media",label:"Media Builder",detail:"Guarded media planning",allowed:mediaAvailable},
   {id:"recovery",label:"Recovery Center",detail:"Backup and recovery evidence",allowed:true},
   {id:"phone",label:"Phone Link",detail:"Pair ARCWYRE Drive Mobile (read and propose only)",allowed:true},
+  {id:"library",label:"Image Library",detail:"Download and verify OS images",allowed:mediaAvailable},
   {id:"opencore",label:"OpenCore Studio",detail:"Mac compatibility and EFI inspection",allowed:hardwareAvailable},
   {id:"portable",label:"Portable Windows",detail:"Offline boot structure inspection",allowed:hardwareAvailable},
  ];

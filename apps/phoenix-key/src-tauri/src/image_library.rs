@@ -1,0 +1,244 @@
+//! Desktop side of the ARCWYRE Drive image library (scripts/hardware/image_library.py).
+//!
+//! The library lives in the per-user app data folder. Downloads run as one
+//! background job at a time so the UI stays responsive; progress is read from
+//! the helper's progress file. Only images whose status is `verified` are
+//! offered to Media Builder.
+
+use serde_json::{json, Value};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const LIBRARY_SOURCE: &str = include_str!("../../../../scripts/hardware/image_library.py");
+const VERIFIER_SOURCE: &str = include_str!("../../../../scripts/hardware/verify_os_image.py");
+const APP_FOLDER: &str = "com.bobbysworld.phoenixkey";
+
+struct DownloadJob {
+    child: Child,
+    staging: PathBuf,
+    progress: PathBuf,
+    catalog_entry_id: String,
+    url: String,
+}
+
+static JOB: Mutex<Option<DownloadJob>> = Mutex::new(None);
+
+/// Per-user data folder, following each platform's convention.
+pub fn library_root() -> Result<PathBuf, String> {
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+    }
+    .ok_or_else(|| "cannot find the user data folder for the image library".to_string())?;
+    let root = base.join(APP_FOLDER).join("image-library");
+    fs::create_dir_all(&root).map_err(|e| format!("cannot create the image library folder: {e}"))?;
+    Ok(root)
+}
+
+fn stage() -> Result<PathBuf, String> {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("arcwyre-library-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot stage the image library helper: {e}"))?;
+    fs::write(dir.join("image_library.py"), LIBRARY_SOURCE).map_err(|e| e.to_string())?;
+    fs::write(dir.join("verify_os_image.py"), VERIFIER_SOURCE).map_err(|e| e.to_string())?;
+    fs::write(dir.join("os_image_catalog.json"), crate::os_catalog::EMBEDDED_CATALOG_JSON).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+fn command_for(staging: &Path, args: &[String]) -> Result<Command, String> {
+    let python = crate::python_candidates()
+        .iter()
+        .find(|candidate| {
+            let mut probe = Command::new(candidate);
+            if **candidate == "py" {
+                probe.arg("-3");
+            }
+            probe.arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+        })
+        .ok_or_else(|| "Python 3 is required for the image library".to_string())?;
+    let mut command = Command::new(python);
+    if *python == "py" {
+        command.arg("-3");
+    }
+    command
+        .arg(staging.join("image_library.py"))
+        .arg("--catalog")
+        .arg(staging.join("os_image_catalog.json"))
+        .args(args);
+    Ok(command)
+}
+
+fn last_json_line(stdout: &str) -> Result<Value, String> {
+    stdout
+        .lines()
+        .rev()
+        .find(|line| line.trim_start().starts_with('{'))
+        .ok_or_else(|| format!("image library helper returned no result: {}", stdout.trim()))
+        .and_then(|line| serde_json::from_str(line).map_err(|e| format!("image library helper returned invalid JSON: {e}")))
+}
+
+fn run(args: Vec<String>) -> Result<Value, String> {
+    let staging = stage()?;
+    let result = (|| {
+        let output = command_for(&staging, &args)?
+            .output()
+            .map_err(|e| format!("cannot run the image library helper: {e}"))?;
+        let value = last_json_line(&String::from_utf8_lossy(&output.stdout)).map_err(|e| {
+            format!("{e} {}", String::from_utf8_lossy(&output.stderr).trim())
+        })?;
+        if value.get("ok") == Some(&Value::Bool(false)) {
+            return Err(value.get("detail").and_then(Value::as_str).unwrap_or("image library request failed").to_string());
+        }
+        Ok(value)
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    result
+}
+
+fn opt(args: &mut Vec<String>, flag: &str, value: &Option<String>) {
+    if let Some(v) = value.as_ref().map(|v| v.trim()).filter(|v| !v.is_empty()) {
+        args.push(flag.to_string());
+        args.push(v.to_string());
+    }
+}
+
+pub fn list() -> Result<Value, String> {
+    let root = library_root()?;
+    run(vec!["list".into(), "--library".into(), root.to_string_lossy().into()])
+}
+
+pub fn verify(item_id: &str, sha256: Option<String>, manifest_path: Option<String>, board: Option<String>) -> Result<Value, String> {
+    let root = library_root()?;
+    let mut args = vec!["verify".into(), "--library".into(), root.to_string_lossy().into(), "--item".into(), item_id.trim().to_string()];
+    opt(&mut args, "--sha256", &sha256);
+    opt(&mut args, "--manifest", &manifest_path);
+    opt(&mut args, "--board", &board);
+    run(args)
+}
+
+pub fn remove(item_id: &str) -> Result<Value, String> {
+    let root = library_root()?;
+    run(vec!["remove".into(), "--library".into(), root.to_string_lossy().into(), "--item".into(), item_id.trim().to_string()])
+}
+
+pub fn start_download(
+    catalog_entry_id: &str,
+    url: &str,
+    manifest_url: Option<String>,
+    sha256: Option<String>,
+    board: Option<String>,
+) -> Result<Value, String> {
+    let mut slot = JOB.lock().map_err(|_| "download state unavailable".to_string())?;
+    if let Some(job) = slot.as_mut() {
+        if job.child.try_wait().map(|s| s.is_none()).unwrap_or(false) {
+            return Err("A download is already running. Wait for it or cancel it first.".to_string());
+        }
+    }
+    if let Some(old) = slot.take() {
+        let _ = fs::remove_dir_all(&old.staging);
+    }
+    let root = library_root()?;
+    let staging = stage()?;
+    let progress = staging.join("progress.json");
+    let mut args = vec![
+        "download".into(),
+        "--library".into(),
+        root.to_string_lossy().into(),
+        "--catalog-entry".into(),
+        catalog_entry_id.trim().to_string(),
+        "--url".into(),
+        url.trim().to_string(),
+        "--progress-file".into(),
+        progress.to_string_lossy().into(),
+    ];
+    opt(&mut args, "--manifest-url", &manifest_url);
+    opt(&mut args, "--sha256", &sha256);
+    opt(&mut args, "--board", &board);
+    let child = command_for(&staging, &args)?
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot start the download: {e}"))?;
+    *slot = Some(DownloadJob {
+        child,
+        staging,
+        progress,
+        catalog_entry_id: catalog_entry_id.trim().to_string(),
+        url: url.trim().to_string(),
+    });
+    Ok(json!({ "started": true }))
+}
+
+pub fn download_status() -> Result<Value, String> {
+    let mut slot = JOB.lock().map_err(|_| "download state unavailable".to_string())?;
+    let Some(job) = slot.as_mut() else {
+        return Ok(json!({ "active": false }));
+    };
+    let progress: Value = fs::read_to_string(&job.progress)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Value::Null);
+    let finished = job.child.try_wait().map_err(|e| e.to_string())?;
+    if finished.is_none() {
+        return Ok(json!({ "active": true, "catalog_entry_id": job.catalog_entry_id, "url": job.url, "progress": progress }));
+    }
+    let mut stdout = String::new();
+    if let Some(mut out) = job.child.stdout.take() {
+        let _ = out.read_to_string(&mut stdout);
+    }
+    let result = last_json_line(&stdout).unwrap_or_else(|e| json!({ "ok": false, "detail": e }));
+    let finished_job = slot.take();
+    if let Some(done) = finished_job {
+        let _ = fs::remove_dir_all(&done.staging);
+    }
+    Ok(json!({ "active": false, "finished": true, "progress": progress, "result": result }))
+}
+
+pub fn cancel_download() -> Result<Value, String> {
+    let mut slot = JOB.lock().map_err(|_| "download state unavailable".to_string())?;
+    if let Some(mut job) = slot.take() {
+        let _ = job.child.kill();
+        let _ = job.child.wait();
+        let _ = fs::remove_dir_all(&job.staging);
+        return Ok(json!({ "cancelled": true, "resumable": true }));
+    }
+    Ok(json!({ "cancelled": false }))
+}
+
+/// Media Builder may only use library images that verified and are unchanged.
+pub fn verified_image_path(item_id: &str) -> Result<String, String> {
+    let listing = list()?;
+    let item = listing
+        .get("items")
+        .and_then(Value::as_array)
+        .and_then(|items| items.iter().find(|i| i.get("id").and_then(Value::as_str) == Some(item_id.trim())))
+        .ok_or_else(|| "unknown library image".to_string())?;
+    if item.get("status").and_then(Value::as_str) != Some("verified") {
+        return Err("This library image is not verified; verify it before building media.".to_string());
+    }
+    item.get("absolute_path")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| "library image file is missing".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_last_json_line_after_noise() {
+        let value = last_json_line("warning\n{\"ok\":true,\"n\":1}\n").unwrap();
+        assert_eq!(value["n"], 1);
+        assert!(last_json_line("no json here").is_err());
+    }
+}
