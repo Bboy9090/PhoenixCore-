@@ -39,6 +39,8 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
       - run: npm ci
+      - name: Native modules match the Expo SDK
+        run: npx expo install --check
       - run: npm run typecheck
       - run: npm test
       - name: Generate the native Android project
