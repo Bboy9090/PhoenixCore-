@@ -51,6 +51,25 @@ npx expo run:android           # or run:ios, after expo prebuild
 bridge when `ARCWYRE_BRIDGE_HARNESS` points to a binary that starts one and
 prints the pairing code and the verification number.
 
+## Test it on a phone
+
+### Android (test APK)
+1. On the pull request, open **Checks → ARCWYRE Drive Mobile test build** and download the `arcwyre-drive-mobile-android-test-apk` artifact. You can also run the workflow by hand from the Actions tab once it is on `main`.
+2. Copy `arcwyre-drive-mobile-test.apk` to the phone, allow installs from that source when Android asks, and install.
+3. The APK is signed with a development key, for testing only. Uninstall it before installing a store build.
+
+### The desktop side
+The phone needs an ARCWYRE Drive desktop build that includes Phone Link. From this branch:
+
+```sh
+cd apps/phoenix-key && npm ci && npm run desktop:dev
+```
+
+Then open **Phone Link → Start Phone Link**, scan the QR code with the phone, and check that both screens show the same verification number. The computer and the phone must be on the same Wi-Fi. Allow the firewall prompt for ARCWYRE Drive on private networks.
+
+### iPhone
+Installing on an iPhone needs Apple signing (Apple Developer team, provisioning profile and TestFlight or an ad-hoc build). No signing secrets are set up for this repo, so there is no iPhone test build yet.
+
 ## Not yet proven
 
 - Not yet run on a physical phone or a simulator: no device or simulator is
