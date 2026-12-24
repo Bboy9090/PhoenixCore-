@@ -14,6 +14,8 @@ mod recovery_evidence_bundle;
 mod recovery_hardware_campaign;
 mod final_recovery_preflight;
 mod image_inspector;
+#[cfg(not(feature = "store-safe"))]
+mod image_library;
 mod mobile_pairing;
 mod omnidriver_adapter;
 mod os_catalog;
@@ -2595,6 +2597,67 @@ fn verify_os_image(
     result
 }
 
+// ARCWYRE Drive image library (download, cache, verify). Not in store-safe builds.
+#[cfg(not(feature = "store-safe"))]
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| format!("background task failed: {e}"))?
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn library_list() -> Result<Value, String> {
+    blocking(image_library::list).await
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+fn library_start_download(
+    catalog_entry_id: String,
+    url: String,
+    manifest_url: Option<String>,
+    sha256: Option<String>,
+    board: Option<String>,
+) -> Result<Value, String> {
+    image_library::start_download(&catalog_entry_id, &url, manifest_url, sha256, board)
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+fn library_download_status() -> Result<Value, String> {
+    image_library::download_status()
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+fn library_cancel_download() -> Result<Value, String> {
+    image_library::cancel_download()
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn library_verify(
+    item_id: String,
+    sha256: Option<String>,
+    manifest_path: Option<String>,
+    board: Option<String>,
+) -> Result<Value, String> {
+    blocking(move || image_library::verify(&item_id, sha256, manifest_path, board)).await
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn library_remove(item_id: String) -> Result<Value, String> {
+    blocking(move || image_library::remove(&item_id)).await
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn library_image_path(item_id: String) -> Result<String, String> {
+    blocking(move || image_library::verified_image_path(&item_id)).await
+}
+
 #[tauri::command]
 fn load_os_image_catalog() -> Result<os_catalog::OsImageCatalog, String> {
     os_catalog::load_os_image_catalog()
@@ -2823,6 +2886,13 @@ fn main() {
         start_companion_bridge,
         companion_bridge_status,
         stop_companion_bridge,
+        library_list,
+        library_start_download,
+        library_download_status,
+        library_cancel_download,
+        library_verify,
+        library_remove,
+        library_image_path,
         plan_os_studio_workflow,
         plan_bootitback_recovery,
         evaluate_installit_verification,

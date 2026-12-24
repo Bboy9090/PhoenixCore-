@@ -22,6 +22,8 @@ on:
       - "scripts/hardware/capture_macos_drive_evidence.py"
       - "tests/test_posix_sacrificial_writer.py"
       - "scripts/hardware/verify_os_image.py"
+      - "scripts/hardware/image_library.py"
+      - "tests/test_image_library.py"
       - "tests/test_verify_os_image.py"
       - "catalog/os_image_catalog.json"
       - ".github/workflows/phoenix-key-desktop.yml"
@@ -63,6 +65,8 @@ jobs:
         run: python -m unittest tests.test_posix_sacrificial_writer -v
       - name: OS image verification tests
         run: python -m unittest tests.test_verify_os_image -v
+      - name: Image library download/resume/verify tests (local HTTP server only)
+        run: python -m unittest tests.test_image_library -v
       - name: Loop-device write/read-back and mounted-refusal tests (disposable loop device only)
         if: runner.os == 'Linux'
         run: sudo -E env "PATH=$PATH" python -m unittest tests.test_posix_sacrificial_writer.LoopDeviceTests -v
