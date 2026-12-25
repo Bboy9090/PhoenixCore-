@@ -16,13 +16,21 @@ Restoring is not done here: an image is written back only through ARCWYRE
 Drive's guarded writer, with its fresh scan and typed authorization. A
 partition image has no partition table, so the guarded writer will not write
 it to a whole drive; the receipt says so.
+
+Space: all-zero runs are left as holes (sparse file; on Windows the file is
+marked sparse first). With --compress gz|xz the verified raw image is then
+compressed, the compressed file is decompressed and checked against the raw
+image's SHA-256, and only then is the raw image removed. `--expand` turns a
+compressed capture back into a verified (sparse) raw image for the writer.
 """
 
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
+import lzma
 import os
 import re
 import struct
@@ -53,6 +61,9 @@ WIN_PART = re.compile(r"^\\\\\?\\GLOBALROOT\\Device\\Harddisk(\d{1,3})\\Partitio
 MAC_DEV = re.compile(r"^/dev/r?disk(\d+)(s\d+)?$")
 IOCTL_DISK_GET_LENGTH_INFO = 0x0007405C
 READ_BLOCK = 8 * 1024 * 1024
+SPARSE_BLOCK = 1024 * 1024
+FSCTL_SET_SPARSE = 0x000900C4
+COMPRESSORS = {"gz": (".gz", lambda path, mode: gzip.GzipFile(path, mode, compresslevel=6, mtime=0)), "xz": (".xz", lambda path, mode: lzma.open(path, mode, preset=6) if "w" in mode else lzma.open(path, mode))}
 
 
 class DriveReader:
@@ -354,6 +365,104 @@ def assert_output_not_on_source(output: Path, source: str, disks_of: Callable[[P
 
 # ─── Capture ─────────────────────────────────────────────────────────────────
 
+def mark_sparse(handle) -> bool:
+    """Allow holes in `handle`'s file. POSIX filesystems do this implicitly; NTFS needs FSCTL_SET_SPARSE."""
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        returned = wintypes.DWORD(0)
+        return bool(ctypes.windll.kernel32.DeviceIoControl(wintypes.HANDLE(msvcrt.get_osfhandle(handle.fileno())), FSCTL_SET_SPARSE, None, 0, None, 0, ctypes.byref(returned), None))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def write_sparse(out, offset: int, data: bytes) -> int:
+    """Write `data` at `offset`, leaving 1 MiB all-zero blocks as holes. Returns bytes skipped."""
+    skipped = 0
+    view = memoryview(data)
+    for start in range(0, len(data), SPARSE_BLOCK):
+        block = view[start:start + SPARSE_BLOCK]
+        if block.tobytes().count(0) == len(block):
+            skipped += len(block)
+            continue
+        out.seek(offset + start)
+        out.write(block)
+    out.truncate(max(offset + len(data), out.seek(0, os.SEEK_END)))
+    return skipped
+
+
+def allocated_bytes(path: Path) -> int | None:
+    st = os.stat(path)
+    return st.st_blocks * 512 if hasattr(st, "st_blocks") else None
+
+
+def _sha256_stream(handle) -> str:
+    h = hashlib.sha256()
+    for block in iter(lambda: handle.read(READ_BLOCK), b""):
+        h.update(block)
+    return h.hexdigest()
+
+
+def compress_image(raw: Path, fmt: str, expected_sha256: str) -> dict[str, Any]:
+    """Compress a verified raw image, prove the result decompresses to it, then remove the raw image."""
+    if fmt not in COMPRESSORS:
+        raise CaptureError("compression must be gz or xz")
+    suffix, opener = COMPRESSORS[fmt]
+    final = raw.with_name(raw.name + suffix)
+    part = final.with_name(final.name + ".part")
+    if final.exists():
+        raise CaptureError(f"{final.name} already exists; choose a new file name")
+    with raw.open("rb") as src, opener(str(part), "wb") as dst:
+        for block in iter(lambda: src.read(READ_BLOCK), b""):
+            dst.write(block)
+    with opener(str(part), "rb") as check:
+        if _sha256_stream(check) != expected_sha256:
+            part.unlink(missing_ok=True)
+            raise CaptureError("the compressed image does not decompress to the captured data; the raw image was kept")
+    with part.open("rb") as handle:
+        compressed_sha256 = _sha256_stream(handle)
+    os.replace(part, final)
+    raw.unlink()
+    return {"format": fmt, "path": str(final.resolve()), "sha256": compressed_sha256, "size_bytes": final.stat().st_size}
+
+
+def expand_image(source: Path, output: Path, expected_sha256: str) -> dict[str, Any]:
+    """Decompress a .gz/.xz capture to a sparse raw image and require the expected SHA-256."""
+    fmt = next((k for k, (suffix, _) in COMPRESSORS.items() if source.name.endswith(suffix)), None)
+    if fmt is None:
+        raise CaptureError("expand needs a .gz or .xz capture")
+    if len(expected_sha256) != 64 or any(c not in "0123456789abcdef" for c in expected_sha256):
+        raise CaptureError("expected SHA-256 must be 64 lowercase hex characters")
+    if output.exists():
+        raise CaptureError("output already exists; choose a new file name")
+    part = output.with_name(output.name + ".part")
+    digest = hashlib.sha256()
+    offset = skipped = 0
+    with COMPRESSORS[fmt][1](str(source), "rb") as src, part.open("w+b") as out:
+        sparse = mark_sparse(out)
+        for block in iter(lambda: src.read(READ_BLOCK), b""):
+            digest.update(block)
+            if sparse:
+                skipped += write_sparse(out, offset, block)
+            else:
+                out.seek(offset)
+                out.write(block)
+            offset += len(block)
+        out.flush()
+        os.fsync(out.fileno())
+    if digest.hexdigest() != expected_sha256:
+        part.unlink(missing_ok=True)
+        raise CaptureError("the expanded image does not match the capture receipt's SHA-256; nothing was produced")
+    os.replace(part, output)
+    return {"schema": SCHEMA + "-expand", "source": str(source.resolve()), "format": fmt, "image_path": str(output.resolve()),
+            "image_sha256": expected_sha256, "image_size_bytes": offset, "sparse_bytes_skipped": skipped, "image_allocated_bytes": allocated_bytes(output)}
+
+
+
 def _save_sidecar(path: Path, data: dict[str, Any]) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(data), encoding="utf-8")
@@ -381,12 +490,19 @@ def capture(
     chunk_bytes: int = DEFAULT_CHUNK,
     verify_source: bool = False,
     allow_file_source: bool = False,
+    sparse: bool = True,
+    compress: str | None = None,
     stop_after_chunks: int | None = None,
     disks_of: Callable[[Path], set[str]] | None = None,
     progress: Callable[[int, int], None] = lambda done, total: None,
 ) -> dict[str, Any]:
     if output.exists():
         raise CaptureError("output already exists; choose a new file name")
+    if compress is not None:
+        if compress not in COMPRESSORS:
+            raise CaptureError("compression must be gz or xz")
+        if output.with_name(output.name + COMPRESSORS[compress][0]).exists():
+            raise CaptureError("the compressed output already exists; choose a new file name")
     if str(output).startswith("/dev/") or str(output).startswith("\\\\.\\") or WIN_PART.match(str(output)):
         raise CaptureError("output must be a regular file")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -411,7 +527,9 @@ def capture(
             part.unlink(missing_ok=True)
             state = {"schema": SCHEMA + "-sidecar", "source": source, "size": size, "chunk_bytes": chunk_bytes, "identity_sha256": identity_sha256, "chunks": [], "started_at": now_iso()}
         resumed_from = 0
+        sparse_skipped = 0
         with part.open("r+b" if part.exists() else "w+b") as out:
+            sparse_active = sparse and mark_sparse(out)
             # Re-check chunks already captured; keep only the verified prefix.
             good: list[str] = []
             for index, recorded in enumerate(state["chunks"]):
@@ -433,8 +551,11 @@ def capture(
                 offset = index * chunk_bytes
                 length = min(chunk_bytes, size - offset)
                 data = reader.read_exact(offset, length)
-                out.seek(offset)
-                out.write(data)
+                if sparse_active:
+                    sparse_skipped += write_sparse(out, offset, data)
+                else:
+                    out.seek(offset)
+                    out.write(data)
                 out.flush()
                 os.fsync(out.fileno())
                 state["chunks"].append(hashlib.sha256(data).hexdigest())
@@ -461,6 +582,8 @@ def capture(
 
     os.replace(part, output)
     sidecar.unlink(missing_ok=True)
+    allocated = allocated_bytes(output)
+    compressed = compress_image(output, compress, total.hexdigest()) if compress else None
     receipt = {
         "schema": SCHEMA,
         "captured_at": now_iso(),
@@ -469,8 +592,13 @@ def capture(
         "source_kind": kind,
         "source_whole_disk": None if kind == "file" else source_whole_disk(source),
         "source_size_bytes": size,
-        "image_path": str(output.resolve()),
-        "image_sha256": total.hexdigest(),
+        "image_path": compressed["path"] if compressed else str(output.resolve()),
+        "image_format": f"raw+{compressed['format']}" if compressed else "raw",
+        "compressed": compressed,
+        "sparse": bool(sparse_active),
+        "sparse_bytes_skipped": sparse_skipped,
+        "raw_allocated_bytes": allocated,
+        "image_sha256": total.hexdigest(),  # of the raw (uncompressed) image
         "chunk_bytes": chunk_bytes,
         "chunk_sha256": state["chunks"],
         "resumed_from_chunk": resumed_from,
@@ -478,6 +606,7 @@ def capture(
         "source_opened_read_only": True,
         "output_disks": sorted(output_disks),
         "restore_policy": "write back only through the guarded writer (fresh scan + typed authorization)"
+        + ("; expand the compressed image first (--expand), which re-checks image_sha256" if compressed else "")
         + ("; a partition image has no partition table, so the guarded writer will not put it on a whole drive" if kind == "partition" else ""),
     }
     receipt["receipt_sha256"] = hashlib.sha256(json.dumps(receipt, sort_keys=True).encode()).hexdigest()
@@ -486,21 +615,36 @@ def capture(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--source", required=True)
+    parser.add_argument("--source")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--compress", choices=sorted(COMPRESSORS), help="compress the verified image (gz or xz)")
+    parser.add_argument("--no-sparse", action="store_true", help="write zero blocks instead of leaving holes")
+    parser.add_argument("--expand", type=Path, help="decompress this .gz/.xz capture to --output instead of capturing")
+    parser.add_argument("--expected-sha256", help="with --expand: the receipt's image_sha256")
     parser.add_argument("--identity-sha256", help="stable identity from the live drive evidence receipt")
     parser.add_argument("--chunk-mb", type=int, default=64)
     parser.add_argument("--verify-source", action="store_true")
     parser.add_argument("--chown", help="UID:GID to own the finished image (when run with administrator rights)")
     args = parser.parse_args(argv)
+    if args.expand:
+        try:
+            receipt = expand_image(args.expand, args.output, (args.expected_sha256 or "").lower())
+        except (CaptureError, OSError, EOFError, ValueError, lzma.LZMAError, gzip.BadGzipFile) as error:
+            print(json.dumps({"ok": False, "error": str(error)}))
+            return 2
+        print(json.dumps({"ok": True, "receipt": receipt}))
+        return 0
+    if not args.source:
+        print(json.dumps({"ok": False, "error": "--source is required"}))
+        return 2
     if args.identity_sha256 and (len(args.identity_sha256) != 64 or any(c not in "0123456789abcdef" for c in args.identity_sha256)):
         print(json.dumps({"ok": False, "error": "identity must be a lowercase SHA-256"}))
         return 2
     try:
-        receipt = capture(args.source, args.output, identity_sha256=args.identity_sha256, chunk_bytes=args.chunk_mb * 1024 * 1024, verify_source=args.verify_source)
+        receipt = capture(args.source, args.output, identity_sha256=args.identity_sha256, chunk_bytes=args.chunk_mb * 1024 * 1024, verify_source=args.verify_source, sparse=not args.no_sparse, compress=args.compress)
         if args.chown and hasattr(os, "geteuid") and hasattr(os, "chown") and os.geteuid() == 0:
             uid, gid = (int(x) for x in args.chown.split(":", 1))
-            os.chown(args.output, uid, gid)
+            os.chown(receipt["image_path"], uid, gid)
     except (CaptureError, OSError, ValueError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))
         return 2

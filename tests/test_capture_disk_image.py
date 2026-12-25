@@ -210,6 +210,88 @@ class PathAndPolicyTests(unittest.TestCase):
             self.assertIsNone(receipt["source_whole_disk"])
 
 
+class SparseAndCompressionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        # 12 MiB with 9 MiB of zeros: data, a long zero run, data, zero tail.
+        self.data = os.urandom(CHUNK) + bytes(6 * CHUNK) + os.urandom(2 * CHUNK + 4096) + bytes(3 * CHUNK - 4096)
+        self.source = self.tmp / "disk.raw"
+        self.source.write_bytes(self.data)
+        self.digest = hashlib.sha256(self.data).hexdigest()
+
+    def test_sparse_capture_skips_zero_blocks_and_matches(self):
+        out = self.tmp / "sparse.img"
+        receipt = cap.capture(str(self.source), out, chunk_bytes=4 * CHUNK, allow_file_source=True)
+        self.assertEqual(out.read_bytes(), self.data)
+        self.assertEqual(receipt["image_sha256"], self.digest)
+        self.assertTrue(receipt["sparse"])
+        self.assertGreaterEqual(receipt["sparse_bytes_skipped"], 8 * CHUNK)
+        self.assertEqual(receipt["image_format"], "raw")
+        allocated = cap.allocated_bytes(out)
+        if allocated is not None and allocated < len(self.data):  # filesystems without holes allocate everything
+            self.assertLess(allocated, len(self.data) - 6 * CHUNK)
+
+    def test_dense_capture_when_sparse_is_off(self):
+        out = self.tmp / "dense.img"
+        receipt = cap.capture(str(self.source), out, chunk_bytes=4 * CHUNK, allow_file_source=True, sparse=False)
+        self.assertEqual(out.read_bytes(), self.data)
+        self.assertFalse(receipt["sparse"])
+        self.assertEqual(receipt["sparse_bytes_skipped"], 0)
+
+    def test_sparse_capture_resumes(self):
+        out = self.tmp / "resume.img"
+        with self.assertRaises(cap.CaptureError):
+            cap.capture(str(self.source), out, chunk_bytes=CHUNK, allow_file_source=True, stop_after_chunks=4)
+        receipt = cap.capture(str(self.source), out, chunk_bytes=CHUNK, allow_file_source=True)
+        self.assertEqual(receipt["resumed_from_chunk"], 4)
+        self.assertEqual(out.read_bytes(), self.data)
+
+    def test_compressed_capture_round_trips_through_expand(self):
+        for fmt in ("gz", "xz"):
+            with self.subTest(fmt):
+                out = self.tmp / f"cap-{fmt}.img"
+                receipt = cap.capture(str(self.source), out, chunk_bytes=4 * CHUNK, allow_file_source=True, compress=fmt)
+                compressed = Path(receipt["image_path"])
+                self.assertEqual(compressed.name, f"cap-{fmt}.img.{fmt}")
+                self.assertFalse(out.exists(), "raw image is removed after the compressed copy is proven")
+                self.assertEqual(receipt["image_format"], f"raw+{fmt}")
+                self.assertEqual(receipt["compressed"]["sha256"], hashlib.sha256(compressed.read_bytes()).hexdigest())
+                self.assertLess(receipt["compressed"]["size_bytes"], len(self.data))
+                self.assertIn("expand", receipt["restore_policy"])
+
+                restored = self.tmp / f"restored-{fmt}.img"
+                expanded = cap.expand_image(compressed, restored, receipt["image_sha256"])
+                self.assertEqual(restored.read_bytes(), self.data)
+                self.assertEqual(expanded["image_size_bytes"], len(self.data))
+                self.assertGreaterEqual(expanded["sparse_bytes_skipped"], 8 * CHUNK)
+
+    def test_expand_refuses_wrong_hash_and_damaged_archives(self):
+        receipt = cap.capture(str(self.source), self.tmp / "c.img", chunk_bytes=4 * CHUNK, allow_file_source=True, compress="gz")
+        compressed = Path(receipt["image_path"])
+        with self.assertRaisesRegex(cap.CaptureError, "does not match"):
+            cap.expand_image(compressed, self.tmp / "wrong.img", "0" * 64)
+        self.assertFalse((self.tmp / "wrong.img").exists())
+        self.assertFalse((self.tmp / "wrong.img.part").exists())
+        damaged = self.tmp / "damaged.img.gz"
+        raw = bytearray(compressed.read_bytes())
+        raw[len(raw) // 2] ^= 0xFF
+        damaged.write_bytes(bytes(raw))
+        with self.assertRaises((cap.CaptureError, OSError, EOFError, __import__("zlib").error)):
+            cap.expand_image(damaged, self.tmp / "d.img", receipt["image_sha256"])
+        self.assertFalse((self.tmp / "d.img").exists())
+        with self.assertRaisesRegex(cap.CaptureError, "gz or .xz"):
+            cap.expand_image(self.source, self.tmp / "x.img", receipt["image_sha256"])
+
+    def test_cli_expand_and_compress(self):
+        script = ROOT / "scripts" / "hardware" / "capture_disk_image.py"
+        run = lambda *a: json.loads(subprocess.run([sys.executable, str(script), *a], capture_output=True, text=True).stdout)  # noqa: E731
+        done = run("--expand", str(self.tmp / "missing.img.xz"), "--output", str(self.tmp / "o.img"), "--expected-sha256", self.digest)
+        self.assertFalse(done["ok"])
+        missing_source = run("--output", str(self.tmp / "o.img"))
+        self.assertFalse(missing_source["ok"])
+
+
 @unittest.skipUnless(sys.platform.startswith("linux") and os.geteuid() == 0 and shutil.which("losetup"), "needs root and losetup")
 class LoopDeviceCaptureTests(unittest.TestCase):
     def setUp(self):
