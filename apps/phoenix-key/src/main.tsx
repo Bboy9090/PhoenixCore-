@@ -7,6 +7,7 @@ import ImageLibrary, { type LibraryItem } from "./ImageLibrary";
 import FeatureGate from "./FeatureGate";
 import PartitionPicker from "./PartitionPicker";
 import RecipesDesk from "./RecipesDesk";
+import DriverInjector from "./DriverInjector";
 import FirmwareInspector from "./FirmwareInspector";
 import { useCommandManifest } from "./featureGates";
 import MacInstallerBuilder from "./MacInstallerBuilder";
@@ -455,6 +456,9 @@ function App() {
           <>
           <FeatureGate manifest={manifest} requiredCommand="library_list" feature="Image Library">
           <ImageLibrary onUseImage={(path) => { setImagePath(path); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); setView("media"); setMessage("Image loaded from the library. Scan media targets, pick the USB drive, generate the plan and authorize the write."); }} />
+          </FeatureGate>
+          <FeatureGate manifest={manifest} requiredCommand="inspect_driver_folder" feature="Windows driver tools">
+          <DriverInjector />
           </FeatureGate>
           <FeatureGate manifest={manifest} requiredCommand="build_macos_installer_image" feature="macOS installer builder">
           <MacInstallerBuilder onUseImage={(path) => { setImagePath(path); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); setView("media"); setMessage("Image loaded from the library. Scan media targets, pick the USB drive, generate the plan and authorize the write."); }} />

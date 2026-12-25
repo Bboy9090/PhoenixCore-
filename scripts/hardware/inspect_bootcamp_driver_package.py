@@ -71,6 +71,7 @@ def inspect_authenticode(path: Path) -> dict[str, Any]:
 
     script = """
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1')
 $sig = Get-AuthenticodeSignature -LiteralPath $env:PHOENIX_DRIVER_PATH
 [pscustomobject]@{
   Status = [string]$sig.Status
@@ -80,6 +81,12 @@ $sig = Get-AuthenticodeSignature -LiteralPath $env:PHOENIX_DRIVER_PATH
 } | ConvertTo-Json -Compress
 """
     environment = dict(os.environ)
+    # Windows PowerShell 5.1 must use its own module folders. A PSModulePath
+    # inherited from PowerShell 7 points at PS7's Microsoft.PowerShell.Security,
+    # which 5.1 cannot load ("Get-AuthenticodeSignature ... could not be loaded").
+    # os.environ keys are upper-case on Windows, so match case-insensitively.
+    for key in [k for k in environment if k.upper() == "PSMODULEPATH"]:
+        del environment[key]
     environment["PHOENIX_DRIVER_PATH"] = str(path.resolve())
     completed = subprocess.run(
         [

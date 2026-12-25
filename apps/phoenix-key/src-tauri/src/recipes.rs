@@ -33,7 +33,7 @@ pub struct Action {
     pub name: &'static str,
     pub command: &'static str,
     pub capability: &'static str,
-    /// (parameter, kind, required). Kinds: string, bool, int, item_id, folder, url, sha256, step_ref, item_list.
+    /// (parameter, kind, required). Kinds: string, bool, int, item_id, folder, file, url, sha256, step_ref, item_list.
     pub params: &'static [(&'static str, &'static str, bool)],
     pub summary: &'static str,
 }
@@ -55,10 +55,12 @@ pub const ACTIONS: &[Action] = &[
     Action { name: "image.multiboot", command: "library_build_multiboot_image", capability: "build_image", params: &[("items", "item_list", true)], summary: "Build one USB image with several Linux ISOs" },
     Action { name: "firmware.samsung", command: "inspect_samsung_firmware", capability: "read", params: &[("folder", "folder", true), ("verify_md5", "bool", false)], summary: "Check a Samsung firmware folder" },
     Action { name: "firmware.fastboot", command: "inspect_fastboot_factory", capability: "read", params: &[("folder", "folder", true), ("compute_hashes", "bool", false)], summary: "Check a Fastboot factory image folder" },
+    Action { name: "drivers.inspect", command: "inspect_driver_folder", capability: "read", params: &[("folder", "folder", true)], summary: "Check a driver package: catalogs and Windows signatures" },
+    Action { name: "drivers.inject", command: "inject_windows_drivers", capability: "build_image", params: &[("wim", "file", true), ("index", "int", true), ("folder", "folder", true)], summary: "Add signed drivers to a copy of a Windows image (Windows only)" },
     Action { name: "media.propose_write", command: "", capability: "propose_write", params: &[("image_from_step", "step_ref", true)], summary: "Open the image in Media Builder (the write still needs your authorization)" },
 ];
 
-const INPUT_KINDS: &[&str] = &["library_item", "folder", "int", "bool", "string"];
+const INPUT_KINDS: &[&str] = &["library_item", "folder", "file", "int", "bool", "string"];
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -170,6 +172,7 @@ fn check_param(kind: &str, value: &Value, inputs: &[(String, String)], step_inde
                 let compatible = match kind {
                     "item_id" => input.1 == "library_item",
                     "folder" => input.1 == "folder",
+                    "file" => input.1 == "file",
                     "int" => input.1 == "int",
                     "bool" => input.1 == "bool",
                     "string" => input.1 == "string" || input.1 == "library_item",
@@ -189,7 +192,7 @@ fn check_param(kind: &str, value: &Value, inputs: &[(String, String)], step_inde
         "bool" => value.is_boolean(),
         "int" => value.as_u64().map(|n| (1..=1_048_576).contains(&n)).unwrap_or(false),
         "item_id" => value.as_str().map(|s| !s.is_empty() && s.len() <= 128 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).unwrap_or(false),
-        "folder" => value.as_str().map(|s| !s.is_empty() && s.len() <= 1024).unwrap_or(false),
+        "folder" | "file" => value.as_str().map(|s| !s.is_empty() && s.len() <= 1024).unwrap_or(false),
         "url" => value.as_str().map(|s| s.starts_with("https://") && s.len() <= 2048 && !s.contains(char::is_whitespace)).unwrap_or(false),
         "sha256" => value.as_str().map(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())).unwrap_or(false),
         "step_ref" => false, // must be a ${steps.n.field} reference
@@ -377,6 +380,7 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("check-this-computer", include_str!("../recipes/check-this-computer.json")),
     ("persistent-linux-usb", include_str!("../recipes/persistent-linux-usb.json")),
     ("check-phone-firmware", include_str!("../recipes/check-phone-firmware.json")),
+    ("add-windows-drivers", include_str!("../recipes/add-windows-drivers.json")),
 ];
 
 #[cfg(test)]
