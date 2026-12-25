@@ -1,0 +1,13 @@
+{
+  "schema": "arcwyre-drive.recipe.v1",
+  "id": "arcwyre.check-this-computer",
+  "version": "1.0.0",
+  "title": "Check this computer",
+  "description": "Collect host details, drive health (SMART) and battery state, then list the images already in the library.",
+  "author": "ARCWYRE Drive",
+  "capabilities": ["read"],
+  "steps": [
+    {"action": "diagnostics.run", "params": {"include_serials": false}},
+    {"action": "library.list"}
+  ]
+}
