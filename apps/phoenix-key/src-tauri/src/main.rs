@@ -4,6 +4,8 @@ mod boot_repair_contract;
 mod boot_workspace;
 #[cfg(not(feature = "store-safe"))]
 mod companion_bridge;
+#[cfg(not(feature = "store-safe"))]
+mod diagnostics;
 mod data_preservation;
 mod data_preservation_proof;
 mod intel_mac_restore_gate;
@@ -2736,6 +2738,18 @@ async fn library_build_multiboot_image(items: Vec<(String, String)>) -> Result<V
 
 #[cfg(not(feature = "store-safe"))]
 #[tauri::command]
+async fn run_host_diagnostics(elevated: bool, include_serials: bool) -> Result<Value, String> {
+    blocking(move || diagnostics::collect(elevated, include_serials)).await
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+fn export_host_diagnostics(report: Value) -> Result<String, String> {
+    diagnostics::export(&report)
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
 async fn library_image_path(item_id: String) -> Result<String, String> {
     blocking(move || image_library::verified_image_path(&item_id)).await
 }
@@ -2811,6 +2825,7 @@ fn companion_providers() -> companion_bridge::BridgeProviders {
                 serde_json::to_value(devices).map_err(|e| format!("cannot encode devices: {e}"))
             })
         },
+        diagnostics: || diagnostics::collect(false, false),
         catalog: || {
             os_catalog::load_os_image_catalog().and_then(|catalog| {
                 serde_json::to_value(catalog).map_err(|e| format!("cannot encode catalog: {e}"))
@@ -2979,6 +2994,8 @@ fn main() {
         library_build_persistent_image,
         capture_drive_image,
         library_build_multiboot_image,
+        run_host_diagnostics,
+        export_host_diagnostics,
         plan_os_studio_workflow,
         plan_bootitback_recovery,
         evaluate_installit_verification,

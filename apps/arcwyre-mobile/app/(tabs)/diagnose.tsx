@@ -1,9 +1,45 @@
 import { useState } from 'react';
+import { errorText, useLink } from '../../lib/link';
 import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card, Choice, H, P, Pill, Screen } from '../../components/ui';
 import { SYMPTOMS, assess } from '../../lib/diagnosis';
 import { C } from '../../lib/theme';
+
+interface DesktopDisk { device: string; model: string | null; verdict: string; verdict_reasons: string[] }
+interface DesktopReport { host: { manufacturer?: string | null; model?: string | null; os?: string | null }; disks: DesktopDisk[]; tools_missing: string[] }
+
+function DesktopHealth() {
+  const { pairing, request } = useLink();
+  const [report, setReport] = useState<DesktopReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!pairing) return null;
+  return (
+    <Card tone="blue">
+      <H>The paired computer</H>
+      <P muted small>Hardware and drive health reported by ARCWYRE Drive on your computer. Drive health needs administrator rights on the desktop for full detail.</P>
+      {report ? (
+        <>
+          <P>{[report.host.manufacturer, report.host.model].filter(Boolean).join(' ') || 'Computer'}{report.host.os ? ` · ${report.host.os}` : ''}</P>
+          {report.disks.map((d) => (
+            <View key={d.device} style={{ gap: 2 }}>
+              <Pill label={d.verdict.toUpperCase()} tone={d.verdict === 'healthy' ? 'good' : d.verdict === 'unknown' ? 'muted' : 'danger'} />
+              <P>{d.model ?? d.device}</P>
+              {d.verdict_reasons.slice(0, 2).map((r) => <P key={r} muted small>{r}</P>)}
+            </View>
+          ))}
+        </>
+      ) : null}
+      {error ? <P muted small>{error}</P> : null}
+      <Button label={report ? 'Check again' : 'Check the computer'} kind="secondary" busy={busy} onPress={async () => {
+        setBusy(true);
+        setError(null);
+        try { setReport(await request<DesktopReport>('GET', '/v1/diagnostics')); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+      }} />
+    </Card>
+  );
+}
 
 export default function DiagnoseScreen() {
   const [symptom, setSymptom] = useState<string | null>(null);
@@ -13,6 +49,7 @@ export default function DiagnoseScreen() {
     <Screen eyebrow="WORKS OFFLINE" title="What is the computer doing?">
       {!result ? (
         <>
+          <DesktopHealth />
           <P muted>Pick what you see on the computer that needs help. This is general first-look guidance; it does not inspect the computer.</P>
           {SYMPTOMS.map((item) => (
             <Choice key={item.id} label={item.label} detail={item.detail} onPress={() => setSymptom(item.id)} />
