@@ -53,3 +53,10 @@ test("every recipe action maps to a command the full build registers", () => {
   assert.ok(commands.length >= 7, `expected recipe actions, found ${commands}`);
   for (const command of commands) assert.ok(full.includes(command), `recipe action uses "${command}", which no build registers`);
 });
+
+test("partition restore phrase is identical in Rust and Python", () => {
+  const python = readFileSync(join(app, "../../scripts/hardware/restore_partition_image.py"), "utf8");
+  const py = python.match(/return f"(I AUTHORIZE OVERWRITING PARTITION [^"]+)"/)[1].replace(/\{[^}]+\}/g, "{}");
+  const rs = mainRs.match(/format!\("(I AUTHORIZE OVERWRITING PARTITION [^"]+)"/)[1];
+  assert.equal(rs, py);
+});

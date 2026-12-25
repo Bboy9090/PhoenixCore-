@@ -165,6 +165,8 @@ const SACRIFICIAL_WRITER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/write_windows_sacrificial_drive.py");
 const OS_IMAGE_VERIFIER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/verify_os_image.py");
+const PARTITION_RESTORE_SOURCE: &str =
+    include_str!("../../../../scripts/hardware/restore_partition_image.py");
 const DRIVER_INJECTION_SOURCE: &str =
     include_str!("../../../../scripts/hardware/inject_windows_drivers.py");
 const MACOS_INSTALLER_SOURCE: &str =
@@ -498,6 +500,8 @@ fn bridge_directory() -> Result<PathBuf, String> {
         .map_err(|error| format!("cannot stage the macOS installer builder: {error}"))?;
     fs::write(directory.join("inject_windows_drivers.py"), DRIVER_INJECTION_SOURCE)
         .map_err(|error| format!("cannot stage the driver injector: {error}"))?;
+    fs::write(directory.join("restore_partition_image.py"), PARTITION_RESTORE_SOURCE)
+        .map_err(|error| format!("cannot stage the partition restorer: {error}"))?;
     fs::write(directory.join("verify_os_image.py"), OS_IMAGE_VERIFIER_SOURCE)
         .map_err(|error| format!("cannot stage embedded OS image verifier: {error}"))?;
     fs::write(
@@ -2690,6 +2694,118 @@ async fn inject_windows_drivers(wim_path: String, index: u32, drivers_folder: St
     .await
 }
 
+/// Shape check for a partition path from the partition list (the helpers do the
+/// real checks: partition of the scanned drive, not mounted).
+#[cfg(not(feature = "store-safe"))]
+fn valid_partition_path(part: &str) -> bool {
+    part.len() < 128
+        && (part.starts_with("/dev/") || part.to_ascii_uppercase().starts_with("\\\\?\\GLOBALROOT\\DEVICE\\HARDDISK"))
+        && part.chars().all(|c| c.is_ascii_alphanumeric() || "/\\?._-".contains(c))
+}
+
+/// Must match restore_partition_image.authorization_phrase exactly.
+#[cfg(not(feature = "store-safe"))]
+fn partition_restore_phrase(partition: &str, identity: &str, image_sha256: &str) -> String {
+    format!("I AUTHORIZE OVERWRITING PARTITION {} ON DRIVE IDENTITY {} WITH IMAGE_SHA256 {}", partition.to_uppercase(), identity, image_sha256)
+}
+
+#[cfg(not(feature = "store-safe"))]
+fn partition_restore_inputs(partition: &str, image_path: &str) -> Result<(PathBuf, u64, String), String> {
+    if !valid_partition_path(partition) {
+        return Err("choose a partition from the partition list".to_string());
+    }
+    let image = PathBuf::from(image_path.trim());
+    if !image.is_file() {
+        return Err("the image file does not exist".to_string());
+    }
+    let name = image.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if name.ends_with(".gz") || name.ends_with(".xz") {
+        return Err("expand the compressed capture first; only raw images are written".to_string());
+    }
+    let (size, sha) = data_preservation::sha256_file(&image)?;
+    if size == 0 || size % 512 != 0 {
+        return Err("the image must be a non-empty whole number of 512-byte sectors".to_string());
+    }
+    Ok((image, size, sha))
+}
+
+/// Fresh scan + authorization phrase for overwriting one partition with a raw
+/// partition image. Nothing is written here.
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn prepare_partition_restore(target_drive: String, partition: String, image_path: String) -> Result<Value, String> {
+    blocking(move || {
+        let (image, image_size, image_sha) = partition_restore_inputs(&partition, &image_path)?;
+        let resolution = resolve_target(&target_drive)?;
+        let backend = write_backend_for(&resolution)?;
+        let directory = bridge_directory()?;
+        let result = (|| {
+            let evidence = capture_write_evidence(&directory, backend, &resolution.canonical_path, "partition-restore-evidence.json")?;
+            let (target, identity, size) = require_write_candidate(&evidence)?;
+            if image_size > size {
+                return Err("the image is larger than the whole drive".to_string());
+            }
+            Ok(json!({
+                "schema": "arcwyre-drive.partition-restore-preparation.v1",
+                "drive": target,
+                "drive_identity_sha256": identity,
+                "partition": partition,
+                "image_path": image.to_string_lossy(),
+                "image_size_bytes": image_size,
+                "image_sha256": image_sha,
+                "authorization_phrase": partition_restore_phrase(&partition, identity, &image_sha),
+                "bytes_written": 0
+            }))
+        })();
+        let _ = fs::remove_dir_all(&directory);
+        result
+    })
+    .await
+}
+
+/// Overwrite one partition after a second fresh scan and the typed phrase.
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn execute_partition_restore(target_drive: String, partition: String, image_path: String, authorization: String, destructive_acknowledgement: bool) -> Result<Value, String> {
+    blocking(move || {
+        if !destructive_acknowledgement {
+            return Err("destructive acknowledgement is required".to_string());
+        }
+        let (image, _image_size, image_sha) = partition_restore_inputs(&partition, &image_path)?;
+        let resolution = resolve_target(&target_drive)?;
+        let backend = write_backend_for(&resolution)?;
+        let directory = bridge_directory()?;
+        let result = (|| {
+            let evidence = capture_write_evidence(&directory, backend, &resolution.canonical_path, "partition-restore-evidence.json")?;
+            let (target, identity, _size) = require_write_candidate(&evidence)?;
+            if authorization != partition_restore_phrase(&partition, identity, &image_sha) {
+                return Err("authorization phrase does not match the freshly scanned drive, partition and image".to_string());
+            }
+            let image_text = image.to_string_lossy().to_string();
+            let args = [
+                "--image", image_text.as_str(),
+                "--target", partition.as_str(),
+                "--parent-disk", target,
+                "--identity-sha256", identity,
+                "--authorization", authorization.as_str(),
+            ];
+            let unlock = [(WRITE_UNLOCK_ENV, WRITE_UNLOCK_VALUE)];
+            let script = directory.join("restore_partition_image.py");
+            #[cfg(windows)]
+            let value = run_python_json(&script, &args, &unlock)?;
+            #[cfg(not(windows))]
+            let value = run_python_json_elevated(&script, &args, &unlock)?;
+            if value.get("ok") != Some(&Value::Bool(true)) {
+                return Err(value.get("error").and_then(Value::as_str).unwrap_or("partition restore failed").to_string());
+            }
+            Ok(value["receipt"].clone())
+        })();
+        let _ = fs::remove_dir_all(&directory);
+        result
+    })
+    .await
+}
+
 // ARCWYRE Drive recipes: built-in and signed recipe packs (data only). Full build only.
 #[cfg(not(feature = "store-safe"))]
 fn recipe_dir() -> Result<PathBuf, String> {
@@ -2950,9 +3066,7 @@ async fn expand_capture_image(image_path: String, expected_sha256: String) -> Re
 #[cfg(not(feature = "store-safe"))]
 fn capture_drive_image_blocking(target_drive: &str, verify_source: bool, compress: Option<&str>, partition: Option<&str>) -> Result<Value, String> {
     if let Some(part) = partition {
-        let ok = part.len() < 128 && (part.starts_with("/dev/") || part.to_ascii_uppercase().starts_with("\\\\?\\GLOBALROOT\\DEVICE\\HARDDISK"))
-            && part.chars().all(|c| c.is_ascii_alphanumeric() || "/\\?._-".contains(c));
-        if !ok {
+        if !valid_partition_path(part) {
             return Err("partition must be a path from the partition list".to_string());
         }
     }
@@ -3371,6 +3485,8 @@ command_set! { FULL_COMMANDS, full_handler;
     record_recipe_run,
     inspect_driver_folder,
     inject_windows_drivers,
+    prepare_partition_restore,
+    execute_partition_restore,
     library_build_multiboot_image,
     run_host_diagnostics,
     export_host_diagnostics,
