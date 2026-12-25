@@ -26,6 +26,8 @@ on:
       - "scripts/hardware/build_fat32_media_image.py"
       - "scripts/hardware/add_linux_persistence.py"
       - "scripts/hardware/capture_disk_image.py"
+      - "scripts/hardware/build_multiboot_image.py"
+      - "tests/test_multiboot_image.py"
       - "tests/test_capture_disk_image.py"
       - "tests/test_linux_persistence.py"
       - "tests/test_fat32_media_image.py"
@@ -75,7 +77,7 @@ jobs:
         run: python -m unittest tests.test_image_library -v
       - name: FAT32 tools for independent media-image checks
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mtools dosfstools xorriso isolinux gdisk fdisk e2fsprogs
+        run: sudo apt-get update && sudo apt-get install -y mtools dosfstools xorriso isolinux gdisk fdisk e2fsprogs grub-efi-amd64-bin grub-common qemu-system-x86 ovmf clang lld
       - name: FAT32 media image builder tests
         run: python -m unittest tests.test_fat32_media_image -v
       - name: Drive capture tests (regular files)
@@ -83,6 +85,9 @@ jobs:
       - name: Drive capture tests (disposable loop device only)
         if: runner.os == 'Linux'
         run: sudo -E env "PATH=$PATH" python -m unittest tests.test_capture_disk_image.LoopDeviceCaptureTests -v
+      - name: Multiboot image tests (includes GRUB-under-OVMF ISO probe)
+        if: runner.os == 'Linux'
+        run: python -m unittest tests.test_multiboot_image -v
       - name: Linux persistence image tests
         if: runner.os == 'Linux'
         run: python -m unittest tests.test_linux_persistence -v

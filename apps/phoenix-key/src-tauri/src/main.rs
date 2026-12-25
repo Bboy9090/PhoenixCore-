@@ -2730,6 +2730,12 @@ fn capture_drive_image_blocking(target_drive: &str, verify_source: bool) -> Resu
 
 #[cfg(not(feature = "store-safe"))]
 #[tauri::command]
+async fn library_build_multiboot_image(items: Vec<(String, String)>) -> Result<Value, String> {
+    blocking(move || image_library::build_multiboot_image(&items)).await
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
 async fn library_image_path(item_id: String) -> Result<String, String> {
     blocking(move || image_library::verified_image_path(&item_id)).await
 }
@@ -2972,6 +2978,7 @@ fn main() {
         build_windows_media_image,
         library_build_persistent_image,
         capture_drive_image,
+        library_build_multiboot_image,
         plan_os_studio_workflow,
         plan_bootitback_recovery,
         evaluate_installit_verification,
