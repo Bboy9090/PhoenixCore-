@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/tauri";
 import RecoveryCenter from "./RecoveryCenter";
 import PhoneLink, { type PhoneProposal } from "./PhoneLink";
 import ImageLibrary, { type LibraryItem } from "./ImageLibrary";
+import MacInstallerBuilder from "./MacInstallerBuilder";
 import DiagnosticsDesk from "./DiagnosticsDesk";
 import RecoveryDesk from "./RecoveryDesk";
 import BootStudio from "./BootStudio";
@@ -392,7 +393,8 @@ function App() {
         ) : view === "diagnostics" ? (
           <DiagnosticsDesk />
         ) : view === "library" ? (
-          <ImageLibrary onUseImage={(path) => { setImagePath(path); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); setView("media"); setMessage("Image loaded from the library. Scan media targets, pick the USB drive, generate the plan and authorize the write."); }} />
+          <><ImageLibrary onUseImage={(path) => { setImagePath(path); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); setView("media"); setMessage("Image loaded from the library. Scan media targets, pick the USB drive, generate the plan and authorize the write."); }} />
+          <MacInstallerBuilder onUseImage={(path) => { setImagePath(path); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); setView("media"); setMessage("Image loaded from the library. Scan media targets, pick the USB drive, generate the plan and authorize the write."); }} /></>
         ) : view === "phone" ? (
           <PhoneLink onUseProposal={(proposal) => {
             setPhoneProposal(proposal);

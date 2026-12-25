@@ -162,6 +162,8 @@ const SACRIFICIAL_WRITER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/write_windows_sacrificial_drive.py");
 const OS_IMAGE_VERIFIER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/verify_os_image.py");
+const MACOS_INSTALLER_SOURCE: &str =
+    include_str!("../../../../scripts/hardware/build_macos_installer_image.py");
 const DISK_CAPTURE_SOURCE: &str =
     include_str!("../../../../scripts/hardware/capture_disk_image.py");
 const POSIX_WRITER_SOURCE: &str =
@@ -487,6 +489,8 @@ fn bridge_directory() -> Result<PathBuf, String> {
     .map_err(|error| format!("cannot stage embedded Linux/macOS physical writer: {error}"))?;
     fs::write(directory.join("capture_disk_image.py"), DISK_CAPTURE_SOURCE)
         .map_err(|error| format!("cannot stage the drive capture helper: {error}"))?;
+    fs::write(directory.join("build_macos_installer_image.py"), MACOS_INSTALLER_SOURCE)
+        .map_err(|error| format!("cannot stage the macOS installer builder: {error}"))?;
     fs::write(directory.join("verify_os_image.py"), OS_IMAGE_VERIFIER_SOURCE)
         .map_err(|error| format!("cannot stage embedded OS image verifier: {error}"))?;
     fs::write(
@@ -2748,6 +2752,56 @@ fn export_host_diagnostics(report: Value) -> Result<String, String> {
     diagnostics::export(&report)
 }
 
+/// macOS host only: Apple's createinstallmedia runs against a disk image, which
+/// is converted to a raw image for Media Builder's guarded writer.
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn build_macos_installer_image(installer_path: String, target_mac: String) -> Result<Value, String> {
+    blocking(move || build_macos_installer_image_blocking(&installer_path, &target_mac)).await
+}
+
+#[cfg(all(not(feature = "store-safe"), not(target_os = "macos")))]
+fn build_macos_installer_image_blocking(_installer_path: &str, _target_mac: &str) -> Result<Value, String> {
+    Err("macOS installer media can only be built on a Mac (Apple's createinstallmedia and hdiutil).".to_string())
+}
+
+#[cfg(all(not(feature = "store-safe"), target_os = "macos"))]
+fn build_macos_installer_image_blocking(installer_path: &str, target_mac: &str) -> Result<Value, String> {
+    if target_mac != "apple-silicon" && target_mac != "intel" {
+        return Err("choose Apple silicon or Intel".to_string());
+    }
+    let installer = PathBuf::from(installer_path.trim());
+    if !installer.is_dir() {
+        return Err("installer app not found".to_string());
+    }
+    let directory = bridge_directory()?;
+    let result = (|| {
+        let out_dir = image_library::library_root()?.join("built-media");
+        fs::create_dir_all(&out_dir).map_err(|e| format!("cannot create built-media folder: {e}"))?;
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let output = out_dir.join(format!("macos-installer-{target_mac}-{secs}.img"));
+        let id_of = |flag: &str| -> String {
+            Command::new("id").arg(flag).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+        };
+        let owner = format!("{}:{}", id_of("-u"), id_of("-g"));
+        let installer_text = installer.to_string_lossy().to_string();
+        let output_text = output.to_string_lossy().to_string();
+        let catalog_text = directory.join("os_image_catalog.json").to_string_lossy().to_string();
+        let mut args = vec!["--installer", installer_text.as_str(), "--output", output_text.as_str(), "--target-mac", target_mac, "--catalog", catalog_text.as_str()];
+        if owner.split(':').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())) {
+            args.push("--chown");
+            args.push(owner.as_str());
+        }
+        let value = run_python_json_elevated(&directory.join("build_macos_installer_image.py"), &args, &[])?;
+        if value.get("ok") != Some(&Value::Bool(true)) {
+            return Err(value.get("error").and_then(Value::as_str).unwrap_or("macOS installer build failed").to_string());
+        }
+        Ok(value["receipt"].clone())
+    })();
+    let _ = fs::remove_dir_all(&directory);
+    result
+}
+
 #[cfg(not(feature = "store-safe"))]
 #[tauri::command]
 async fn library_image_path(item_id: String) -> Result<String, String> {
@@ -2996,6 +3050,7 @@ fn main() {
         library_build_multiboot_image,
         run_host_diagnostics,
         export_host_diagnostics,
+        build_macos_installer_image,
         plan_os_studio_workflow,
         plan_bootitback_recovery,
         evaluate_installit_verification,
