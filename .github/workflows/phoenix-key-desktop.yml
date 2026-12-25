@@ -96,7 +96,7 @@ jobs:
         run: python -m unittest tests.test_capture_disk_image -v
       - name: Drive capture tests (disposable loop device only)
         if: runner.os == 'Linux'
-        run: sudo -E env "PATH=$PATH" python -m unittest tests.test_capture_disk_image.LoopDeviceCaptureTests -v
+        run: sudo -E env "PATH=$PATH" python -m unittest tests.test_capture_disk_image.LoopDeviceCaptureTests tests.test_capture_disk_image.LoopPartitionCaptureTests -v
       - name: Multiboot image tests (includes GRUB-under-OVMF ISO probe)
         if: runner.os == 'Linux'
         run: python -m unittest tests.test_multiboot_image -v
@@ -156,6 +156,9 @@ jobs:
       - name: Run safe-device writer tests
         working-directory: .
         run: python -m unittest tests.test_windows_sacrificial_writer -v
+      - name: Drive capture tests (fixed VHD mounted without a drive letter; no physical disk)
+        working-directory: .
+        run: python -m unittest tests.test_capture_disk_image -v
       - name: Build ARCWYRE Drive installers
         env:
           PHOENIX_KEY_SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}

@@ -2705,12 +2705,7 @@ async fn capture_drive_image(target_drive: String, verify_source: bool) -> Resul
     blocking(move || capture_drive_image_blocking(&target_drive, verify_source)).await
 }
 
-#[cfg(all(not(feature = "store-safe"), windows))]
-fn capture_drive_image_blocking(_target_drive: &str, _verify_source: bool) -> Result<Value, String> {
-    Err("Drive capture is available on Linux and macOS; Windows capture is not implemented yet.".to_string())
-}
-
-#[cfg(all(not(feature = "store-safe"), not(windows)))]
+#[cfg(not(feature = "store-safe"))]
 fn capture_drive_image_blocking(target_drive: &str, verify_source: bool) -> Result<Value, String> {
     let resolution = resolve_target(target_drive)?;
     let backend = write_backend_for(&resolution)?;
@@ -2728,22 +2723,31 @@ fn capture_drive_image_blocking(target_drive: &str, verify_source: bool) -> Resu
         let out_dir = image_library::library_root()?.join("captures");
         fs::create_dir_all(&out_dir).map_err(|e| format!("cannot create the captures folder: {e}"))?;
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let name = Path::new(&target).file_name().and_then(|n| n.to_str()).unwrap_or("drive").to_string();
+        // \\.\PHYSICALDRIVE2 -> PHYSICALDRIVE2, /dev/sdb -> sdb (device paths are not file names).
+        let name: String = target.rsplit(['\\', '/']).next().unwrap_or("drive").chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        let name = if name.is_empty() { "drive".to_string() } else { name };
         let output = out_dir.join(format!("capture-{name}-{secs}.img"));
-        let id_of = |flag: &str| -> String {
-            Command::new("id").arg(flag).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
-        };
-        let owner = format!("{}:{}", id_of("-u"), id_of("-g"));
         let output_text = output.to_string_lossy().to_string();
         let mut args = vec!["--source", target.as_str(), "--output", output_text.as_str(), "--identity-sha256", identity.as_str()];
-        if owner.split(':').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())) {
-            args.push("--chown");
-            args.push(owner.as_str());
-        }
         if verify_source {
             args.push("--verify-source");
         }
-        let value = run_python_json_elevated(&directory.join("capture_disk_image.py"), &args, &[])?;
+        // Windows: like the guarded writer, capture runs in this (administrator)
+        // process and the helper refuses without administrator rights.
+        // Linux/macOS: elevate the helper, then hand the image back to the user.
+        let value = if cfg!(windows) {
+            run_python_json(&directory.join("capture_disk_image.py"), &args, &[])?
+        } else {
+            let id_of = |flag: &str| -> String {
+                Command::new("id").arg(flag).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+            };
+            let owner = format!("{}:{}", id_of("-u"), id_of("-g"));
+            if owner.split(':').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())) {
+                args.push("--chown");
+                args.push(owner.as_str());
+            }
+            run_python_json_elevated(&directory.join("capture_disk_image.py"), &args, &[])?
+        };
         if value.get("ok") != Some(&Value::Bool(true)) {
             return Err(value.get("error").and_then(Value::as_str).unwrap_or("capture failed").to_string());
         }
