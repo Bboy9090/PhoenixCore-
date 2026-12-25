@@ -3014,6 +3014,146 @@ fn inspect_boot_workspace(path: String, kind: String) -> Result<boot_workspace::
     boot_workspace::inspect(Path::new(&path), &kind)
 }
 
+
+/// Declares one build's command set once: the Tauri handler and the name list
+/// that `registered_commands` reports come from the same tokens, so the UI's
+/// feature gates can never disagree with what the backend actually serves.
+macro_rules! command_set {
+    ($names:ident, $handler:ident; $($command:ident),* $(,)?) => {
+        pub(crate) const $names: &[&str] = &[$(stringify!($command)),*];
+        fn $handler() -> impl Fn(tauri::Invoke<tauri::Wry>) + Send + Sync + 'static {
+            tauri::generate_handler![$($command),*]
+        }
+    };
+}
+
+/// Commands this build registers. The UI gates features on this list
+/// (`useCommandManifest` / `FeatureGate`) instead of guessing from the edition.
+#[tauri::command]
+fn registered_commands() -> Vec<&'static str> {
+    #[cfg(feature = "store-safe")]
+    return STORE_SAFE_COMMANDS.to_vec();
+    #[cfg(not(feature = "store-safe"))]
+    return FULL_COMMANDS.to_vec();
+}
+
+#[cfg(feature = "store-safe")]
+command_set! { STORE_SAFE_COMMANDS, store_safe_handler;
+    registered_commands,
+    inspect_samsung_firmware,
+    inspect_fastboot_factory,
+    distribution_profile,
+    inspect_image_artifact,
+    load_os_image_catalog,
+    assess_driver_readiness,
+    evaluate_precision_preflight,
+    list_toolkit_profiles,
+    plan_toolkit_profile,
+    create_mobile_pairing_preview,
+    generate_offline_recovery_guide,
+    plan_os_studio_workflow,
+    plan_bootitback_recovery,
+    evaluate_installit_verification,
+    analyze_windows_recovery_source,
+    plan_windows_recovery_source,
+    verify_windows_recovery_source_identity
+}
+
+#[cfg(not(feature = "store-safe"))]
+command_set! { FULL_COMMANDS, full_handler;
+    registered_commands,
+    inspect_samsung_firmware,
+    inspect_fastboot_factory,
+    distribution_profile,
+    inspect_image_artifact,
+    load_os_image_catalog,
+    assess_driver_readiness,
+    evaluate_precision_preflight,
+    list_toolkit_profiles,
+    plan_toolkit_profile,
+    create_mobile_pairing_preview,
+    generate_offline_recovery_guide,
+    start_companion_bridge,
+    companion_bridge_status,
+    stop_companion_bridge,
+    library_list,
+    library_start_download,
+    library_download_status,
+    library_cancel_download,
+    library_verify,
+    library_remove,
+    library_image_path,
+    build_windows_media_image,
+    library_build_persistent_image,
+    capture_drive_image,
+    library_build_multiboot_image,
+    run_host_diagnostics,
+    export_host_diagnostics,
+    build_macos_installer_image,
+    plan_os_studio_workflow,
+    plan_bootitback_recovery,
+    evaluate_installit_verification,
+    boot_workspace_catalog,
+    plan_opencore_target,
+    inspect_boot_workspace,
+    scan_connected_devices,
+    scan_bootforge_inventory,
+    inspect_bootforge_file,
+    scan_media_targets,
+    inspect_linux_media_target,
+    inspect_macos_media_target,
+    plan_media_build,
+    prepare_media_write,
+    execute_media_write,
+    verify_os_image,
+    analyze_windows_recovery_source,
+    plan_windows_recovery_source,
+    verify_windows_recovery_source_identity,
+    build_windows_recovery_evidence_bundle_v2,
+    load_windows_recovery_hardware_campaign_manifest,
+    assess_windows_recovery_hardware_campaign,
+    assess_final_windows_recovery_preflight,
+    build_windows_recovery_diagnostics_export,
+    persist_windows_recovery_diagnostics_export,
+    build_windows_recovery_session_state,
+    persist_windows_recovery_session_state,
+    plan_windows_boot_repair,
+    create_target_data_preservation_decision,
+    load_verified_target_data_backup_receipt,
+    resolve_target_data_preservation_with_backup,
+    load_target_data_backup_coverage_proof,
+    load_backup_destination_identity_verification,
+    inspect_mac_bootcamp_host,
+    inspect_recovery_package_trust,
+    inspect_windows_image_metadata,
+    assess_windows_restore_readiness,
+    assess_windows_restore_hardware_preflight,
+    plan_restore_target_rollback_contract,
+    inspect_bootcamp_driver_package,
+    inspect_recovery_target_safety,
+    inspect_restore_rollback_destination,
+    capture_restore_target_rollback_artifacts,
+    capture_restore_target_boot_metadata,
+    verify_windows_recovery_target_identity,
+    locate_windows_recovery_target_by_stable_identity,
+    inspect_windows_recovery_target_reenumeration,
+    assess_intel_mac_restore_readiness,
+    google_drive_picker_status,
+    google_drive_acquisition_status,
+    cancel_google_drive_acquisition,
+    acquire_google_drive_picker_recovery,
+    plan_fat32_windows_media,
+    prepare_windows_install_media,
+    prepare_windows_offline_workspace,
+    cancel_windows_offline_workspace,
+    plan_windows_workspace_boot,
+    plan_windows_install_target,
+    cancel_windows_install_preparation,
+    stage_cloud_recovery_payload,
+    capture_windows_recovery_baseline,
+    persist_windows_recovery_rollback_bundle
+}
+
 fn main() {
     match run_smoke_mode_if_requested() {
         Ok(true) => return,
@@ -3024,119 +3164,10 @@ fn main() {
     let builder = tauri::Builder::default();
 
     #[cfg(feature = "store-safe")]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        inspect_samsung_firmware,
-        inspect_fastboot_factory,
-        distribution_profile,
-        inspect_image_artifact,
-        load_os_image_catalog,
-        assess_driver_readiness,
-        evaluate_precision_preflight,
-        list_toolkit_profiles,
-        plan_toolkit_profile,
-        create_mobile_pairing_preview,
-        generate_offline_recovery_guide,
-        plan_os_studio_workflow,
-        plan_bootitback_recovery,
-        evaluate_installit_verification,
-        analyze_windows_recovery_source,
-        plan_windows_recovery_source,
-        verify_windows_recovery_source_identity
-    ]);
+    let builder = builder.invoke_handler(store_safe_handler());
 
     #[cfg(not(feature = "store-safe"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        inspect_samsung_firmware,
-        inspect_fastboot_factory,
-        distribution_profile,
-        inspect_image_artifact,
-        load_os_image_catalog,
-        assess_driver_readiness,
-        evaluate_precision_preflight,
-        list_toolkit_profiles,
-        plan_toolkit_profile,
-        create_mobile_pairing_preview,
-        generate_offline_recovery_guide,
-        start_companion_bridge,
-        companion_bridge_status,
-        stop_companion_bridge,
-        library_list,
-        library_start_download,
-        library_download_status,
-        library_cancel_download,
-        library_verify,
-        library_remove,
-        library_image_path,
-        build_windows_media_image,
-        library_build_persistent_image,
-        capture_drive_image,
-        library_build_multiboot_image,
-        run_host_diagnostics,
-        export_host_diagnostics,
-        build_macos_installer_image,
-        plan_os_studio_workflow,
-        plan_bootitback_recovery,
-        evaluate_installit_verification,
-        boot_workspace_catalog,
-        plan_opencore_target,
-        inspect_boot_workspace,
-        scan_connected_devices,
-        scan_bootforge_inventory,
-        inspect_bootforge_file,
-        scan_media_targets,
-        inspect_linux_media_target,
-        inspect_macos_media_target,
-        plan_media_build,
-        prepare_media_write,
-        execute_media_write,
-        verify_os_image,
-        analyze_windows_recovery_source,
-        plan_windows_recovery_source,
-        verify_windows_recovery_source_identity,
-        build_windows_recovery_evidence_bundle_v2,
-        load_windows_recovery_hardware_campaign_manifest,
-        assess_windows_recovery_hardware_campaign,
-        assess_final_windows_recovery_preflight,
-        build_windows_recovery_diagnostics_export,
-        persist_windows_recovery_diagnostics_export,
-        build_windows_recovery_session_state,
-        persist_windows_recovery_session_state,
-        plan_windows_boot_repair,
-        create_target_data_preservation_decision,
-        load_verified_target_data_backup_receipt,
-        resolve_target_data_preservation_with_backup,
-        load_target_data_backup_coverage_proof,
-        load_backup_destination_identity_verification,
-        inspect_mac_bootcamp_host,
-        inspect_recovery_package_trust,
-        inspect_windows_image_metadata,
-        assess_windows_restore_readiness,
-        assess_windows_restore_hardware_preflight,
-        plan_restore_target_rollback_contract,
-        inspect_bootcamp_driver_package,
-        inspect_recovery_target_safety,
-        inspect_restore_rollback_destination,
-        capture_restore_target_rollback_artifacts,
-        capture_restore_target_boot_metadata,
-        verify_windows_recovery_target_identity,
-        locate_windows_recovery_target_by_stable_identity,
-        inspect_windows_recovery_target_reenumeration,
-        assess_intel_mac_restore_readiness,
-        google_drive_picker_status,
-        google_drive_acquisition_status,
-        cancel_google_drive_acquisition,
-        acquire_google_drive_picker_recovery,
-        plan_fat32_windows_media,
-        prepare_windows_install_media,
-        prepare_windows_offline_workspace,
-        cancel_windows_offline_workspace,
-        plan_windows_workspace_boot,
-        plan_windows_install_target,
-        cancel_windows_install_preparation,
-        stage_cloud_recovery_payload,
-        capture_windows_recovery_baseline,
-        persist_windows_recovery_rollback_bundle
-    ]);
+    let builder = builder.invoke_handler(full_handler());
 
     builder
         .run(tauri::generate_context!())
@@ -3151,6 +3182,32 @@ mod tests {
         validate_drive_operation_id,
     };
     use serde_json::json;
+
+    #[cfg(feature = "store-safe")]
+    #[test]
+    fn store_safe_manifest_is_read_only_and_self_describing() {
+        let names = super::STORE_SAFE_COMMANDS;
+        assert!(names.contains(&"registered_commands"));
+        assert!(names.contains(&"inspect_samsung_firmware"));
+        for forbidden in ["execute_media_write", "prepare_media_write", "capture_drive_image", "library_start_download", "start_companion_bridge", "build_macos_installer_image", "run_host_diagnostics"] {
+            assert!(!names.contains(&forbidden), "{forbidden} must not be in the store-safe build");
+        }
+        assert_eq!(super::registered_commands().len(), names.len());
+    }
+
+    #[cfg(not(feature = "store-safe"))]
+    #[test]
+    fn full_manifest_lists_every_command_once() {
+        let names = super::FULL_COMMANDS;
+        let mut sorted = names.to_vec();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), names.len(), "duplicate command in the full build");
+        for expected in ["registered_commands", "execute_media_write", "inspect_samsung_firmware", "run_host_diagnostics", "library_list", "start_companion_bridge"] {
+            assert!(names.contains(&expected), "{expected} missing from the full build");
+        }
+        assert_eq!(super::registered_commands(), names.to_vec());
+    }
 
     #[cfg(feature = "store-safe")]
     #[test]

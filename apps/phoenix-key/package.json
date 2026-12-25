@@ -9,7 +9,8 @@
     "check:release-parity": "python3 ../../scripts/audit_arcwyre_drive_release.py",
     "test:artifact-receipt": "node scripts/emit-artifact-receipt.test.mjs",
     "desktop:dev": "tauri dev",
-    "desktop:build": "tauri build"
+    "desktop:build": "tauri build",
+    "test:feature-gates": "node --test scripts/feature-gates.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^1.5.0",
