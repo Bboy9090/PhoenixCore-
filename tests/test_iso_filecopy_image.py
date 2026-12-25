@@ -1,0 +1,138 @@
+"""File-copy USB images from non-hybrid ISOs (ISO 9660/Rock Ridge -> GPT + FAT32).
+
+ISOs are built with xorriso. The image is read back with the FAT32 builder's own
+reader and checked with fsck.fat; with QEMU/OVMF/clang available, a UEFI marker
+loader copied from the ISO is booted from the image.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "hardware"))
+import build_fat32_media_image as fat  # noqa: E402
+import build_iso_filecopy_image as fc  # noqa: E402
+
+
+def make_iso(tree: Path, out: Path, label: str = "Fedora-WS-Live-41") -> None:
+    proc = subprocess.run(["xorriso", "-as", "mkisofs", "-R", "-V", label, "-o", str(out), str(tree)], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise AssertionError(proc.stderr[-500:])
+
+
+@unittest.skipUnless(shutil.which("xorriso"), "xorriso not installed")
+class FileCopyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.tree = self.tmp / "tree"
+        (self.tree / "EFI" / "BOOT").mkdir(parents=True)
+        (self.tree / "EFI" / "BOOT" / "BOOTX64.EFI").write_bytes(b"MZ" + os.urandom(4000))
+        (self.tree / "EFI" / "BOOT" / "grub.cfg").write_text("search --no-floppy --set=root --label 'Fedora-WS-Live-41'\nlinux /images/pxeboot/vmlinuz root=live:CDLABEL=Fedora-WS-Live-41 rd.live.image\n")
+        (self.tree / "images" / "pxeboot").mkdir(parents=True)
+        self.big = os.urandom(3 * 1024 * 1024 + 17)
+        (self.tree / "images" / "pxeboot" / "vmlinuz").write_bytes(self.big)
+        (self.tree / "LiveOS").mkdir()
+        (self.tree / "LiveOS" / "squashfs with a long mixed-Case name.img").write_bytes(os.urandom(70_000))
+        os.symlink(".", self.tree / "fedora")
+        self.iso = self.tmp / "live.iso"
+        make_iso(self.tree, self.iso)
+
+    def test_copies_tree_skips_links_and_flags_label_dependencies(self):
+        out = self.tmp / "usb.img"
+        receipt = fc.build(self.iso, out)
+        files = fat.read_fat32_files(out, fat.PART_START_LBA * 512)
+        names = {("/" + k.lstrip("/")).lower(): v for k, v in files.items()}
+        self.assertEqual(names["/images/pxeboot/vmlinuz"], (len(self.big), hashlib.sha256(self.big).hexdigest()))
+        self.assertIn("/liveos/squashfs with a long mixed-case name.img", names)
+        self.assertIn("/efi/boot/bootx64.efi", names)
+        self.assertNotIn("/fedora", names)
+        self.assertEqual(receipt["skipped_symlinks"], ["fedora"])
+        self.assertEqual(receipt["uefi_loaders"], ["efi/boot/bootx64.efi"])
+        self.assertEqual(receipt["fat_label"], "FEDORA-WS-L")
+        labels = {d["label"] for d in receipt["label_dependencies"]}
+        self.assertIn("Fedora-WS-Live-41", labels)
+        self.assertTrue(any("volume label" in w for w in receipt["warnings"]))
+        self.assertEqual(receipt["bootability_claim"], "none")
+        self.assertEqual(receipt["image_sha256"], hashlib.sha256(out.read_bytes()).hexdigest())
+        if shutil.which("fsck.fat"):
+            offset = fat.PART_START_LBA * 512
+            part = self.tmp / "part.fat"
+            with out.open("rb") as src, part.open("wb") as dst:
+                src.seek(offset)
+                dst.write(src.read())
+            check = subprocess.run(["fsck.fat", "-n", str(part)], capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
+    def test_refuses_iso_without_uefi_loader_and_existing_output(self):
+        plain = self.tmp / "plain"
+        (plain / "isolinux").mkdir(parents=True)
+        (plain / "isolinux" / "isolinux.cfg").write_text("default linux\n")
+        iso = self.tmp / "bios-only.iso"
+        make_iso(plain, iso, "BIOSONLY")
+        with self.assertRaisesRegex(fc.FileCopyError, "no UEFI loader"):
+            fc.build(iso, self.tmp / "x.img")
+        self.assertFalse((self.tmp / "x.img").exists())
+        (self.tmp / "exists.img").write_bytes(b"x")
+        with self.assertRaisesRegex(fc.FileCopyError, "already exists"):
+            fc.build(self.iso, self.tmp / "exists.img")
+        not_iso = self.tmp / "not.iso"
+        not_iso.write_bytes(os.urandom(64 * 1024))
+        with self.assertRaises(fc.FileCopyError):
+            fc.build(not_iso, self.tmp / "y.img")
+
+    def test_cli(self):
+        script = ROOT / "scripts" / "hardware" / "build_iso_filecopy_image.py"
+        out = self.tmp / "cli.img"
+        proc = subprocess.run([sys.executable, str(script), "--iso", str(self.iso), "--output", str(out), "--label", "ARCWYRE"], capture_output=True, text=True)
+        result = json.loads(proc.stdout)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["receipt"]["fat_label"], "ARCWYRE")
+
+
+def _qemu_ready() -> bool:
+    sys.path.insert(0, str(ROOT / "scripts" / "hardware"))
+    import verify_qemu_ovmf_boot as q
+    missing = [t for t in ("clang",) if not shutil.which(t)]
+    try:
+        q.find_self_test_toolchain()
+    except Exception:  # noqa: BLE001
+        return False
+    return not missing and shutil.which("xorriso") is not None and q.find_qemu_binary() is not None and q.find_ovmf_firmware() is not None
+
+
+@unittest.skipUnless(_qemu_ready(), "xorriso, clang, lld-link, QEMU and OVMF required")
+class OvmfFileCopyBootTest(unittest.TestCase):
+    def test_ovmf_boots_the_loader_copied_from_the_iso(self):
+        import verify_qemu_ovmf_boot as q
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw)
+            tree = base / "tree"
+            (tree / "EFI" / "BOOT").mkdir(parents=True)
+            (base / "boot.c").write_text(q.UEFI_MARKER_C)
+            subprocess.run(["clang", "-target", "x86_64-windows-msvc", "-ffreestanding", "-fno-stack-protector", "-fno-builtin", "-fshort-wchar", "-c", str(base / "boot.c"), "-o", str(base / "boot.obj")], check=True)
+            tools, _ = q.find_self_test_toolchain()
+            subprocess.run([str(tools["lld-link"]), "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib", "/machine:x64", f"/out:{tree / 'EFI' / 'BOOT' / 'BOOTX64.EFI'}", str(base / "boot.obj")], check=True)
+            (tree / "casper").mkdir()
+            (tree / "casper" / "filesystem.squashfs").write_bytes(os.urandom(1_000_000))
+            iso = base / "nonhybrid.iso"
+            make_iso(tree, iso, "ARCWYRE_TEST")
+            image = base / "usb.img"
+            fc.build(iso, image)
+            receipt_path = base / "receipt.json"
+            subprocess.run([sys.executable, str(ROOT / "scripts" / "hardware" / "verify_qemu_ovmf_boot.py"), "--image", str(image), "--timeout", "90", "--output", str(receipt_path)], check=True, capture_output=True)
+            receipt = json.loads(receipt_path.read_text())
+            self.assertEqual(receipt["status"], "passed")
+            self.assertTrue(receipt["boot_verified"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3144,6 +3144,12 @@ fn capture_drive_image_blocking(target_drive: &str, verify_source: bool, compres
 
 #[cfg(not(feature = "store-safe"))]
 #[tauri::command]
+async fn library_build_filecopy_image(item_id: String) -> Result<Value, String> {
+    blocking(move || image_library::build_filecopy_image(&item_id)).await
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
 async fn library_build_multiboot_image(items: Vec<(String, String)>) -> Result<Value, String> {
     blocking(move || image_library::build_multiboot_image(&items)).await
 }
@@ -3488,6 +3494,7 @@ command_set! { FULL_COMMANDS, full_handler;
     prepare_partition_restore,
     execute_partition_restore,
     library_build_multiboot_image,
+    library_build_filecopy_image,
     run_host_diagnostics,
     export_host_diagnostics,
     build_macos_installer_image,
