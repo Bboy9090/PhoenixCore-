@@ -85,6 +85,9 @@ class FileSourceTests(unittest.TestCase):
 def mbr_with_partition(total: int, start_lba: int, sectors: int, ptype: int = 0xDA) -> bytes:
     """A 512-byte MBR with one partition of a type no OS mounts (0xDA, non-filesystem data)."""
     mbr = bytearray(512)
+    # Non-zero disk signature: Windows writes one into an MBR whose signature is
+    # zero when it attaches the disk, which would change the test image.
+    mbr[440:444] = os.urandom(3) + b"\xa5"
     entry = bytes([0x00, 0xFE, 0xFF, 0xFF, ptype, 0xFE, 0xFF, 0xFF]) + struct.pack("<II", start_lba, sectors)
     mbr[446:462] = entry
     mbr[510:512] = b"\x55\xaa"

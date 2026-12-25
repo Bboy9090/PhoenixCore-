@@ -143,7 +143,7 @@ def windows_source_check(path: str, query: Callable[[str], Any] | None = None) -
     query = query or _powershell_json
     m = WIN_PART.match(path) or WIN_DISK.match(path)
     if not m:
-        raise CaptureError("Windows source must be \\\\.\\PHYSICALDRIVEn or \\\\?\\GLOBALROOT\\Device\\HarddiskN\\PartitionM")
+        raise CaptureError("source must be a drive or partition such as \\\\.\\PHYSICALDRIVE2 or \\\\?\\GLOBALROOT\\Device\\Harddisk2\\Partition1")
     disk = int(m.group(1))
     partition_number = int(m.group(2)) if WIN_PART.match(path) else None
     facts = query(
