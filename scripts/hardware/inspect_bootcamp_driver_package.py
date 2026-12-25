@@ -80,6 +80,10 @@ $sig = Get-AuthenticodeSignature -LiteralPath $env:PHOENIX_DRIVER_PATH
 } | ConvertTo-Json -Compress
 """
     environment = dict(os.environ)
+    # Windows PowerShell 5.1 must use its own module folders. A PSModulePath
+    # inherited from PowerShell 7 points at PS7's Microsoft.PowerShell.Security,
+    # which 5.1 cannot load ("Get-AuthenticodeSignature ... could not be loaded").
+    environment.pop("PSModulePath", None)
     environment["PHOENIX_DRIVER_PATH"] = str(path.resolve())
     completed = subprocess.run(
         [
