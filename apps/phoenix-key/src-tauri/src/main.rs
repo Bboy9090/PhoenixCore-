@@ -2701,12 +2701,53 @@ async fn library_build_persistent_image(item_id: String, size_mb: u64) -> Result
 /// drive only ever happens through prepare/execute_media_write.
 #[cfg(not(feature = "store-safe"))]
 #[tauri::command]
-async fn capture_drive_image(target_drive: String, verify_source: bool) -> Result<Value, String> {
-    blocking(move || capture_drive_image_blocking(&target_drive, verify_source)).await
+async fn capture_drive_image(target_drive: String, verify_source: bool, compress: Option<String>) -> Result<Value, String> {
+    blocking(move || capture_drive_image_blocking(&target_drive, verify_source, compress.as_deref())).await
+}
+
+/// Turn a compressed capture (.img.gz / .img.xz) back into a raw image for the
+/// guarded writer. The receipt's image_sha256 must match or nothing is produced.
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn expand_capture_image(image_path: String, expected_sha256: String) -> Result<Value, String> {
+    blocking(move || {
+        let source = PathBuf::from(&image_path);
+        let captures = image_library::library_root()?.join("captures");
+        let canonical = source.canonicalize().map_err(|e| format!("capture not found: {e}"))?;
+        if !canonical.starts_with(captures.canonicalize().map_err(|e| format!("captures folder missing: {e}"))?) {
+            return Err("only captures in the ARCWYRE Drive captures folder can be expanded".to_string());
+        }
+        let name = canonical.file_name().and_then(|n| n.to_str()).ok_or("invalid capture name")?;
+        let stem = name.strip_suffix(".gz").or_else(|| name.strip_suffix(".xz")).ok_or("only .gz or .xz captures need expanding")?;
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let output = canonical.with_file_name(format!("{}-expanded-{secs}.img", stem.trim_end_matches(".img")));
+        let directory = bridge_directory()?;
+        let result = (|| {
+            let output_text = output.to_string_lossy().to_string();
+            let source_text = canonical.to_string_lossy().to_string();
+            let value = run_python_json(
+                &directory.join("capture_disk_image.py"),
+                &["--expand", source_text.as_str(), "--output", output_text.as_str(), "--expected-sha256", expected_sha256.trim()],
+                &[],
+            )?;
+            if value.get("ok") != Some(&Value::Bool(true)) {
+                return Err(value.get("error").and_then(Value::as_str).unwrap_or("expand failed").to_string());
+            }
+            Ok(value["receipt"].clone())
+        })();
+        let _ = fs::remove_dir_all(&directory);
+        result
+    })
+    .await
 }
 
 #[cfg(not(feature = "store-safe"))]
-fn capture_drive_image_blocking(target_drive: &str, verify_source: bool) -> Result<Value, String> {
+fn capture_drive_image_blocking(target_drive: &str, verify_source: bool, compress: Option<&str>) -> Result<Value, String> {
+    if let Some(format) = compress {
+        if format != "gz" && format != "xz" {
+            return Err("compression must be gz or xz".to_string());
+        }
+    }
     let resolution = resolve_target(target_drive)?;
     let backend = write_backend_for(&resolution)?;
     let directory = bridge_directory()?;
@@ -2731,6 +2772,10 @@ fn capture_drive_image_blocking(target_drive: &str, verify_source: bool) -> Resu
         let mut args = vec!["--source", target.as_str(), "--output", output_text.as_str(), "--identity-sha256", identity.as_str()];
         if verify_source {
             args.push("--verify-source");
+        }
+        if let Some(format) = compress {
+            args.push("--compress");
+            args.push(format);
         }
         // Windows: like the guarded writer, capture runs in this (administrator)
         // process and the helper refuses without administrator rights.
@@ -3091,6 +3136,7 @@ command_set! { FULL_COMMANDS, full_handler;
     build_windows_media_image,
     library_build_persistent_image,
     capture_drive_image,
+    expand_capture_image,
     library_build_multiboot_image,
     run_host_diagnostics,
     export_host_diagnostics,
