@@ -4,7 +4,7 @@ import { open } from "@tauri-apps/api/dialog";
 import type { CommandManifest } from "./featureGates";
 
 interface StepPlan { index: number; action: string; command: string; capability: string; summary: string; params: Record<string, unknown> }
-interface RecipeInput { name: string; kind: "library_item" | "folder" | "int" | "bool" | "string"; label?: string }
+interface RecipeInput { name: string; kind: "library_item" | "folder" | "file" | "int" | "bool" | "string"; label?: string }
 interface RecipeReport {
   valid: boolean;
   runnable: boolean;
@@ -114,6 +114,12 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
       }
       case "firmware.samsung": return invoke("inspect_samsung_firmware", { paths: [p.folder], verifyMd5: p.verify_md5 === true });
       case "firmware.fastboot": return invoke("inspect_fastboot_factory", { folder: p.folder, computeHashes: p.compute_hashes === true });
+      case "drivers.inspect": {
+        const report = await invoke<{ approved: boolean; problems: string[] }>("inspect_driver_folder", { folder: p.folder, manifestPath: null });
+        if (!report.approved) throw new Error(`drivers not approved: ${report.problems.slice(0, 3).join("; ")}`);
+        return report;
+      }
+      case "drivers.inject": return invoke("inject_windows_drivers", { wimPath: p.wim, index: num(p.index), driversFolder: p.folder, manifestPath: null });
       case "media.propose_write": {
         const path = String(p.image_from_step);
         onProposeImage(path, `Recipe "${selected?.title}" prepared ${path}. Scan media targets, pick the drive and authorize the write yourself.`);
@@ -186,6 +192,8 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
         {selected.inputs.map((input) => <label className="path-field" key={input.name}><span>{input.label ?? input.name}</span>
           {input.kind === "library_item"
             ? <select value={inputs[input.name] ?? ""} onChange={(e) => setInputs({ ...inputs, [input.name]: e.target.value })}><option value="">Choose a verified image…</option>{library.map((i) => <option key={i.id} value={i.id}>{i.catalog_entry_name ?? i.file_name}</option>)}</select>
+            : input.kind === "file"
+              ? <span><input value={inputs[input.name] ?? ""} onChange={(e) => setInputs({ ...inputs, [input.name]: e.target.value })} /><button className="suite-secondary" onClick={async () => { const f = await open({ multiple: false }); if (typeof f === "string") setInputs({ ...inputs, [input.name]: f }); }}>Choose…</button></span>
             : input.kind === "folder"
               ? <span><input value={inputs[input.name] ?? ""} onChange={(e) => setInputs({ ...inputs, [input.name]: e.target.value })} /><button className="suite-secondary" onClick={async () => { const f = await open({ directory: true, multiple: false }); if (typeof f === "string") setInputs({ ...inputs, [input.name]: f }); }}>Choose…</button></span>
               : <input value={inputs[input.name] ?? ""} inputMode={input.kind === "int" ? "numeric" : undefined} onChange={(e) => setInputs({ ...inputs, [input.name]: e.target.value })} />}

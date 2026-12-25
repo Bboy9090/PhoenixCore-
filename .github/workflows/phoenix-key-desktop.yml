@@ -34,6 +34,8 @@ on:
       - "tests/test_macos_signing_scripts.py"
       - "scripts/recipes/**"
       - "tests/test_sign_recipe.py"
+      - "scripts/hardware/inject_windows_drivers.py"
+      - "tests/test_inject_windows_drivers.py"
       - "tests/test_multiboot_image.py"
       - "tests/test_capture_disk_image.py"
       - "tests/test_linux_persistence.py"
@@ -92,6 +94,8 @@ jobs:
         run: python -m unittest tests.test_collect_diagnostics -v
       - name: macOS installer image builder tests (real hdiutil on macOS, stand-in installer)
         run: python -m unittest tests.test_macos_installer_image -v
+      - name: Windows driver injection (approval rules + DISM sequence with a fake DISM)
+        run: python -m unittest tests.test_inject_windows_drivers -v
       - name: Recipe signing tool (RFC 8032 vectors, cross-language fixture)
         run: python -m unittest tests.test_sign_recipe -v
       - name: macOS signing/notarization scripts (ad-hoc signing on macOS; no Apple credentials)
@@ -160,6 +164,9 @@ jobs:
       - name: Run safe-device writer tests
         working-directory: .
         run: python -m unittest tests.test_windows_sacrificial_writer -v
+      - name: Driver injection tests (real signed DriverStore package; real DISM mount discarded)
+        working-directory: .
+        run: python -m unittest tests.test_inject_windows_drivers -v
       - name: Drive capture tests (fixed VHD mounted without a drive letter; no physical disk)
         working-directory: .
         run: python -m unittest tests.test_capture_disk_image -v

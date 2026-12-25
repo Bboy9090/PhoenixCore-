@@ -1,0 +1,195 @@
+"""Driver verification and DISM injection into a copy of a Windows image.
+
+Everywhere: INF catalog parsing, approval rules (fake Authenticode) and the
+DISM command sequence (fake DISM). On Windows as administrator: a real
+Microsoft-signed DriverStore package verifies, and a real DISM mount of a small
+captured WIM shows the failure path discards and cleans up. Adding a driver to
+a real Windows image needs an install.wim, which CI runners do not have.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "hardware"))
+import inject_windows_drivers as inj  # noqa: E402
+
+VALID = lambda path: {"checked": True, "status": "Valid", "signer_subject": "CN=Test Driver Publisher"}  # noqa: E731
+
+
+def make_package(root: Path, name: str = "net", catalog: str | None = "net.cat", utf16: bool = False, write_cat: bool = True) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    lines = ["; sample", "[Version]", 'Signature="$WINDOWS NT$"', "Class=Net"]
+    if catalog:
+        lines.append(f"CatalogFile.NTamd64 = {catalog} ; signed catalog")
+    lines += ["", "[Manufacturer]", "%Mfg%=Models"]
+    text = "\r\n".join(lines) + "\r\n"
+    (root / f"{name}.inf").write_bytes(text.encode("utf-16") if utf16 else text.encode())
+    (root / f"{name}.sys").write_bytes(os.urandom(64))
+    if catalog and write_cat:
+        (root / catalog).write_bytes(os.urandom(32))
+
+
+class FakeDism:
+    def __init__(self, fail_on: str | None = None, adds: bool = True):
+        self.calls: list[list[str]] = []
+        self.fail_on, self.adds, self.added = fail_on, adds, False
+
+    def __call__(self, args):
+        self.calls.append(args)
+        verb = next((a for a in args[2:] if a.startswith("/") and not a.startswith("/Image:")), "")
+        if self.fail_on and verb == self.fail_on:
+            return subprocess.CompletedProcess(args, 1, "Error: 0x800f081f", "")
+        if verb == "/Add-Driver":
+            self.added = self.adds
+        if verb == "/Get-Drivers":
+            names = "Published Name : oem1.inf\n" + ("Published Name : oem7.inf\n" if self.added else "")
+            return subprocess.CompletedProcess(args, 0, names, "")
+        return subprocess.CompletedProcess(args, 0, "The operation completed successfully.", "")
+
+
+class InspectionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def test_catalog_parsing_handles_utf16_and_decorations(self):
+        make_package(self.tmp / "a", utf16=True)
+        self.assertEqual(inj.inf_catalogs(self.tmp / "a" / "net.inf"), ["net.cat"])
+        make_package(self.tmp / "b", catalog=None)
+        self.assertEqual(inj.inf_catalogs(self.tmp / "b" / "net.inf"), [])
+
+    def test_approval_rules(self):
+        make_package(self.tmp / "ok")
+        self.assertTrue(inj.inspect_drivers(self.tmp / "ok", authenticode=VALID)["approved"])
+        make_package(self.tmp / "nocat", write_cat=False)
+        self.assertIn("missing", " ".join(inj.inspect_drivers(self.tmp / "nocat", authenticode=VALID)["problems"]))
+        make_package(self.tmp / "unsigned")
+        report = inj.inspect_drivers(self.tmp / "unsigned", authenticode=lambda p: {"checked": True, "status": "NotSigned", "signer_subject": None})
+        self.assertFalse(report["approved"])
+        self.assertIn("NotSigned", " ".join(report["problems"]))
+        make_package(self.tmp / "nodecl", catalog=None)
+        self.assertIn("no CatalogFile", " ".join(inj.inspect_drivers(self.tmp / "nodecl", authenticode=VALID)["problems"]))
+        unchecked = inj.inspect_drivers(self.tmp / "ok", authenticode=lambda p: {"checked": False, "status": "pending-windows-signature-check"})
+        self.assertFalse(unchecked["approved"])
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        self.assertIn("no .inf", " ".join(inj.inspect_drivers(empty, authenticode=VALID)["problems"]))
+
+    def test_manifest_must_match_every_file(self):
+        make_package(self.tmp / "pkg")
+        files = [{"relative_path": p.name, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in sorted((self.tmp / "pkg").iterdir())]
+        self.assertTrue(inj.inspect_drivers(self.tmp / "pkg", authenticode=VALID, manifest={"files": files})["approved"])
+        files[0]["sha256"] = "0" * 64
+        self.assertFalse(inj.inspect_drivers(self.tmp / "pkg", authenticode=VALID, manifest={"files": files})["approved"])
+
+
+class InjectionSequenceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.wim = self.tmp / "install.wim"
+        self.wim.write_bytes(os.urandom(4096))
+        self.original = self.wim.read_bytes()
+        make_package(self.tmp / "drivers")
+
+    def go(self, dism, output="out/install-drivers.wim"):
+        return inj.inject(self.wim, 3, self.tmp / "drivers", self.tmp / output, run=dism, authenticode=VALID, platform="win32", mount_root=self.tmp)
+
+    def test_success_runs_on_a_copy_in_order_and_never_forces_unsigned(self):
+        dism = FakeDism()
+        receipt = self.go(dism)
+        verbs = [next(a for a in c[2:] if a.startswith("/") and not a.startswith("/Image:")) for c in dism.calls]
+        self.assertEqual(verbs, ["/Mount-Image", "/Get-Drivers", "/Add-Driver", "/Get-Drivers", "/Unmount-Image"])
+        self.assertIn("/Commit", dism.calls[-1])
+        mount_arg = next(a for a in dism.calls[0] if a.startswith("/ImageFile:"))
+        self.assertTrue(mount_arg.endswith(".wim.part"), "DISM must mount the copy, not the source")
+        self.assertIn("/Index:3", dism.calls[0])
+        self.assertFalse(any("ForceUnsigned" in a for c in dism.calls for a in c))
+        self.assertEqual(receipt["published_drivers_added"], ["oem7.inf"])
+        self.assertEqual(self.wim.read_bytes(), self.original)
+        self.assertTrue((self.tmp / "out" / "install-drivers.wim").exists())
+        self.assertFalse(receipt["force_unsigned"] or receipt["disk_written"])
+
+    def test_failure_discards_and_leaves_nothing(self):
+        for dism, needle in ((FakeDism(fail_on="/Add-Driver"), "Add-Driver failed"), (FakeDism(adds=False), "no new driver")):
+            with self.subTest(needle):
+                with self.assertRaisesRegex(inj.DriverError, needle):
+                    self.go(dism, output=f"o-{needle[:3]}.wim")
+                self.assertIn("/Discard", dism.calls[-1])
+                self.assertFalse((self.tmp / f"o-{needle[:3]}.wim").exists())
+                self.assertFalse((self.tmp / f"o-{needle[:3]}.wim.part").exists())
+                self.assertEqual(self.wim.read_bytes(), self.original)
+                self.assertEqual(list(self.tmp.glob("arcwyre-wim-*")), [], "mount folder cleaned up")
+
+    def test_refusals(self):
+        with self.assertRaisesRegex(inj.DriverError, "needs Windows"):
+            inj.inject(self.wim, 1, self.tmp / "drivers", self.tmp / "x.wim", run=FakeDism(), authenticode=VALID, platform="linux")
+        (self.tmp / "exists.wim").write_bytes(b"x")
+        with self.assertRaisesRegex(inj.DriverError, "already exists"):
+            self.go(FakeDism(), output="exists.wim")
+        with self.assertRaisesRegex(inj.DriverError, "index"):
+            inj.inject(self.wim, 0, self.tmp / "drivers", self.tmp / "y.wim", run=FakeDism(), authenticode=VALID, platform="win32")
+        dism = FakeDism()
+        with self.assertRaisesRegex(inj.DriverError, "not approved"):
+            inj.inject(self.wim, 1, self.tmp / "drivers", self.tmp / "z.wim", run=dism, authenticode=lambda p: {"checked": True, "status": "HashMismatch"}, platform="win32")
+        self.assertEqual(dism.calls, [], "nothing is mounted when drivers are not approved")
+
+
+def _windows_admin() -> bool:
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    return bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
+@unittest.skipUnless(_windows_admin(), "needs Windows as administrator")
+class WindowsRealTests(unittest.TestCase):
+    def test_real_signed_driverstore_package_verifies(self):
+        store = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "DriverStore" / "FileRepository"
+        candidates = []
+        for folder in store.iterdir():
+            infs = list(folder.glob("*.inf"))
+            if len(infs) == 1 and inj.inf_catalogs(infs[0]) and all((folder / c).is_file() for c in inj.inf_catalogs(infs[0])):
+                size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
+                candidates.append((size, folder))
+        self.assertTrue(candidates, "no DriverStore package with a local catalog found")
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        pkg = tmp / "pkg"
+        shutil.copytree(min(candidates)[1], pkg)
+        report = inj.inspect_drivers(pkg)
+        self.assertTrue(report["approved"], report["problems"])
+        self.assertTrue(all(c["status"] == "Valid" for p in report["packages"] for c in p["catalogs"]))
+
+    def test_real_dism_failure_path_discards_and_cleans_up(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        content = tmp / "content"
+        content.mkdir()
+        (content / "readme.txt").write_text("not a Windows image")
+        wim = tmp / "tiny.wim"
+        cap = subprocess.run(["dism.exe", "/English", "/Capture-Image", f"/ImageFile:{wim}", f"/CaptureDir:{content}", "/Name:arcwyre-test"], capture_output=True, text=True)
+        self.assertEqual(cap.returncode, 0, cap.stdout[-800:])
+        before = hashlib.sha256(wim.read_bytes()).hexdigest()
+        drivers = tmp / "drivers"
+        make_package(drivers)
+        with self.assertRaises(inj.DriverError):
+            inj.inject(wim, 1, drivers, tmp / "out.wim", authenticode=VALID, mount_root=tmp)
+        self.assertEqual(hashlib.sha256(wim.read_bytes()).hexdigest(), before)
+        self.assertFalse((tmp / "out.wim").exists() or (tmp / "out.wim.part").exists())
+        self.assertEqual(list(tmp.glob("arcwyre-wim-*")), [])
+        mounted = subprocess.run(["dism.exe", "/English", "/Get-MountedImageInfo"], capture_output=True, text=True).stdout
+        self.assertNotIn(str(tmp), mounted)
+
+
+if __name__ == "__main__":
+    unittest.main()
