@@ -4,6 +4,9 @@ import { invoke } from "@tauri-apps/api/tauri";
 import RecoveryCenter from "./RecoveryCenter";
 import PhoneLink, { type PhoneProposal } from "./PhoneLink";
 import ImageLibrary, { type LibraryItem } from "./ImageLibrary";
+import FeatureGate from "./FeatureGate";
+import FirmwareInspector from "./FirmwareInspector";
+import { useCommandManifest } from "./featureGates";
 import MacInstallerBuilder from "./MacInstallerBuilder";
 import DiagnosticsDesk from "./DiagnosticsDesk";
 import RecoveryDesk from "./RecoveryDesk";
@@ -118,10 +121,12 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("Desktop engine required for live hardware results.");
   const [distributionProfile, setDistributionProfile] = useState<DistributionProfile | null>(null);
+  const manifest = useCommandManifest();
+  const libraryAvailable = manifest.has("library_list");
   useEffect(() => {
-    if (view !== "media" || !isDesktopRuntime() || distributionProfile?.store_safe) return;
+    if (view !== "media" || !libraryAvailable) return;
     invoke<{ items: LibraryItem[] }>("library_list").then((listing) => setLibraryImages(listing.items.filter((item) => item.status === "verified"))).catch(() => setLibraryImages([]));
-  }, [view, distributionProfile?.store_safe]);
+  }, [view, libraryAvailable]);
 
   useEffect(() => {
     if (!isDesktopRuntime()) return;
@@ -339,10 +344,10 @@ function App() {
           <button aria-current={view === "inspection" ? "page" : undefined} className={`nav-item ${view === "inspection" ? "active" : ""}`} onClick={() => setView("inspection")} disabled={busy}><span>◎</span> Boot It Back</button>
           <button className={`nav-item ${view === "devices" ? "active" : ""}`} onClick={() => setView("devices")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}><span>⌁</span> Device Forge</button>
           <button className={`nav-item ${view === "media" ? "active" : ""}`} onClick={() => setView("media")} disabled={busy || (isDesktopRuntime() && distributionProfile?.media_planning !== true)}><span>◇</span> Media Builder</button>
-          {distributionProfile?.store_safe !== true && <button className={`nav-item ${view === "library" ? "active" : ""}`} onClick={() => setView("library")} disabled={busy}><span>▤</span> Image Library</button>}
-          {distributionProfile?.store_safe !== true && <button className={`nav-item ${view === "diagnostics" ? "active" : ""}`} onClick={() => setView("diagnostics")} disabled={busy}><span>♥</span> Diagnostics</button>}
+          {(!manifest.desktop || manifest.has("library_list")) && <button className={`nav-item ${view === "library" ? "active" : ""}`} onClick={() => setView("library")} disabled={busy}><span>▤</span> Image Library</button>}
+          {(!manifest.desktop || manifest.has("run_host_diagnostics") || manifest.has("inspect_samsung_firmware")) && <button className={`nav-item ${view === "diagnostics" ? "active" : ""}`} onClick={() => setView("diagnostics")} disabled={busy}><span>♥</span> Diagnostics</button>}
           <button className={`nav-item ${view === "recovery" ? "active" : ""}`} onClick={() => setView("recovery")} disabled={busy}><span>↻</span> Recovery Center</button>
-          {distributionProfile?.store_safe !== true && <button className={`nav-item ${view === "phone" ? "active" : ""}`} onClick={() => setView("phone")} disabled={busy}><span>◫</span> Phone Link</button>}
+          {(!manifest.desktop || manifest.has("start_companion_bridge")) && <button className={`nav-item ${view === "phone" ? "active" : ""}`} onClick={() => setView("phone")} disabled={busy}><span>◫</span> Phone Link</button>}
           <p className="nav-section-label nav-roadmap-label">BOOT SPECIALISTS</p>
           <button className={`nav-item ${view === "opencore" ? "active" : ""}`} onClick={() => setView("opencore")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}>OpenCore Studio</button>
           <button className={`nav-item ${view === "portable" ? "active" : ""}`} onClick={() => setView("portable")} disabled={busy || (isDesktopRuntime() && distributionProfile?.hardware_scan !== true)}>Portable Windows</button>
@@ -391,11 +396,24 @@ function App() {
         ) : view === "opencore" || view === "portable" ? (
           <BootStudio key={view} mode={view} available={isDesktopRuntime() && distributionProfile?.hardware_scan === true} />
         ) : view === "diagnostics" ? (
-          <DiagnosticsDesk />
+          <>
+            <FeatureGate manifest={manifest} requiredCommand="run_host_diagnostics" feature="Host diagnostics" unavailableMessage="Drive health and host checks need system tools that this edition does not run. Firmware checks below still work.">
+              <DiagnosticsDesk />
+            </FeatureGate>
+            <FeatureGate manifest={manifest} requiredCommand="inspect_samsung_firmware" feature="Firmware bundle check">
+              <FirmwareInspector />
+            </FeatureGate>
+          </>
         ) : view === "library" ? (
-          <><ImageLibrary onUseImage={(path) => { setImagePath(path); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); setView("media"); setMessage("Image loaded from the library. Scan media targets, pick the USB drive, generate the plan and authorize the write."); }} />
-          <MacInstallerBuilder onUseImage={(path) => { setImagePath(path); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); setView("media"); setMessage("Image loaded from the library. Scan media targets, pick the USB drive, generate the plan and authorize the write."); }} /></>
+          <>
+          <FeatureGate manifest={manifest} requiredCommand="library_list" feature="Image Library">
+          <ImageLibrary onUseImage={(path) => { setImagePath(path); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); setView("media"); setMessage("Image loaded from the library. Scan media targets, pick the USB drive, generate the plan and authorize the write."); }} />
+          </FeatureGate>
+          <FeatureGate manifest={manifest} requiredCommand="build_macos_installer_image" feature="macOS installer builder">
+          <MacInstallerBuilder onUseImage={(path) => { setImagePath(path); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); setView("media"); setMessage("Image loaded from the library. Scan media targets, pick the USB drive, generate the plan and authorize the write."); }} />
+          </FeatureGate></>
         ) : view === "phone" ? (
+          <FeatureGate manifest={manifest} requiredCommand="start_companion_bridge" feature="Phone Link">
           <PhoneLink onUseProposal={(proposal) => {
             setPhoneProposal(proposal);
             const match = media.findIndex((item) => item.drive_path === proposal.target_drive_path);
@@ -403,6 +421,7 @@ function App() {
             setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null);
             setView("media");
           }} />
+          </FeatureGate>
         ) : view === "inspection" ? (
           <RecoveryDesk available={isDesktopRuntime() && distributionProfile?.hardware_scan === true} />
         ) : view === "devices" ? (
