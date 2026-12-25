@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/tauri";
+import FirmwareInspector from "./FirmwareInspector";
 
 interface Disk {
   device: string;
@@ -102,5 +103,6 @@ export default function DiagnosticsDesk() {
         <p className="suite-muted">Health comes from each drive's own SMART data or the operating system. It can show a drive is failing; a healthy result is not a guarantee.</p>
       </div>
     </section>
+    <FirmwareInspector />
   </div>;
 }
