@@ -16,7 +16,9 @@ export interface LibraryItem {
   verification?: { method?: string; trust_note?: string; error?: string; verified?: boolean };
 }
 
-interface CatalogEntry { id: string; name: string; version: string; checksum_verification_mode: string; source_url: string; official_checksum_source_url: string }
+interface CatalogEntry { id: string; name: string; version: string; family: string; checksum_verification_mode: string; source_url: string; official_checksum_source_url: string }
+
+interface PersistenceReceipt { image_path: string; image_size_bytes: number; flavor: string; filesystem_label: string; persistence_partition_bytes: number; boot_note: string }
 
 interface DownloadStatus {
   active: boolean;
@@ -30,7 +32,9 @@ const isDesktopRuntime = () => "__TAURI__" in window;
 const gb = (bytes?: number | null) => bytes == null ? "?" : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${(bytes / 1e6).toFixed(1)} MB`;
 const STATUS_LABEL: Record<LibraryItem["status"], string> = { verified: "Verified", failed: "Not verified", unverified: "Not verified", missing: "File missing", modified: "Changed on disk" };
 
-export default function ImageLibrary() {
+export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: string) => void }) {
+  const [persistSize, setPersistSize] = useState<Record<string, string>>({});
+  const [persistent, setPersistent] = useState<Record<string, PersistenceReceipt>>({});
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [partials, setPartials] = useState<{ url: string; downloaded_bytes: number; total_bytes: number | null }[]>([]);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
@@ -107,6 +111,25 @@ export default function ImageLibrary() {
     }
   }
 
+  async function buildPersistent(item: LibraryItem) {
+    const gbValue = Number(persistSize[item.id] ?? "4");
+    if (!Number.isFinite(gbValue) || gbValue < 0.25 || gbValue > 64) {
+      setMessage("Choose a persistence size between 0.25 and 64 GB.");
+      return;
+    }
+    setBusy(true);
+    setMessage("Building a persistent copy: the ISO is copied and a persistence partition is added to the copy. The original stays unchanged.");
+    try {
+      const receipt = await invoke<PersistenceReceipt>("library_build_persistent_image", { itemId: item.id, sizeMb: Math.round(gbValue * 1024) });
+      setPersistent({ ...persistent, [item.id]: receipt });
+      setMessage(`Persistent image ready (${receipt.flavor}). ${receipt.boot_note}`);
+    } catch (error) {
+      setMessage(`Persistent image could not be built: ${String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!isDesktopRuntime()) return <section className="panel"><div className="detail-body"><p>The image library needs the ARCWYRE Drive desktop engine.</p></div></section>;
 
   const progress = download?.progress;
@@ -150,6 +173,16 @@ export default function ImageLibrary() {
           {item.status !== "verified" && item.status !== "missing" && <>
             <label className="path-field"><span>Published SHA-256 to check against</span><input value={checkSha[item.id] ?? ""} onChange={(e) => setCheckSha({ ...checkSha, [item.id]: e.target.value.trim().toLowerCase() })} /></label>
             <button className="suite-secondary" disabled={busy} onClick={() => act("library_verify", { itemId: item.id, sha256: checkSha[item.id] || null, manifestPath: null, board: null }, "Verification finished.")}>Verify again</button>
+          </>}
+          {item.status === "verified" && onUseImage && item.absolute_path && <button className="suite-secondary" disabled={busy} onClick={() => onUseImage(item.absolute_path!)}>Write With Media Builder</button>}
+          {item.status === "verified" && catalog.find((e) => e.id === item.catalog_entry_id)?.family === "linux" && <>
+            <label className="path-field"><span>Persistence size (GB) for a live USB that keeps changes</span><input value={persistSize[item.id] ?? "4"} onChange={(e) => setPersistSize({ ...persistSize, [item.id]: e.target.value })} /></label>
+            <button className="suite-secondary" disabled={busy} onClick={() => buildPersistent(item)}>Make Persistent USB Image</button>
+            {persistent[item.id] && <div className="recommendation">
+              <strong>Persistent image ready · {persistent[item.id].flavor} · {gb(persistent[item.id].persistence_partition_bytes)} "{persistent[item.id].filesystem_label}"</strong>
+              <p>{persistent[item.id].boot_note}</p>
+              {onUseImage && <button className="suite-secondary" disabled={busy} onClick={() => onUseImage(persistent[item.id].image_path)}>Write Persistent Image With Media Builder</button>}
+            </div>}
           </>}
           <button className="suite-secondary" disabled={busy} onClick={() => act("library_remove", { itemId: item.id }, `${item.file_name} removed from the library.`)}>Remove</button>
         </div>)}

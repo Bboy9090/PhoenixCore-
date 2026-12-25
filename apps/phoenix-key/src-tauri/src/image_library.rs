@@ -17,6 +17,7 @@ const LIBRARY_SOURCE: &str = include_str!("../../../../scripts/hardware/image_li
 const VERIFIER_SOURCE: &str = include_str!("../../../../scripts/hardware/verify_os_image.py");
 const APP_FOLDER: &str = "com.bobbysworld.phoenixkey";
 const MEDIA_BUILDER_SOURCE: &str = include_str!("../../../../scripts/hardware/build_fat32_media_image.py");
+const PERSISTENCE_SOURCE: &str = include_str!("../../../../scripts/hardware/add_linux_persistence.py");
 const MEDIA_PLAN_SOURCE: &str = include_str!("../../../../scripts/hardware/plan_fat32_windows_media.py");
 
 struct DownloadJob {
@@ -283,6 +284,49 @@ pub fn build_media_image(staging_directory: &str, prepared_manifest_json: &str) 
             .map_err(|e| format!("{e} {}", String::from_utf8_lossy(&output_run.stderr).trim()))?;
         if value.get("ok") != Some(&Value::Bool(true)) {
             return Err(value.get("error").and_then(Value::as_str).unwrap_or("media image build failed").to_string());
+        }
+        Ok(value["receipt"].clone())
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    result
+}
+
+/// Persistent copy of a verified hybrid Linux ISO from the library (casper or
+/// live-boot), written as a new image for Media Builder. Needs mkfs.ext4.
+pub fn build_persistent_image(item_id: &str, size_mb: u64) -> Result<Value, String> {
+    let iso = verified_image_path(item_id)?;
+    let out_dir = library_root()?.join("built-media");
+    fs::create_dir_all(&out_dir).map_err(|e| format!("cannot create built-media folder: {e}"))?;
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let output = out_dir.join(format!("persistent-{}-{secs}.img", item_id.trim()));
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let staging = std::env::temp_dir().join(format!("arcwyre-persist-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let script = staging.join("add_linux_persistence.py");
+        fs::write(&script, PERSISTENCE_SOURCE).map_err(|e| e.to_string())?;
+        let python = crate::python_candidates()
+            .iter()
+            .find(|c| Command::new(c).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false))
+            .ok_or_else(|| "Python 3 is required to build persistence images".to_string())?;
+        let mut command = Command::new(python);
+        if *python == "py" {
+            command.arg("-3");
+        }
+        let run = command
+            .arg(&script)
+            .arg("--iso")
+            .arg(&iso)
+            .arg("--output")
+            .arg(&output)
+            .arg("--size-mb")
+            .arg(size_mb.to_string())
+            .output()
+            .map_err(|e| format!("cannot run the persistence builder: {e}"))?;
+        let value = last_json_line(&String::from_utf8_lossy(&run.stdout))
+            .map_err(|e| format!("{e} {}", String::from_utf8_lossy(&run.stderr).trim()))?;
+        if value.get("ok") != Some(&Value::Bool(true)) {
+            return Err(value.get("error").and_then(Value::as_str).unwrap_or("persistence build failed").to_string());
         }
         Ok(value["receipt"].clone())
     })();

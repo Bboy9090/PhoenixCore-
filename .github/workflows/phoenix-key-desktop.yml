@@ -24,6 +24,8 @@ on:
       - "scripts/hardware/verify_os_image.py"
       - "scripts/hardware/image_library.py"
       - "scripts/hardware/build_fat32_media_image.py"
+      - "scripts/hardware/add_linux_persistence.py"
+      - "tests/test_linux_persistence.py"
       - "tests/test_fat32_media_image.py"
       - "tests/test_image_library.py"
       - "tests/test_verify_os_image.py"
@@ -71,9 +73,12 @@ jobs:
         run: python -m unittest tests.test_image_library -v
       - name: FAT32 tools for independent media-image checks
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mtools dosfstools
+        run: sudo apt-get update && sudo apt-get install -y mtools dosfstools xorriso isolinux gdisk fdisk e2fsprogs
       - name: FAT32 media image builder tests
         run: python -m unittest tests.test_fat32_media_image -v
+      - name: Linux persistence image tests
+        if: runner.os == 'Linux'
+        run: python -m unittest tests.test_linux_persistence -v
       - name: FAT32 media image read-only kernel mount (regular image file via loop device)
         if: runner.os == 'Linux'
         run: sudo -E env "PATH=$PATH" python -m unittest tests.test_fat32_media_image.Fat32ImageTests.test_linux_kernel_parses_gpt_and_mounts_read_only -v
