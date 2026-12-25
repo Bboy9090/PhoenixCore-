@@ -22,7 +22,8 @@
       "longDescription": "Guarded recovery-media creation, connected-device discovery, and recovery analysis powered by PhoenixCore and libbootforge.",
       "shortDescription": "Reignite. Rebuild. Reboot.",
       "targets": ["msi", "nsis"],
-      "windows": { "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true }, "wix": { "fragmentPaths": ["windows/legacy-phoenix-key-upgrade.wxs"], "componentRefs": ["LegacyPhoenixKeyUpgrade"] }, "nsis": { "template": "windows/installer.nsi" } }
+      "windows": { "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true }, "wix": { "fragmentPaths": ["windows/legacy-phoenix-key-upgrade.wxs"], "componentRefs": ["LegacyPhoenixKeyUpgrade"] }, "nsis": { "template": "windows/installer.nsi" } },
+      "macOS": { "entitlements": "entitlements.developer-id.plist", "hardenedRuntime": true }
     },
     "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" },
     "windows": [{ "center": true, "fullscreen": false, "height": 820, "minHeight": 720, "minWidth": 1040, "resizable": true, "title": "ARCWYRE Drive", "width": 1320 }]

@@ -5,7 +5,7 @@ on:
     branches:
       - "store-release/phoenix-key-v*"
   pull_request:
-    branches: [main]
+    branches: [main, "feat/arcwyre-drive-**"]
     paths:
       - "apps/phoenix-key/**"
       - ".github/workflows/macos-signed-release.yml"
@@ -39,6 +39,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
       - run: npm run check:boundaries
+      - name: Check macOS release config (hardened runtime, entitlements)
+        run: python3 scripts/macos/check-release-config.py
       - run: npm run test:artifact-receipt
       - run: cargo test --manifest-path src-tauri/Cargo.toml
 
@@ -179,6 +181,9 @@ jobs:
           test -n "$DMG"
           codesign --verify --deep --strict --verbose=2 "$APP"
           codesign -dv --verbose=4 "$APP" 2>&1 | tee src-tauri/target/release/bundle/macos/CODESIGN.txt
+          bash scripts/macos/verify-macos-app.sh "$APP" | tee -a src-tauri/target/release/bundle/macos/CODESIGN.txt
+          grep -q '^signing=developer-id$' src-tauri/target/release/bundle/macos/CODESIGN.txt
+          grep -q '^hardened_runtime=true$' src-tauri/target/release/bundle/macos/CODESIGN.txt
 
       - name: Submit DMG for Apple notarization
         shell: bash

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  ARCWYRE Drive Developer ID (direct download) entitlements.
+
+  Deliberately empty: the app runs under the hardened runtime with no
+  exceptions. It needs no JIT, unsigned executable memory or relaxed library
+  validation. Raw-disk work is done by separate helper processes that macOS
+  starts after an administrator password prompt, not by this binary. Do not add
+  exceptions here without a recorded reason. scripts/macos/check-release-config.py
+  refuses the risky ones.
+-->
+<plist version="1.0">
+<dict>
+</dict>
+</plist>
