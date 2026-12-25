@@ -35,6 +35,7 @@ const STATUS_LABEL: Record<LibraryItem["status"], string> = { verified: "Verifie
 export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: string) => void }) {
   const [persistSize, setPersistSize] = useState<Record<string, string>>({});
   const [persistent, setPersistent] = useState<Record<string, PersistenceReceipt>>({});
+  const [filecopy, setFilecopy] = useState<Record<string, { image_path: string; image_size_bytes: number; files_copied: number; fat_label: string; warnings: string[] }>>({});
   const [multiSelect, setMultiSelect] = useState<Record<string, boolean>>({});
   const [multiboot, setMultiboot] = useState<{ image_path: string; image_size_bytes: number; manifest: { entries: { title: string; flavor: string }[] }; secure_boot: string } | null>(null);
   const [items, setItems] = useState<LibraryItem[]>([]);
@@ -130,6 +131,20 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
     }
   }
 
+  async function buildFilecopy(item: LibraryItem) {
+    setBusy(true);
+    setMessage("Copying the ISO's files onto a new FAT32 USB image. The ISO stays unchanged.");
+    try {
+      const receipt = await invoke<(typeof filecopy)[string]>("library_build_filecopy_image", { itemId: item.id });
+      setFilecopy({ ...filecopy, [item.id]: receipt });
+      setMessage(`File-copy image ready: ${receipt.files_copied} files, label ${receipt.fat_label}.${receipt.warnings.length ? " Read the warnings before using it." : ""}`);
+    } catch (error) {
+      setMessage(`File-copy image could not be built: ${String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function buildPersistent(item: LibraryItem) {
     const gbValue = Number(persistSize[item.id] ?? "4");
     if (!Number.isFinite(gbValue) || gbValue < 0.25 || gbValue > 64) {
@@ -207,6 +222,13 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
           {item.status === "verified" && catalog.find((e) => e.id === item.catalog_entry_id)?.family === "linux" && <>
             <label className="path-field"><span>Persistence size (GB) for a live USB that keeps changes</span><input value={persistSize[item.id] ?? "4"} onChange={(e) => setPersistSize({ ...persistSize, [item.id]: e.target.value })} /></label>
             <button className="suite-secondary" disabled={busy} onClick={() => buildPersistent(item)}>Make Persistent USB Image</button>
+            <button className="suite-secondary" disabled={busy} onClick={() => buildFilecopy(item)}>Make USB By Copying Files</button>
+            {filecopy[item.id] && <div className={filecopy[item.id].warnings.length ? "warning-box" : "recommendation"}>
+              <strong>File-copy image · {filecopy[item.id].files_copied} files · label {filecopy[item.id].fat_label} · {gb(filecopy[item.id].image_size_bytes)}</strong>
+              <p className="suite-muted">For ISOs that cannot be written raw. UEFI only; it does not prove the USB will boot.</p>
+              {filecopy[item.id].warnings.map((w) => <p key={w}>{w}</p>)}
+              {onUseImage && <button className="suite-secondary" disabled={busy} onClick={() => onUseImage(filecopy[item.id].image_path)}>Write File-Copy Image With Media Builder</button>}
+            </div>}
             {persistent[item.id] && <div className="recommendation">
               <strong>Persistent image ready · {persistent[item.id].flavor} · {gb(persistent[item.id].persistence_partition_bytes)} "{persistent[item.id].filesystem_label}"</strong>
               <p>{persistent[item.id].boot_note}</p>
