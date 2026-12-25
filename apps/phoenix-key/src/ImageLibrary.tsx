@@ -35,6 +35,8 @@ const STATUS_LABEL: Record<LibraryItem["status"], string> = { verified: "Verifie
 export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: string) => void }) {
   const [persistSize, setPersistSize] = useState<Record<string, string>>({});
   const [persistent, setPersistent] = useState<Record<string, PersistenceReceipt>>({});
+  const [multiSelect, setMultiSelect] = useState<Record<string, boolean>>({});
+  const [multiboot, setMultiboot] = useState<{ image_path: string; image_size_bytes: number; manifest: { entries: { title: string; flavor: string }[] }; secure_boot: string } | null>(null);
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [partials, setPartials] = useState<{ url: string; downloaded_bytes: number; total_bytes: number | null }[]>([]);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
@@ -111,6 +113,23 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
     }
   }
 
+  async function buildMultiboot() {
+    const chosen = items.filter((item) => multiSelect[item.id] && item.status === "verified");
+    if (chosen.length === 0) return;
+    setBusy(true);
+    setMultiboot(null);
+    setMessage("Building a multiboot USB image: GRUB plus the selected ISOs, unchanged, on one FAT32 partition.");
+    try {
+      const receipt = await invoke<NonNullable<typeof multiboot>>("library_build_multiboot_image", { items: chosen.map((item) => [item.id, item.catalog_entry_name ?? item.file_name]) });
+      setMultiboot(receipt);
+      setMessage(`Multiboot image ready with ${receipt.manifest.entries.length} systems. ${receipt.secure_boot}.`);
+    } catch (error) {
+      setMessage(`Multiboot image could not be built: ${String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function buildPersistent(item: LibraryItem) {
     const gbValue = Number(persistSize[item.id] ?? "4");
     if (!Number.isFinite(gbValue) || gbValue < 0.25 || gbValue > 64) {
@@ -164,7 +183,17 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
     <section className="details panel">
       <div className="panel-heading"><div><p className="eyebrow">LIBRARY</p><h3>Images on this computer</h3></div></div>
       <div className="detail-body">
+        {items.some((item) => item.status === "verified" && catalog.find((e) => e.id === item.catalog_entry_id)?.family === "linux") && <div className="recommendation">
+          <strong>Multiboot USB</strong>
+          <p>Tick the Linux images below to put them on one USB with a boot menu. Each ISO must be under 4 GB. Secure Boot must be off on the PC.</p>
+          <button className="suite-secondary" disabled={busy || !items.some((item) => multiSelect[item.id])} onClick={buildMultiboot}>Build Multiboot USB Image</button>
+          {multiboot && <>
+            <p>{multiboot.manifest.entries.map((e) => `${e.title} (${e.flavor})`).join(" · ")} · {gb(multiboot.image_size_bytes)}</p>
+            {onUseImage && <button className="suite-secondary" disabled={busy} onClick={() => onUseImage(multiboot.image_path)}>Write Multiboot Image With Media Builder</button>}
+          </>}
+        </div>}
         {items.length === 0 ? <p className="suite-muted">No images yet.</p> : items.map((item) => <div className={item.status === "verified" ? "recommendation" : "warning-box"} key={item.id}>
+          {item.status === "verified" && catalog.find((e) => e.id === item.catalog_entry_id)?.family === "linux" && <label className="acknowledgement"><input type="checkbox" checked={multiSelect[item.id] ?? false} onChange={(e) => setMultiSelect({ ...multiSelect, [item.id]: e.target.checked })} /><span>Include in multiboot USB</span></label>}
           <strong>{item.file_name}</strong>
           <p>{item.catalog_entry_name ?? item.catalog_entry_id} · {gb(item.size_bytes)} · {STATUS_LABEL[item.status]}</p>
           <p className="suite-muted" style={{ wordBreak: "break-all" }}>SHA-256 {item.sha256}</p>

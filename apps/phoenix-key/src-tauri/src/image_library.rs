@@ -17,6 +17,7 @@ const LIBRARY_SOURCE: &str = include_str!("../../../../scripts/hardware/image_li
 const VERIFIER_SOURCE: &str = include_str!("../../../../scripts/hardware/verify_os_image.py");
 const APP_FOLDER: &str = "com.bobbysworld.phoenixkey";
 const MEDIA_BUILDER_SOURCE: &str = include_str!("../../../../scripts/hardware/build_fat32_media_image.py");
+const MULTIBOOT_SOURCE: &str = include_str!("../../../../scripts/hardware/build_multiboot_image.py");
 const PERSISTENCE_SOURCE: &str = include_str!("../../../../scripts/hardware/add_linux_persistence.py");
 const MEDIA_PLAN_SOURCE: &str = include_str!("../../../../scripts/hardware/plan_fat32_windows_media.py");
 
@@ -327,6 +328,53 @@ pub fn build_persistent_image(item_id: &str, size_mb: u64) -> Result<Value, Stri
             .map_err(|e| format!("{e} {}", String::from_utf8_lossy(&run.stderr).trim()))?;
         if value.get("ok") != Some(&Value::Bool(true)) {
             return Err(value.get("error").and_then(Value::as_str).unwrap_or("persistence build failed").to_string());
+        }
+        Ok(value["receipt"].clone())
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    result
+}
+
+/// GRUB multiboot image from several verified library ISOs. Needs
+/// grub-mkstandalone with x86_64-efi modules on the host (Linux).
+pub fn build_multiboot_image(items: &[(String, String)]) -> Result<Value, String> {
+    if items.is_empty() || items.len() > 16 {
+        return Err("choose between 1 and 16 verified images".to_string());
+    }
+    let mut iso_args = Vec::new();
+    for (item_id, title) in items {
+        let path = verified_image_path(item_id)?;
+        let clean: String = title.chars().filter(|c| c.is_ascii_alphanumeric() || " ._()+-".contains(*c)).take(60).collect();
+        iso_args.push(format!("{path}={}", if clean.trim().is_empty() { item_id.clone() } else { clean }));
+    }
+    let out_dir = library_root()?.join("built-media");
+    fs::create_dir_all(&out_dir).map_err(|e| format!("cannot create built-media folder: {e}"))?;
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let output = out_dir.join(format!("multiboot-{secs}.img"));
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let staging = std::env::temp_dir().join(format!("arcwyre-multiboot-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+    let result = (|| {
+        fs::write(staging.join("build_multiboot_image.py"), MULTIBOOT_SOURCE).map_err(|e| e.to_string())?;
+        fs::write(staging.join("build_fat32_media_image.py"), MEDIA_BUILDER_SOURCE).map_err(|e| e.to_string())?;
+        fs::write(staging.join("plan_fat32_windows_media.py"), MEDIA_PLAN_SOURCE).map_err(|e| e.to_string())?;
+        let python = crate::python_candidates()
+            .iter()
+            .find(|c| Command::new(c).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false))
+            .ok_or_else(|| "Python 3 is required to build multiboot images".to_string())?;
+        let mut command = Command::new(python);
+        if *python == "py" {
+            command.arg("-3");
+        }
+        command.arg(staging.join("build_multiboot_image.py")).arg("--output").arg(&output);
+        for iso in &iso_args {
+            command.arg("--iso").arg(iso);
+        }
+        let run = command.output().map_err(|e| format!("cannot run the multiboot builder: {e}"))?;
+        let value = last_json_line(&String::from_utf8_lossy(&run.stdout))
+            .map_err(|e| format!("{e} {}", String::from_utf8_lossy(&run.stderr).trim()))?;
+        if value.get("ok") != Some(&Value::Bool(true)) {
+            return Err(value.get("error").and_then(Value::as_str).unwrap_or("multiboot build failed").to_string());
         }
         Ok(value["receipt"].clone())
     })();
