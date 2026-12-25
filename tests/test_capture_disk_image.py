@@ -292,6 +292,61 @@ class SparseAndCompressionTests(unittest.TestCase):
         self.assertFalse(missing_source["ok"])
 
 
+class PartitionListingTests(unittest.TestCase):
+    class Proc:
+        def __init__(self, stdout, returncode=0):
+            self.stdout, self.returncode, self.stderr = stdout, returncode, ""
+
+    def test_linux_lsblk_listing_marks_nested_mounts(self):
+        lsblk = {"blockdevices": [{"name": "sdb", "path": "/dev/sdb", "size": 64 << 30, "type": "disk", "mountpoint": None, "children": [
+            {"name": "sdb1", "path": "/dev/sdb1", "size": 512 << 20, "fstype": "vfat", "label": "EFI", "mountpoint": None, "type": "part"},
+            {"name": "sdb2", "path": "/dev/sdb2", "size": 60 << 30, "fstype": "crypto_LUKS", "label": None, "mountpoint": None, "type": "part",
+             "children": [{"name": "luks", "path": "/dev/mapper/luks", "type": "crypt", "mountpoint": "/home"}]},
+        ]}]}
+        calls = []
+        run = lambda args, **kw: (calls.append(args), self.Proc(json.dumps(lsblk)))[1]  # noqa: E731
+        parts = cap.list_partitions("/dev/sdb", run=run, platform="linux")
+        self.assertEqual(calls[0][0], "lsblk")
+        self.assertEqual([p["path"] for p in parts], ["/dev/sdb1", "/dev/sdb2"])
+        self.assertEqual(parts[0]["description"], "vfat · EFI")
+        self.assertFalse(parts[0]["mounted"])
+        self.assertTrue(parts[1]["mounted"], "a mount on a LUKS child makes the partition busy")
+        self.assertEqual(parts[1]["mount_points"], ["/home"])
+
+    def test_macos_diskutil_listing(self):
+        import plistlib
+        plist = plistlib.dumps({"AllDisksAndPartitions": [{"DeviceIdentifier": "disk4", "Partitions": [
+            {"DeviceIdentifier": "disk4s1", "Size": 209715200, "Content": "EFI", "VolumeName": "EFI"},
+            {"DeviceIdentifier": "disk4s2", "Size": 31 << 30, "Content": "Microsoft Basic Data", "VolumeName": "USB", "MountPoint": "/Volumes/USB"},
+            {"DeviceIdentifier": "disk4s3", "Size": 1 << 30, "Content": "Apple_APFS"},
+        ]}]})
+        parts = cap.list_partitions("/dev/rdisk4", run=lambda args, **kw: self.Proc(plist), platform="darwin")
+        self.assertEqual([p["path"] for p in parts], ["/dev/disk4s1", "/dev/disk4s2", "/dev/disk4s3"])
+        self.assertTrue(parts[1]["mounted"])
+        self.assertIn("checked at capture time", parts[2]["description"])
+        with self.assertRaises(cap.CaptureError):
+            cap.list_partitions("/dev/disk4s1", run=lambda args, **kw: self.Proc(plist), platform="darwin")
+
+    def test_windows_get_partition_listing(self):
+        rows = [{"PartitionNumber": 1, "Size": 100 << 20, "Type": "System", "DriveLetter": "\u0000", "AccessPaths": ["\\\\?\\Volume{a}\\"]},
+                {"PartitionNumber": 2, "Size": 30 << 30, "Type": "Basic", "DriveLetter": "F", "AccessPaths": ["F:\\", "\\\\?\\Volume{b}\\"]}]
+        parts = cap.list_partitions(r"\\.\PHYSICALDRIVE3", run=lambda args, **kw: self.Proc(json.dumps(rows)), platform="win32")
+        self.assertEqual(parts[0]["path"], r"\\?\GLOBALROOT\Device\Harddisk3\Partition1")
+        self.assertTrue(cap.WIN_PART.match(parts[1]["path"]))
+        self.assertFalse(parts[0]["mounted"])
+        self.assertEqual(parts[1]["mount_points"], ["F:\\"])
+        self.assertEqual(cap.source_whole_disk(parts[1]["path"]), r"\\.\PHYSICALDRIVE3")
+
+    def test_cli_parent_disk_binding(self):
+        script = ROOT / "scripts" / "hardware" / "capture_disk_image.py"
+        with tempfile.TemporaryDirectory() as raw:
+            proc = subprocess.run([sys.executable, str(script), "--source", "/dev/disk7s1", "--parent-disk", "/dev/disk4", "--output", str(Path(raw) / "x.img")], capture_output=True, text=True)
+            result = json.loads(proc.stdout)
+            self.assertFalse(result["ok"])
+            self.assertIn("not on /dev/disk4", result["error"])
+            self.assertFalse((Path(raw) / "x.img").exists())
+
+
 @unittest.skipUnless(sys.platform.startswith("linux") and os.geteuid() == 0 and shutil.which("losetup"), "needs root and losetup")
 class LoopDeviceCaptureTests(unittest.TestCase):
     def setUp(self):
@@ -354,6 +409,10 @@ class LoopPartitionCaptureTests(unittest.TestCase):
             self.skipTest("kernel did not create loop partition nodes")
         self.assertEqual(cap.source_kind(partition), "partition")
         self.assertEqual(cap.source_whole_disk(partition), loop)
+        listed = cap.list_partitions(loop)
+        self.assertEqual([p["path"] for p in listed], [partition])
+        self.assertEqual(listed[0]["size_bytes"], len(payload))
+        self.assertFalse(listed[0]["mounted"])
         out = tmp / "part.img"
         receipt = cap.capture(partition, out, chunk_bytes=CHUNK, verify_source=True)
         self.assertEqual(out.read_bytes(), payload)
