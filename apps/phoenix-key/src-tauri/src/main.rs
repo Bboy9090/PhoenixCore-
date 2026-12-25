@@ -2663,6 +2663,12 @@ async fn build_windows_media_image(
 
 #[cfg(not(feature = "store-safe"))]
 #[tauri::command]
+async fn library_build_persistent_image(item_id: String, size_mb: u64) -> Result<Value, String> {
+    blocking(move || image_library::build_persistent_image(&item_id, size_mb)).await
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
 async fn library_image_path(item_id: String) -> Result<String, String> {
     blocking(move || image_library::verified_image_path(&item_id)).await
 }
@@ -2903,6 +2909,7 @@ fn main() {
         library_remove,
         library_image_path,
         build_windows_media_image,
+        library_build_persistent_image,
         plan_os_studio_workflow,
         plan_bootitback_recovery,
         evaluate_installit_verification,
