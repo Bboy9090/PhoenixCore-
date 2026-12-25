@@ -7,6 +7,8 @@ mod companion_bridge;
 #[cfg(not(feature = "store-safe"))]
 mod diagnostics;
 mod firmware_bundles;
+#[cfg_attr(feature = "store-safe", allow(dead_code))]
+mod recipes;
 mod data_preservation;
 mod data_preservation_proof;
 mod intel_mac_restore_gate;
@@ -2626,6 +2628,129 @@ async fn inspect_fastboot_factory(folder: String, compute_hashes: bool) -> Resul
         .map_err(|e| format!("background task failed: {e}"))?
 }
 
+// ARCWYRE Drive recipes: built-in and signed recipe packs (data only). Full build only.
+#[cfg(not(feature = "store-safe"))]
+fn recipe_dir() -> Result<PathBuf, String> {
+    let dir = image_library::library_root()?.join("recipes");
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create the recipes folder: {e}"))?;
+    Ok(dir)
+}
+
+#[cfg(not(feature = "store-safe"))]
+fn load_trusted_recipe_keys() -> Result<Vec<recipes::TrustedKey>, String> {
+    let path = recipe_dir()?.join("trusted-keys.json");
+    match fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("trusted recipe keys file is damaged ({e}); fix or remove {}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("cannot read trusted recipe keys: {e}")),
+    }
+}
+
+#[cfg(not(feature = "store-safe"))]
+fn save_trusted_recipe_keys(keys: &[recipes::TrustedKey]) -> Result<(), String> {
+    let path = recipe_dir()?.join("trusted-keys.json");
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, serde_json::to_string_pretty(keys).map_err(|e| e.to_string())?).map_err(|e| format!("cannot save trusted keys: {e}"))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("cannot save trusted keys: {e}"))
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+fn recipe_catalog() -> Vec<recipes::RecipeReport> {
+    recipes::BUILT_IN.iter().map(|(_, text)| recipes::inspect(text, true, &[])).collect()
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn inspect_recipe_file(path: String) -> Result<Value, String> {
+    blocking(move || {
+        let metadata = fs::metadata(&path).map_err(|e| format!("cannot open the recipe: {e}"))?;
+        if metadata.len() > 64 * 1024 {
+            return Err("recipe is larger than 64 KiB".to_string());
+        }
+        let text = fs::read_to_string(&path).map_err(|e| format!("cannot read the recipe: {e}"))?;
+        let report = recipes::inspect(&text, false, &load_trusted_recipe_keys()?);
+        serde_json::to_value(report).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+fn recipe_trusted_keys() -> Result<Vec<recipes::TrustedKey>, String> {
+    load_trusted_recipe_keys()
+}
+
+/// Trusting a key lets recipes signed by it run. The person must type
+/// "TRUST <key id>" so it is never a single click.
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+fn trust_recipe_key(public_key_hex: String, label: String, confirmation: String) -> Result<recipes::TrustedKey, String> {
+    let verifying = recipes::parse_public_key(&public_key_hex)?;
+    let id = recipes::key_id(verifying.as_bytes());
+    if confirmation.trim() != format!("TRUST {id}") {
+        return Err(format!("type TRUST {id} to trust this key"));
+    }
+    let label = label.trim();
+    if label.is_empty() || label.len() > 80 || label.chars().any(|c| c.is_control()) {
+        return Err("give the key a short name (at most 80 characters)".to_string());
+    }
+    let mut keys = load_trusted_recipe_keys()?;
+    if keys.iter().any(|k| k.key_id == id) {
+        return Err(format!("key {id} is already trusted"));
+    }
+    let key = recipes::TrustedKey {
+        key_id: id,
+        public_key_hex: verifying.as_bytes().iter().map(|b| format!("{b:02x}")).collect(),
+        label: label.to_string(),
+        added_at_unix: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+    };
+    keys.push(key.clone());
+    save_trusted_recipe_keys(&keys)?;
+    Ok(key)
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+fn remove_recipe_key(key_id: String) -> Result<(), String> {
+    let mut keys = load_trusted_recipe_keys()?;
+    let before = keys.len();
+    keys.retain(|k| k.key_id != key_id);
+    if keys.len() == before {
+        return Err("no such trusted key".to_string());
+    }
+    save_trusted_recipe_keys(&keys)
+}
+
+/// Store what a recipe run did, bound to the exact recipe (canonical SHA-256).
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+fn record_recipe_run(recipe_sha256: String, recipe_id: String, version: String, outcome: String, results: Value) -> Result<String, String> {
+    if recipe_sha256.len() != 64 || !recipe_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("recipe hash must be a SHA-256".to_string());
+    }
+    if !matches!(outcome.as_str(), "completed" | "failed" | "stopped") {
+        return Err("outcome must be completed, failed or stopped".to_string());
+    }
+    let safe_id: String = recipe_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '.').take(64).collect();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let receipt = serde_json::json!({
+        "schema": "arcwyre-drive.recipe-run.v1",
+        "recipe_id": safe_id,
+        "recipe_version": version,
+        "recipe_sha256": recipe_sha256.to_ascii_lowercase(),
+        "finished_at_unix": now,
+        "outcome": outcome,
+        "steps": results,
+        "drive_written": false,
+    });
+    let dir = recipe_dir()?.join("runs");
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create the runs folder: {e}"))?;
+    let path = dir.join(format!("{safe_id}-{now}.json"));
+    fs::write(&path, serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())?).map_err(|e| format!("cannot save the run receipt: {e}"))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
 // ARCWYRE Drive image library (download, cache, verify). Not in store-safe builds.
 #[cfg(not(feature = "store-safe"))]
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
@@ -3176,6 +3301,12 @@ command_set! { FULL_COMMANDS, full_handler;
     capture_drive_image,
     expand_capture_image,
     list_drive_partitions,
+    recipe_catalog,
+    inspect_recipe_file,
+    recipe_trusted_keys,
+    trust_recipe_key,
+    remove_recipe_key,
+    record_recipe_run,
     library_build_multiboot_image,
     run_host_diagnostics,
     export_host_diagnostics,

@@ -1,0 +1,211 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/tauri";
+import { open } from "@tauri-apps/api/dialog";
+import type { CommandManifest } from "./featureGates";
+
+interface StepPlan { index: number; action: string; command: string; capability: string; summary: string; params: Record<string, unknown> }
+interface RecipeInput { name: string; kind: "library_item" | "folder" | "int" | "bool" | "string"; label?: string }
+interface RecipeReport {
+  valid: boolean;
+  runnable: boolean;
+  trust: "built_in" | "signed" | "untrusted" | "unsigned";
+  signer_key_id: string | null;
+  id: string | null;
+  version: string | null;
+  title: string | null;
+  description: string | null;
+  capabilities: string[];
+  inputs: RecipeInput[];
+  steps: StepPlan[];
+  recipe_sha256: string | null;
+  errors: string[];
+  warnings: string[];
+}
+interface TrustedKey { key_id: string; public_key_hex: string; label: string; added_at_unix: number }
+interface LibraryItem { id: string; file_name: string; status: string; catalog_entry_name?: string | null }
+interface StepResult { index: number; action: string; status: "ok" | "failed"; detail: string; result?: unknown }
+
+const TRUST_LABEL: Record<RecipeReport["trust"], string> = {
+  built_in: "Built into ARCWYRE Drive",
+  signed: "Signed by a key you trust",
+  untrusted: "Signed by a key you have not trusted: preview only",
+  unsigned: "Unsigned: preview only",
+};
+const CAPABILITY_LABEL: Record<string, string> = {
+  read: "reads this computer and files",
+  network: "downloads from the internet",
+  build_image: "builds image files",
+  propose_write: "opens an image in Media Builder (you still authorize any write)",
+};
+
+function resolve(value: unknown, inputs: Record<string, string>, results: StepResult[]): unknown {
+  if (Array.isArray(value)) return value.map((v) => resolve(v, inputs, results));
+  if (typeof value !== "string") return value;
+  const m = value.match(/^\$\{(inputs|steps)\.([a-z_0-9]+)(?:\.([a-z_0-9]+))?\}$/);
+  if (!m) return value;
+  if (m[1] === "inputs") return inputs[m[2]];
+  const step = results[Number(m[2])];
+  const field = m[3];
+  const data = step?.result as Record<string, unknown> | undefined;
+  const found = field && data ? (data[field] ?? (data.receipt as Record<string, unknown> | undefined)?.[field]) : undefined;
+  if (found === undefined) throw new Error(`step ${m[2]} did not produce '${field}'`);
+  return found;
+}
+
+export default function RecipesDesk({ manifest, onProposeImage }: { manifest: CommandManifest; onProposeImage: (path: string, note: string) => void }) {
+  const [catalog, setCatalog] = useState<RecipeReport[]>([]);
+  const [selected, setSelected] = useState<RecipeReport | null>(null);
+  const [inputs, setInputs] = useState<Record<string, string>>({});
+  const [library, setLibrary] = useState<LibraryItem[]>([]);
+  const [results, setResults] = useState<StepResult[]>([]);
+  const [keys, setKeys] = useState<TrustedKey[]>([]);
+  const [newKey, setNewKey] = useState({ hex: "", label: "", confirmation: "" });
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("Recipes chain ARCWYRE Drive actions you already trust. They never write a drive: at most they open an image in Media Builder for you to authorize.");
+
+  const refreshKeys = () => invoke<TrustedKey[]>("recipe_trusted_keys").then(setKeys).catch((e) => setMessage(String(e)));
+  useEffect(() => {
+    invoke<RecipeReport[]>("recipe_catalog").then(setCatalog).catch((e) => setMessage(String(e)));
+    refreshKeys();
+    if (manifest.has("library_list")) invoke<{ items: LibraryItem[] }>("library_list").then((l) => setLibrary(l.items.filter((i) => i.status === "verified"))).catch(() => undefined);
+  }, []);
+
+  function choose(report: RecipeReport) {
+    setSelected(report);
+    setResults([]);
+    setInputs({});
+  }
+
+  async function openFile() {
+    try {
+      const path = await open({ multiple: false, title: "Open a recipe", filters: [{ name: "ARCWYRE Drive recipe", extensions: ["json"] }] });
+      if (typeof path !== "string") return;
+      choose(await invoke<RecipeReport>("inspect_recipe_file", { path }));
+    } catch (e) {
+      setMessage(String(e));
+    }
+  }
+
+  const missingCommands = selected ? selected.steps.filter((s) => s.command && !manifest.has(s.command)).map((s) => s.action) : [];
+  const missingInputs = selected ? selected.inputs.filter((i) => !(inputs[i.name] ?? "").trim()).map((i) => i.label ?? i.name) : [];
+
+  async function runStep(step: StepPlan, done: StepResult[]): Promise<unknown> {
+    const p = Object.fromEntries(Object.entries(step.params).map(([k, v]) => [k, resolve(v, inputs, done)])) as Record<string, any>;
+    const num = (v: unknown) => Number(v);
+    switch (step.action) {
+      case "diagnostics.run": return invoke("run_host_diagnostics", { elevated: false, includeSerials: p.include_serials === true || p.include_serials === "true" });
+      case "library.list": return invoke("library_list");
+      case "library.verify": return invoke("library_verify", { itemId: p.item_id, sha256: null, manifestPath: null, board: null });
+      case "library.download": {
+        await invoke("library_start_download", { catalogEntryId: p.catalog_entry_id, url: p.url, manifestUrl: p.manifest_url ?? null, sha256: p.sha256 ?? null, board: p.board ?? null });
+        for (;;) {
+          await new Promise((r) => setTimeout(r, 1500));
+          const status = await invoke<{ active: boolean; error?: string | null }>("library_download_status");
+          if (!status.active) {
+            if (status.error) throw new Error(status.error);
+            return status;
+          }
+        }
+      }
+      case "image.persistent": return invoke("library_build_persistent_image", { itemId: p.item_id, sizeMb: num(p.size_mb) });
+      case "image.multiboot": {
+        const items = (p.items as string[]).map((id) => [id, library.find((i) => i.id === id)?.catalog_entry_name ?? library.find((i) => i.id === id)?.file_name ?? id]);
+        return invoke("library_build_multiboot_image", { items });
+      }
+      case "firmware.samsung": return invoke("inspect_samsung_firmware", { paths: [p.folder], verifyMd5: p.verify_md5 === true });
+      case "firmware.fastboot": return invoke("inspect_fastboot_factory", { folder: p.folder, computeHashes: p.compute_hashes === true });
+      case "media.propose_write": {
+        const path = String(p.image_from_step);
+        onProposeImage(path, `Recipe "${selected?.title}" prepared ${path}. Scan media targets, pick the drive and authorize the write yourself.`);
+        return { proposed_image: path };
+      }
+      default: throw new Error(`unknown action ${step.action}`);
+    }
+  }
+
+  async function run() {
+    if (!selected?.runnable || !selected.recipe_sha256) return;
+    setBusy(true);
+    const done: StepResult[] = [];
+    setResults([]);
+    let outcome: "completed" | "failed" = "completed";
+    for (const step of selected.steps) {
+      setMessage(`Step ${step.index + 1} of ${selected.steps.length}: ${step.summary}…`);
+      try {
+        const result = await runStep(step, done);
+        done.push({ index: step.index, action: step.action, status: "ok", detail: "done", result });
+      } catch (e) {
+        done.push({ index: step.index, action: step.action, status: "failed", detail: String(e) });
+        outcome = "failed";
+      }
+      setResults([...done]);
+      if (outcome === "failed") break;
+    }
+    try {
+      const receipt = await invoke<string>("record_recipe_run", {
+        recipeSha256: selected.recipe_sha256, recipeId: selected.id ?? "recipe", version: selected.version ?? "0.0.0", outcome,
+        results: done.map(({ index, action, status, detail }) => ({ index, action, status, detail })),
+      });
+      setMessage(`${outcome === "completed" ? "Recipe finished" : "Recipe stopped at a failed step"}. Run receipt: ${receipt}`);
+    } catch (e) {
+      setMessage(`Recipe ${outcome}; the run receipt could not be saved: ${String(e)}`);
+    }
+    setBusy(false);
+  }
+
+  async function trustKey() {
+    try {
+      await invoke("trust_recipe_key", { publicKeyHex: newKey.hex, label: newKey.label, confirmation: newKey.confirmation });
+      setNewKey({ hex: "", label: "", confirmation: "" });
+      setMessage("Key trusted. Recipes it signs can now run; reopen the recipe file to re-check it.");
+      refreshKeys();
+    } catch (e) {
+      setMessage(String(e));
+    }
+  }
+
+  return <div className="content-grid">
+    <section className="details panel">
+      <div className="panel-heading"><div><p className="eyebrow">RECIPES</p><h3>Guided recipes</h3></div></div>
+      <div className="detail-body">
+        <p>{message}</p>
+        {catalog.map((r) => <button key={r.id ?? r.title} className={`suite-secondary ${selected?.id === r.id ? "active" : ""}`} disabled={busy} onClick={() => choose(r)}>{r.title}</button>)}
+        <button className="suite-secondary" disabled={busy} onClick={openFile}>Open Recipe File…</button>
+        <p className="suite-muted">Recipe packs are data only. ARCWYRE Drive does not run third-party code.</p>
+      </div>
+    </section>
+
+    {selected && <section className="details panel">
+      <div className="panel-heading"><div><p className="eyebrow">{selected.id} · v{selected.version}</p><h3>{selected.title}</h3></div></div>
+      <div className="detail-body">
+        <div className={selected.runnable ? "recommendation" : "warning-box"}><strong>{TRUST_LABEL[selected.trust]}{selected.signer_key_id ? ` (key ${selected.signer_key_id})` : ""}</strong>{selected.description && <p>{selected.description}</p>}</div>
+        {selected.errors.map((e) => <div className="warning-box" key={e}><strong>Refused</strong><p>{e}</p></div>)}
+        {selected.warnings.map((w) => <p className="suite-muted" key={w}>⚠ {w}</p>)}
+        <p><strong>This recipe:</strong> {selected.capabilities.map((c) => CAPABILITY_LABEL[c] ?? c).join("; ")}</p>
+        <ol>{selected.steps.map((s) => <li key={s.index}>{s.summary}{s.command && !manifest.has(s.command) ? " (not in this edition)" : ""}{results[s.index] ? ` · ${results[s.index].status === "ok" ? "done" : `failed: ${results[s.index].detail}`}` : ""}</li>)}</ol>
+        {selected.inputs.map((input) => <label className="path-field" key={input.name}><span>{input.label ?? input.name}</span>
+          {input.kind === "library_item"
+            ? <select value={inputs[input.name] ?? ""} onChange={(e) => setInputs({ ...inputs, [input.name]: e.target.value })}><option value="">Choose a verified image…</option>{library.map((i) => <option key={i.id} value={i.id}>{i.catalog_entry_name ?? i.file_name}</option>)}</select>
+            : input.kind === "folder"
+              ? <span><input value={inputs[input.name] ?? ""} onChange={(e) => setInputs({ ...inputs, [input.name]: e.target.value })} /><button className="suite-secondary" onClick={async () => { const f = await open({ directory: true, multiple: false }); if (typeof f === "string") setInputs({ ...inputs, [input.name]: f }); }}>Choose…</button></span>
+              : <input value={inputs[input.name] ?? ""} inputMode={input.kind === "int" ? "numeric" : undefined} onChange={(e) => setInputs({ ...inputs, [input.name]: e.target.value })} />}
+        </label>)}
+        {missingCommands.length > 0 && <p className="suite-muted">Not available in this edition: {missingCommands.join(", ")}.</p>}
+        <button className="suite-secondary" disabled={busy || !selected.runnable || missingCommands.length > 0 || missingInputs.length > 0} onClick={run}>Run Recipe</button>
+        {!selected.runnable && selected.valid && <p className="suite-muted">To run a signed recipe, trust its author's public key below.</p>}
+      </div>
+    </section>}
+
+    <section className="details panel">
+      <div className="panel-heading"><div><p className="eyebrow">TRUSTED AUTHORS</p><h3>Recipe signing keys</h3></div></div>
+      <div className="detail-body">
+        {keys.length === 0 ? <p className="suite-muted">No keys trusted. Only built-in recipes can run.</p> : keys.map((k) => <div className="recommendation" key={k.key_id}><strong>{k.label} · {k.key_id}</strong><button className="suite-secondary" disabled={busy} onClick={() => invoke("remove_recipe_key", { keyId: k.key_id }).then(refreshKeys).catch((e) => setMessage(String(e)))}>Remove</button></div>)}
+        <label className="path-field"><span>Author's public key (64 hex characters)</span><input value={newKey.hex} onChange={(e) => setNewKey({ ...newKey, hex: e.target.value.trim() })} /></label>
+        <label className="path-field"><span>Name for this author</span><input value={newKey.label} onChange={(e) => setNewKey({ ...newKey, label: e.target.value })} /></label>
+        <label className="path-field"><span>Type TRUST followed by the key id to confirm</span><input value={newKey.confirmation} onChange={(e) => setNewKey({ ...newKey, confirmation: e.target.value })} /></label>
+        <button className="suite-secondary" disabled={busy || newKey.hex.length !== 64} onClick={trustKey}>Trust This Key</button>
+        <p className="suite-muted">Only trust keys you received from the author directly. A trusted key lets that author's recipes download images and build image files on this computer.</p>
+      </div>
+    </section>
+  </div>;
+}
