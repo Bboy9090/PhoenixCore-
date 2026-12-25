@@ -2735,9 +2735,10 @@ fn capture_drive_image_blocking(target_drive: &str, verify_source: bool) -> Resu
         // Windows: like the guarded writer, capture runs in this (administrator)
         // process and the helper refuses without administrator rights.
         // Linux/macOS: elevate the helper, then hand the image back to the user.
-        let value = if cfg!(windows) {
-            run_python_json(&directory.join("capture_disk_image.py"), &args, &[])?
-        } else {
+        #[cfg(windows)]
+        let value = run_python_json(&directory.join("capture_disk_image.py"), &args, &[])?;
+        #[cfg(not(windows))]
+        let value = {
             let id_of = |flag: &str| -> String {
                 Command::new("id").arg(flag).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
             };
