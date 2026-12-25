@@ -258,7 +258,7 @@ def open_source(path: str, allow_file: bool) -> DriveReader:
         reader = DriveReader(fd, size)
     elif sys.platform == "darwin":
         if not MAC_DEV.match(path):
-            raise CaptureError("source must be a disk or partition such as /dev/disk4 or /dev/disk4s1")
+            raise CaptureError("source must be a drive or partition such as /dev/disk4 or /dev/disk4s1")
         import fcntl
 
         mounted = mac_mounted_on_source(path, subprocess.run(["mount"], capture_output=True, text=True).stdout, _mac_info)
