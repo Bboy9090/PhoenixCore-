@@ -6,6 +6,7 @@ mod boot_workspace;
 mod companion_bridge;
 #[cfg(not(feature = "store-safe"))]
 mod diagnostics;
+mod firmware_bundles;
 mod data_preservation;
 mod data_preservation_proof;
 mod intel_mac_restore_gate;
@@ -2607,6 +2608,24 @@ fn verify_os_image(
     result
 }
 
+/// Read-only phone firmware inspection (Samsung Odin sets, Fastboot factory images).
+#[tauri::command]
+async fn inspect_samsung_firmware(paths: Vec<String>, verify_md5: bool) -> Result<firmware_bundles::SamsungBundleReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let files = firmware_bundles::expand_paths(&paths)?;
+        Ok(firmware_bundles::inspect_samsung_bundle(&files, verify_md5))
+    })
+    .await
+    .map_err(|e| format!("background task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn inspect_fastboot_factory(folder: String, compute_hashes: bool) -> Result<firmware_bundles::FastbootFactoryReport, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(firmware_bundles::inspect_fastboot_factory(std::path::Path::new(&folder), compute_hashes)))
+        .await
+        .map_err(|e| format!("background task failed: {e}"))?
+}
+
 // ARCWYRE Drive image library (download, cache, verify). Not in store-safe builds.
 #[cfg(not(feature = "store-safe"))]
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
@@ -3006,6 +3025,8 @@ fn main() {
 
     #[cfg(feature = "store-safe")]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        inspect_samsung_firmware,
+        inspect_fastboot_factory,
         distribution_profile,
         inspect_image_artifact,
         load_os_image_catalog,
@@ -3025,6 +3046,8 @@ fn main() {
 
     #[cfg(not(feature = "store-safe"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        inspect_samsung_firmware,
+        inspect_fastboot_factory,
         distribution_profile,
         inspect_image_artifact,
         load_os_image_catalog,
