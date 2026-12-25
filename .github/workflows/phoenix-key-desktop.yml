@@ -29,6 +29,8 @@ on:
       - "scripts/hardware/build_multiboot_image.py"
       - "scripts/hardware/collect_diagnostics.py"
       - "tests/test_collect_diagnostics.py"
+      - "scripts/hardware/build_macos_installer_image.py"
+      - "tests/test_macos_installer_image.py"
       - "tests/test_multiboot_image.py"
       - "tests/test_capture_disk_image.py"
       - "tests/test_linux_persistence.py"
@@ -84,6 +86,8 @@ jobs:
         run: python -m unittest tests.test_fat32_media_image -v
       - name: Diagnostics collector tests
         run: python -m unittest tests.test_collect_diagnostics -v
+      - name: macOS installer image builder tests (real hdiutil on macOS, stand-in installer)
+        run: python -m unittest tests.test_macos_installer_image -v
       - name: Drive capture tests (regular files)
         run: python -m unittest tests.test_capture_disk_image -v
       - name: Drive capture tests (disposable loop device only)
