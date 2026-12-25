@@ -160,6 +160,8 @@ const SACRIFICIAL_WRITER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/write_windows_sacrificial_drive.py");
 const OS_IMAGE_VERIFIER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/verify_os_image.py");
+const DISK_CAPTURE_SOURCE: &str =
+    include_str!("../../../../scripts/hardware/capture_disk_image.py");
 const POSIX_WRITER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/write_posix_sacrificial_drive.py");
 const SMOKE_RECEIPT_ENV: &str = "PHOENIX_KEY_SMOKE_RECEIPT";
@@ -481,6 +483,8 @@ fn bridge_directory() -> Result<PathBuf, String> {
         POSIX_WRITER_SOURCE,
     )
     .map_err(|error| format!("cannot stage embedded Linux/macOS physical writer: {error}"))?;
+    fs::write(directory.join("capture_disk_image.py"), DISK_CAPTURE_SOURCE)
+        .map_err(|error| format!("cannot stage the drive capture helper: {error}"))?;
     fs::write(directory.join("verify_os_image.py"), OS_IMAGE_VERIFIER_SOURCE)
         .map_err(|error| format!("cannot stage embedded OS image verifier: {error}"))?;
     fs::write(
@@ -2667,6 +2671,63 @@ async fn library_build_persistent_image(item_id: String, size_mb: u64) -> Result
     blocking(move || image_library::build_persistent_image(&item_id, size_mb)).await
 }
 
+/// Read-only capture of a whole drive to an image in the library's captures
+/// folder (Linux/macOS, administrator rights). Writing an image back to a
+/// drive only ever happens through prepare/execute_media_write.
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn capture_drive_image(target_drive: String, verify_source: bool) -> Result<Value, String> {
+    blocking(move || capture_drive_image_blocking(&target_drive, verify_source)).await
+}
+
+#[cfg(all(not(feature = "store-safe"), windows))]
+fn capture_drive_image_blocking(_target_drive: &str, _verify_source: bool) -> Result<Value, String> {
+    Err("Drive capture is available on Linux and macOS; Windows capture is not implemented yet.".to_string())
+}
+
+#[cfg(all(not(feature = "store-safe"), not(windows)))]
+fn capture_drive_image_blocking(target_drive: &str, verify_source: bool) -> Result<Value, String> {
+    let resolution = resolve_target(target_drive)?;
+    let backend = write_backend_for(&resolution)?;
+    let directory = bridge_directory()?;
+    let result = (|| {
+        let evidence = capture_write_evidence(&directory, backend, &resolution.canonical_path, "capture-evidence.json")?;
+        let disk = evidence.get("disk").ok_or_else(|| "drive evidence is missing its disk record".to_string())?;
+        let target = disk.get("target").and_then(Value::as_str).ok_or_else(|| "drive evidence is missing the target".to_string())?.to_string();
+        let identity = disk
+            .get("identity_sha256")
+            .and_then(Value::as_str)
+            .filter(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| "drive evidence has no stable identity; capture refused".to_string())?
+            .to_ascii_lowercase();
+        let out_dir = image_library::library_root()?.join("captures");
+        fs::create_dir_all(&out_dir).map_err(|e| format!("cannot create the captures folder: {e}"))?;
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let name = Path::new(&target).file_name().and_then(|n| n.to_str()).unwrap_or("drive").to_string();
+        let output = out_dir.join(format!("capture-{name}-{secs}.img"));
+        let id_of = |flag: &str| -> String {
+            Command::new("id").arg(flag).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+        };
+        let owner = format!("{}:{}", id_of("-u"), id_of("-g"));
+        let output_text = output.to_string_lossy().to_string();
+        let mut args = vec!["--source", target.as_str(), "--output", output_text.as_str(), "--identity-sha256", identity.as_str()];
+        if owner.split(':').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())) {
+            args.push("--chown");
+            args.push(owner.as_str());
+        }
+        if verify_source {
+            args.push("--verify-source");
+        }
+        let value = run_python_json_elevated(&directory.join("capture_disk_image.py"), &args, &[])?;
+        if value.get("ok") != Some(&Value::Bool(true)) {
+            return Err(value.get("error").and_then(Value::as_str).unwrap_or("capture failed").to_string());
+        }
+        Ok(value["receipt"].clone())
+    })();
+    let _ = fs::remove_dir_all(&directory);
+    result
+}
+
 #[cfg(not(feature = "store-safe"))]
 #[tauri::command]
 async fn library_image_path(item_id: String) -> Result<String, String> {
@@ -2910,6 +2971,7 @@ fn main() {
         library_image_path,
         build_windows_media_image,
         library_build_persistent_image,
+        capture_drive_image,
         plan_os_studio_workflow,
         plan_bootitback_recovery,
         evaluate_installit_verification,
