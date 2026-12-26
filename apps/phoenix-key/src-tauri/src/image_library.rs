@@ -364,7 +364,8 @@ pub fn build_persistent_image(item_id: &str, size_mb: u64) -> Result<Value, Stri
 }
 
 /// GRUB multiboot image from several verified library ISOs. Needs
-/// grub-mkstandalone with x86_64-efi modules on the host (Linux).
+/// grub-mkstandalone with x86_64-efi modules on the host (Linux); ISOs of
+/// 4 GiB or more also need e2fsprogs for the second (ext4) partition.
 pub fn build_multiboot_image(items: &[(String, String)]) -> Result<Value, String> {
     if items.is_empty() || items.len() > 16 {
         return Err("choose between 1 and 16 verified images".to_string());
