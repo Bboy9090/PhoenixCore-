@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +25,7 @@ import build_multiboot_image as mb  # noqa: E402
 
 HAVE_XORRISO = shutil.which("xorriso") is not None
 HAVE_GRUB = shutil.which("grub-mkstandalone") is not None and Path("/usr/lib/grub/x86_64-efi").is_dir()
+HAVE_E2FS = all(shutil.which(t) for t in ("mkfs.ext4", "debugfs", "e2fsck"))
 
 LAYOUTS = {
     "ubuntu-24.04-test.iso": ("Ubuntu", ["casper/vmlinuz", "casper/initrd"]),
@@ -91,13 +93,32 @@ class PlanTests(unittest.TestCase):
             mb.build([(spaced, "x")], base / "a.img")
         with self.assertRaisesRegex(mb.MultibootError, "twice"):
             mb.build([(self.isos["fedora-test.iso"], "a"), (self.isos["fedora-test.iso"], "b")], base / "b.img")
-        big = base / "huge.iso"
-        with big.open("wb") as handle:
-            handle.truncate(fat.FAT32_MAX_FILE + 1)
-        with self.assertRaisesRegex(mb.MultibootError, "4 GiB"):
-            mb.build([(big, "x")], base / "c.img")
         with self.assertRaisesRegex(mb.MultibootError, "at least one"):
             mb.build([], base / "d.img")
+        with self.assertRaisesRegex(mb.MultibootError, "auto or ext4"):
+            mb.build([(self.isos["fedora-test.iso"], "a")], base / "e.img", iso_store="ntfs")
+
+    def test_ext4_store_needs_e2fsprogs_and_fails_before_copying(self):
+        base = Path(self.tmp.name)
+        real_which = shutil.which
+        with mock.patch.object(mb.shutil, "which", lambda name: None if name in ("mkfs.ext4", "debugfs", "e2fsck") else real_which(name)):
+            with self.assertRaisesRegex(mb.MultibootError, "e2fsprogs"):
+                mb.build([(self.isos["ubuntu-24.04-test.iso"], "u")], base / "f.img", iso_store="ext4")
+        self.assertFalse((base / "f.img").exists())
+
+    def test_menu_uses_iso_partition_uuid_for_ext4_entries(self):
+        arch = dict(mb.plan_entry(self.isos["archlinux-test.iso"], "archlinux-test.iso", "Arch"), store="ext4")
+        ubuntu = dict(mb.plan_entry(self.isos["ubuntu-24.04-test.iso"], "ubuntu-24.04-test.iso", "Ubuntu"), store="fat32")
+        fs_uuid = "0b9c8f1e-1111-4222-8333-944455556666"
+        menu = mb.render_menu([arch, ubuntu], "ABCD-1234", probe=False, iso_fs_uuid=fs_uuid)
+        self.assertIn(f"search --no-floppy --fs-uuid --set=isoroot {fs_uuid}", menu)
+        self.assertIn("loopback loop ($isoroot)/iso/archlinux-test.iso", menu)
+        self.assertIn(f"img_dev=/dev/disk/by-uuid/{fs_uuid}", menu)
+        self.assertIn("loopback loop ($root)/iso/ubuntu-24.04-test.iso", menu)
+        with self.assertRaisesRegex(mb.MultibootError, "UUID"):
+            mb.render_menu([arch], "ABCD-1234", probe=False, iso_fs_uuid="x; reboot")
+        plain = mb.render_menu([ubuntu], "ABCD-1234", probe=False)
+        self.assertNotIn("isoroot", plain)
 
 
 @unittest.skipUnless(HAVE_XORRISO and HAVE_GRUB, "xorriso and grub-efi-amd64-bin required")
@@ -119,6 +140,32 @@ class BuildTests(unittest.TestCase):
             self.assertIn("/boot/grub/arcwyre-multiboot.cfg", files)
             self.assertIn("/arcwyre-multiboot.json", files)
             self.assertEqual(receipt["bootability_claim"], "none")
+            self.assertIsNone(receipt["iso_partition"])
+            self.assertTrue(all(e["store"] == "fat32" for e in entries))
+
+    @unittest.skipUnless(HAVE_E2FS, "e2fsprogs required")
+    def test_ext4_iso_partition_holds_unchanged_isos(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            isos = make_isos(base)
+            names = ["ubuntu-24.04-test.iso", "archlinux-test.iso"]
+            out = base / "mb4.img"
+            receipt = mb.build([(isos[n], n) for n in names], out, iso_store="ext4")
+            part = receipt["iso_partition"]
+            self.assertEqual((part["filesystem"], part["label"], part["partition_number"]), ("ext4", "ARCWYREISO", 2))
+            self.assertTrue(part["readback_verified"])
+            self.assertEqual(receipt["image_sha256"], fat.sha256_file(out))
+            files = fat.read_fat32_files(out, fat.PART_START_LBA * 512)
+            self.assertFalse(any(p.startswith("/iso/") for p in files))  # all on ext4
+            spec = f"{out}?offset={part['start_bytes']}"
+            for name in names:
+                data = subprocess.run(["debugfs", "-R", f"cat /iso/{name}", spec], capture_output=True, check=True).stdout
+                self.assertEqual(data, isos[name].read_bytes())
+            subprocess.run(["e2fsck", "-f", "-n", spec], check=True, capture_output=True)
+            if shutil.which("sgdisk"):
+                check = subprocess.run(["sgdisk", "-v", str(out)], capture_output=True, text=True)
+                self.assertIn("No problems found", check.stdout)
+            self.assertEqual(receipt["manifest"]["iso_partition_uuid"], part["uuid"])
 
 
 def _ovmf_ready() -> bool:
@@ -143,6 +190,28 @@ class OvmfGrubProbeTest(unittest.TestCase):
             self.assertEqual(data["status"], "passed")
             found = set(re.findall(r"ARCWYRE_PROBE_OK ([A-Za-z0-9._-]+\.iso)", text))
             self.assertEqual(found, set(names))
+
+    @unittest.skipUnless(HAVE_E2FS, "e2fsprogs required")
+    def test_iso_of_4_gib_goes_to_ext4_and_grub_opens_it(self):
+        # The ISO is padded past FAT32's file limit as a sparse file, so the
+        # test needs little real disk. The small ISO stays on FAT32.
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            isos = make_isos(base)
+            big = base / "archlinux-big.iso"
+            shutil.copyfile(isos["archlinux-test.iso"], big)
+            with big.open("r+b") as handle:
+                handle.truncate(fat.FAT32_MAX_FILE + 1)
+            out = base / "probe-big.img"
+            receipt = mb.build([(big, "Arch"), (isos["ubuntu-24.04-test.iso"], "Ubuntu")], out, probe=True)
+            stores = {e["file_name"]: e["store"] for e in receipt["manifest"]["entries"]}
+            self.assertEqual(stores, {"archlinux-big.iso": "ext4", "ubuntu-24.04-test.iso": "fat32"})
+            receipt_path = base / "receipt-big.json"
+            subprocess.run([sys.executable, str(ROOT / "scripts" / "hardware" / "verify_qemu_ovmf_boot.py"), "--image", str(out), "--timeout", "180", "--output", str(receipt_path)], check=True, capture_output=True)
+            text = receipt_path.read_text()
+            self.assertEqual(json.loads(text)["status"], "passed")
+            found = set(re.findall(r"ARCWYRE_PROBE_OK ([A-Za-z0-9._-]+\.iso)", text))
+            self.assertEqual(found, {"archlinux-big.iso", "ubuntu-24.04-test.iso"})
 
 
 if __name__ == "__main__":

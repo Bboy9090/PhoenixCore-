@@ -37,7 +37,7 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
   const [persistent, setPersistent] = useState<Record<string, PersistenceReceipt>>({});
   const [filecopy, setFilecopy] = useState<Record<string, { image_path: string; image_size_bytes: number; files_copied: number; fat_label: string; warnings: string[] }>>({});
   const [multiSelect, setMultiSelect] = useState<Record<string, boolean>>({});
-  const [multiboot, setMultiboot] = useState<{ image_path: string; image_size_bytes: number; manifest: { entries: { title: string; flavor: string }[] }; secure_boot: string } | null>(null);
+  const [multiboot, setMultiboot] = useState<{ image_path: string; image_size_bytes: number; manifest: { entries: { title: string; flavor: string; store?: string }[] }; secure_boot: string } | null>(null);
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [partials, setPartials] = useState<{ url: string; downloaded_bytes: number; total_bytes: number | null }[]>([]);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
@@ -123,7 +123,7 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
     if (chosen.length === 0) return;
     setBusy(true);
     setMultiboot(null);
-    setMessage("Building a multiboot USB image: GRUB plus the selected ISOs, unchanged, on one FAT32 partition.");
+    setMessage("Building a multiboot USB image: GRUB plus the selected ISOs, unchanged, on a FAT32 partition (ISOs of 4 GiB or more go on a second ext4 partition).");
     try {
       const receipt = await invoke<NonNullable<typeof multiboot>>("library_build_multiboot_image", { items: chosen.map((item) => [item.id, item.catalog_entry_name ?? item.file_name]) });
       setMultiboot(receipt);
@@ -225,10 +225,10 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
       <div className="detail-body">
         {items.some((item) => item.status === "verified" && catalog.find((e) => e.id === item.catalog_entry_id)?.family === "linux") && <div className="recommendation">
           <strong>Multiboot USB</strong>
-          <p>Tick the Linux images below to put them on one USB with a boot menu. Each ISO must be under 4 GB. Secure Boot must be off on the PC.</p>
+          <p>Tick the Linux images below to put them on one USB with a boot menu. ISOs of 4 GB or more go on a second (ext4) partition, which needs a Linux computer to build. Secure Boot must be off on the PC.</p>
           <button className="suite-secondary" disabled={busy || !items.some((item) => multiSelect[item.id])} onClick={buildMultiboot}>Build Multiboot USB Image</button>
           {multiboot && <>
-            <p>{multiboot.manifest.entries.map((e) => `${e.title} (${e.flavor})`).join(" · ")} · {gb(multiboot.image_size_bytes)}</p>
+            <p>{multiboot.manifest.entries.map((e) => `${e.title} (${e.flavor}${e.store === "ext4" ? ", ext4 partition" : ""})`).join(" · ")} · {gb(multiboot.image_size_bytes)}</p>
             {onUseImage && <button className="suite-secondary" disabled={busy} onClick={() => onUseImage(multiboot.image_path)}>Write Multiboot Image With Media Builder</button>}
           </>}
         </div>}
