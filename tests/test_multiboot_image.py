@@ -26,6 +26,9 @@ import build_multiboot_image as mb  # noqa: E402
 HAVE_XORRISO = shutil.which("xorriso") is not None
 HAVE_GRUB = shutil.which("grub-mkstandalone") is not None and Path("/usr/lib/grub/x86_64-efi").is_dir()
 HAVE_GRUB_PC = shutil.which("grub-mkimage") is not None and Path("/usr/lib/grub/i386-pc/boot.img").is_file()
+HAVE_SIGNED = Path("/usr/lib/shim/shimx64.efi.signed").exists() and Path("/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed").is_file()
+OVMF_SB_CODE = Path("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd")
+OVMF_MS_VARS = Path("/usr/share/OVMF/OVMF_VARS_4M.ms.fd")
 HAVE_E2FS = all(shutil.which(t) for t in ("mkfs.ext4", "debugfs", "e2fsck"))
 
 LAYOUTS = {
@@ -290,6 +293,76 @@ class SeaBiosGrubProbeTest(unittest.TestCase):
                 uefi = receipt_path.read_text()
                 self.assertEqual(json.loads(uefi)["status"], "passed")
                 self.assertEqual(set(re.findall(r"ARCWYRE_PROBE_OK ([A-Za-z0-9._-]+\.iso)", uefi)), set(names))
+
+
+class SignatureCheckTests(unittest.TestCase):
+    def test_unsigned_and_non_pe_files_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            junk = Path(tmp) / "junk.efi"
+            junk.write_bytes(b"MZ" + b"\0" * 200)
+            self.assertFalse(mb.has_authenticode_signature(junk))
+            if HAVE_GRUB:
+                unsigned = Path(tmp) / "grub.efi"
+                mb.build_grub_efi(unsigned)
+                self.assertFalse(mb.has_authenticode_signature(unsigned))
+
+    @unittest.skipUnless(HAVE_SIGNED, "shim-signed and grub-efi-amd64-signed required")
+    def test_host_signed_binaries_have_signatures(self):
+        chain = mb.signed_chain()
+        self.assertTrue(mb.has_authenticode_signature(chain["shim"]))
+        self.assertTrue(mb.has_authenticode_signature(chain["grub"]))
+
+    def test_missing_signed_packages_are_refused_before_building(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            nowhere = (Path(tmp) / "none.efi",)
+            with mock.patch.object(mb, "SIGNED_SHIM", nowhere), mock.patch.object(mb, "SIGNED_GRUB", nowhere):
+                with self.assertRaisesRegex(mb.MultibootError, "shim-signed"):
+                    mb.signed_chain()
+
+
+def _secure_boot_boot(image: Path, timeout: int = 150) -> str:
+    """Boot a snapshot with OVMF Secure Boot firmware and Microsoft keys enrolled (copy of the vars file)."""
+    vars_copy = image.with_suffix(".vars.fd")
+    shutil.copyfile(OVMF_MS_VARS, vars_copy)
+    log = image.with_suffix(".sb.log")
+    try:
+        subprocess.run(["qemu-system-x86_64", "-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on",
+                        "-m", "1024", "-display", "none", "-no-reboot", "-nodefaults",
+                        "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_SB_CODE}", "-drive", f"if=pflash,format=raw,file={vars_copy}",
+                        "-drive", f"file={image},format=raw,snapshot=on,if=none,id=d0", "-device", "ide-hd,drive=d0,bus=ide.0",
+                        "-serial", f"file:{log}"], capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        pass  # a refused loader leaves the firmware waiting; the log tells
+    return log.read_text(errors="replace") if log.exists() else ""
+
+
+@unittest.skipUnless(HAVE_XORRISO and HAVE_GRUB and HAVE_SIGNED and HAVE_E2FS and OVMF_SB_CODE.is_file() and OVMF_MS_VARS.is_file() and shutil.which("qemu-system-x86_64"),
+                     "xorriso, GRUB, signed shim/GRUB, e2fsprogs, QEMU and OVMF Secure Boot firmware required")
+class SecureBootProbeTest(unittest.TestCase):
+    def test_signed_chain_boots_with_secure_boot_on_and_unsigned_grub_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            isos = make_isos(base)
+            names = ["ubuntu-24.04-test.iso", "archlinux-test.iso"]
+            signed = base / "signed.img"
+            receipt = mb.build([(isos[n], n) for n in names], signed, probe=True, iso_store="ext4", secure_boot=True)
+            chain = receipt["manifest"]["secure_boot_chain"]
+            files = fat.read_fat32_files(signed, fat.PART_START_LBA * 512)
+            self.assertEqual(files["/EFI/BOOT/BOOTX64.EFI"][1], chain["shim_sha256"])
+            self.assertEqual(files["/EFI/BOOT/grubx64.efi"][1], chain["grub_sha256"])
+            self.assertIn("/EFI/ubuntu/grub.cfg", files)
+            before = fat.sha256_file(signed)
+            text = _secure_boot_boot(signed)
+            self.assertEqual(fat.sha256_file(signed), before)
+            self.assertIn(mb.PROBE_MARKER, text)
+            self.assertEqual(set(re.findall(r"ARCWYRE_PROBE_OK ([A-Za-z0-9._-]+\.iso)", text)), set(names))
+
+            # Control: the same firmware refuses the unsigned GRUB, so the pass above is Secure Boot, not luck.
+            unsigned = base / "unsigned.img"
+            mb.build([(isos["ubuntu-24.04-test.iso"], "u")], unsigned, probe=True)
+            refused = _secure_boot_boot(unsigned, timeout=60)
+            self.assertNotIn(mb.PROBE_MARKER, refused)
+            self.assertNotIn("ARCWYRE_PROBE_OK", refused)
 
 
 if __name__ == "__main__":

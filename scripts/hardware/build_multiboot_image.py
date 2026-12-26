@@ -24,7 +24,13 @@ mode: GRUB's i386-pc boot code goes in the MBR boot area (partition table
 kept) and its core image in a small GPT "BIOS boot" partition before the
 first data partition, laid out as grub-bios-setup would for a hard disk.
 Needs grub-pc-bin (i386-pc modules); both boot sectors are read back.
-GRUB built here is unsigned: PCs with Secure Boot enabled will refuse it.
+Without --secure-boot, GRUB built here is unsigned and PCs with Secure Boot
+enabled refuse it. With --secure-boot the UEFI loader is the distribution's
+Microsoft-signed shim (BOOTX64.EFI) starting its vendor-signed GRUB
+(grubx64.efi), both copied unchanged from the host's shim-signed and
+grub-efi-amd64-signed packages, which must carry Authenticode signatures.
+Only systems whose kernels that shim trusts (for Ubuntu's shim: Ubuntu)
+then start with Secure Boot on; the others still need it off.
 The image is written to a USB drive only by ARCWYRE Drive's guarded writer.
 """
 
@@ -58,6 +64,10 @@ MIB = 1024 * 1024
 LINUX_FS_GUID = uuid.UUID("0FC63DAF-8483-4772-8E79-3D69D8477DE4")
 ISO_FS_LABEL = "ARCWYREISO"
 ISO_FS_PLACEHOLDER = "@ISO_FS_ID@"
+SIGNED_SHIM = (Path("/usr/lib/shim/shimx64.efi.signed"), Path("/usr/lib/shim/shimx64.efi.signed.latest"))
+SIGNED_GRUB = (Path("/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed"),)
+SIGNED_MOK_MANAGER = (Path("/usr/lib/shim/mmx64.efi.signed"), Path("/usr/lib/shim/mmx64.efi"))
+STUB_CFG = "search --no-floppy --file --set=root /boot/grub/arcwyre-multiboot.cfg\nconfigfile ($root)/boot/grub/arcwyre-multiboot.cfg\n"
 BIOS_BOOT_GUID = uuid.UUID("21686148-6449-6E6F-744E-656564454649")
 GRUB_PC_DIR = Path("/usr/lib/grub/i386-pc")
 GRUB_PC_MODULES = "biosdisk part_gpt part_msdos fat ext2 iso9660 loopback linux normal configfile echo test search search_fs_file search_fs_uuid regexp all_video halt serial terminal"
@@ -185,7 +195,7 @@ def plan_entry(iso_path: Path, file_name: str, title: str) -> dict[str, Any]:
         iso.close()
 
 
-def render_menu(entries: list[dict[str, Any]], fat_serial: str, probe: bool, iso_fs_uuid: str | None = None) -> str:
+def render_menu(entries: list[dict[str, Any]], fat_serial: str, probe: bool, iso_fs_uuid: str | None = None, signed: bool = False) -> str:
     on_ext4 = [e for e in entries if e.get("store") == "ext4"]
     if on_ext4 and not (iso_fs_uuid and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", iso_fs_uuid)):
         raise MultibootError("internal error: ISO partition UUID missing or malformed")
@@ -196,15 +206,19 @@ def render_menu(entries: list[dict[str, Any]], fat_serial: str, probe: bool, iso
         "insmod part_gpt", "insmod fat", "insmod iso9660", "insmod loopback", "insmod linux",
         "search --no-floppy --file --set=root /arcwyre-multiboot.json",
     ]
+    if signed:
+        # Signed GRUB has its modules built in and refuses insmod under Secure Boot lockdown.
+        lines = [line for line in lines if not line.startswith("insmod ")]
+        lines.insert(1, "# Secure Boot: started by the signed shim; kernels must be signed with a key that shim trusts.")
     if on_ext4:
-        lines += ["insmod ext2", f"search --no-floppy --fs-uuid --set=isoroot {iso_fs_uuid}"]
+        lines += ([] if signed else ["insmod ext2"]) + [f"search --no-floppy --fs-uuid --set=isoroot {iso_fs_uuid}"]
     lines.append("")
 
     def device(e: dict[str, Any]) -> str:
         return "($isoroot)" if e.get("store") == "ext4" else "($root)"
 
     if probe:
-        lines[1] = "set timeout=0"
+        lines[lines.index("set timeout=10")] = "set timeout=0"
         # BIOS GRUB draws on the VGA screen only; copy it to the serial port for the test.
         lines += ['if [ "$grub_platform" = "pc" ]; then serial --unit=0 --speed=115200; terminal_output --append serial; fi', ""]
         lines += ['menuentry "ARCWYRE self-check" {']
@@ -233,6 +247,63 @@ def render_menu(entries: list[dict[str, Any]], fat_serial: str, probe: bool, iso
         ]
     lines += ['menuentry "Reboot" { reboot }', 'menuentry "Power off" { halt }', ""]
     return "\n".join(lines)
+
+
+# ─── Secure Boot: the distribution's signed shim + GRUB ─────────────────────
+
+def has_authenticode_signature(path: Path) -> bool:
+    """True if the PE32+ file has a non-empty certificate table (IMAGE_DIRECTORY_ENTRY_SECURITY)."""
+    data = path.read_bytes()
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        return False
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe : pe + 4] != b"PE\0\0":
+        return False
+    opt = pe + 24
+    if struct.unpack_from("<H", data, opt)[0] != 0x20B:  # PE32+ only (x86_64 UEFI)
+        return False
+    if struct.unpack_from("<I", data, opt + 108)[0] <= 4:  # NumberOfRvaAndSizes
+        return False
+    offset, size = struct.unpack_from("<II", data, opt + 112 + 4 * 8)
+    return size > 8 and offset + size <= len(data)
+
+
+def _first_file(candidates: tuple[Path, ...]) -> Path | None:
+    return next((c.resolve() for c in candidates if c.is_file()), None)
+
+
+def signed_chain() -> dict[str, Any]:
+    shim, grub = _first_file(SIGNED_SHIM), _first_file(SIGNED_GRUB)
+    if not shim or not grub:
+        raise MultibootError("Secure Boot media needs the signed shim and GRUB from the host (install shim-signed and grub-efi-amd64-signed)")
+    for path in (shim, grub):
+        if not has_authenticode_signature(path):
+            raise MultibootError(f"{path} carries no Authenticode signature; refusing to use it for Secure Boot media")
+    mok = _first_file(SIGNED_MOK_MANAGER)
+    versions = {}
+    if shutil.which("dpkg-query"):
+        query = subprocess.run(["dpkg-query", "-W", "-f=${Package} ${Version}\n", "shim-signed", "grub-efi-amd64-signed"], capture_output=True, text=True)
+        versions = dict(line.split(" ", 1) for line in query.stdout.splitlines() if " " in line)
+    return {"shim": shim, "grub": grub, "mok_manager": mok if mok and has_authenticode_signature(mok) else None, "package_versions": versions}
+
+
+def place_signed_chain(tree: Path, chain: dict[str, Any]) -> dict[str, Any]:
+    boot = tree / "EFI" / "BOOT"
+    shutil.copyfile(chain["shim"], boot / "BOOTX64.EFI")
+    shutil.copyfile(chain["grub"], boot / "grubx64.efi")
+    if chain["mok_manager"]:
+        shutil.copyfile(chain["mok_manager"], boot / "mmx64.efi")
+    # Signed GRUB reads grub.cfg from its built-in prefix (/EFI/ubuntu or /EFI/debian) or from its own folder.
+    for folder in (boot, tree / "EFI" / "ubuntu", tree / "EFI" / "debian"):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "grub.cfg").write_text(STUB_CFG, encoding="ascii")
+    return {
+        "shim_sha256": fat.sha256_file(boot / "BOOTX64.EFI"),
+        "grub_sha256": fat.sha256_file(boot / "grubx64.efi"),
+        "mok_manager_sha256": fat.sha256_file(boot / "mmx64.efi") if chain["mok_manager"] else None,
+        "package_versions": chain["package_versions"],
+        "source": "copied unchanged from the host's signed packages; corresponding source is published by the distribution",
+    }
 
 
 # ─── Legacy BIOS boot (GRUB i386-pc) ────────────────────────────────────────
@@ -441,7 +512,7 @@ def build_grub_efi(out: Path) -> str:
     return version
 
 
-def build(isos: list[tuple[Path, str]], output: Path, probe: bool = False, iso_store: str = "auto", legacy_bios: bool = False) -> dict[str, Any]:
+def build(isos: list[tuple[Path, str]], output: Path, probe: bool = False, iso_store: str = "auto", legacy_bios: bool = False, secure_boot: bool = False) -> dict[str, Any]:
     if not isos:
         raise MultibootError("choose at least one ISO")
     if iso_store not in ("auto", "ext4"):
@@ -468,6 +539,7 @@ def build(isos: list[tuple[Path, str]], output: Path, probe: bool = False, iso_s
     on_ext4 = [item for item in planned if item[1]["store"] == "ext4"]
     if on_ext4:
         e2fs_tools()  # fail before any copying
+    chain = signed_chain() if secure_boot else None  # fail before any copying
     if legacy_bios and not (shutil.which("grub-mkimage") and (GRUB_PC_DIR / "boot.img").is_file()):
         raise MultibootError("legacy BIOS boot needs grub-mkimage and the i386-pc modules (install grub-pc-bin)")
     iso_fs_uuid = str(uuid.uuid4()) if on_ext4 else None
@@ -481,7 +553,12 @@ def build(isos: list[tuple[Path, str]], output: Path, probe: bool = False, iso_s
         (tree / "boot" / "grub").mkdir(parents=True)
         (tree / "iso").mkdir()
         (ext4_root / "iso").mkdir(parents=True)
-        grub_version = build_grub_efi(tree / "EFI" / "BOOT" / "BOOTX64.EFI")
+        signed = None
+        if chain:
+            signed = place_signed_chain(tree, chain)
+            grub_version = "signed GRUB " + chain["package_versions"].get("grub-efi-amd64-signed", "(version unknown)")
+        else:
+            grub_version = build_grub_efi(tree / "EFI" / "BOOT" / "BOOTX64.EFI")
         bios_core = Path(tmp) / "core.img"
         bios_core_sha = build_grub_bios(bios_core) if legacy_bios else None
         entries = []
@@ -494,7 +571,7 @@ def build(isos: list[tuple[Path, str]], output: Path, probe: bool = False, iso_s
             entry["iso_sha256"] = fat.sha256_file(dest)
             entry["iso_size_bytes"] = dest.stat().st_size
             entries.append(entry)
-        menu = render_menu(entries, fat_serial, probe, iso_fs_uuid)
+        menu = render_menu(entries, fat_serial, probe, iso_fs_uuid, signed=bool(chain))
         (tree / "boot" / "grub" / "arcwyre-multiboot.cfg").write_text(menu, encoding="ascii")
         manifest = {
             "schema": SCHEMA + "-manifest",
@@ -504,6 +581,7 @@ def build(isos: list[tuple[Path, str]], output: Path, probe: bool = False, iso_s
             "fat_serial": fat_serial,
             "iso_partition_uuid": iso_fs_uuid,
             "legacy_bios": legacy_bios,
+            "secure_boot_chain": signed,
             "grub_bios_core_sha256": bios_core_sha,
             "entries": [{k: e[k] for k in ("title", "file_name", "flavor", "store", "kernel", "initrd", "kernel_params", "iso_sha256", "iso_size_bytes")} for e in entries],
         }
@@ -546,7 +624,8 @@ def build(isos: list[tuple[Path, str]], output: Path, probe: bool = False, iso_s
         "iso_partition": iso_partition,
         "legacy_bios_boot": bios_boot,
         "self_check_entry": probe,
-        "secure_boot": "unsigned GRUB: disable Secure Boot to start this media",
+        "secure_boot": ("signed shim and GRUB: Secure Boot can stay on for systems whose kernels this shim trusts (for Ubuntu's shim, Ubuntu); turn it off for the others"
+                        if chain else "unsigned GRUB: disable Secure Boot to start this media"),
         "bootability_claim": "none",
     }
     receipt["receipt_sha256"] = hashlib.sha256(json.dumps(receipt, sort_keys=True).encode()).hexdigest()
@@ -558,6 +637,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--iso", action="append", default=[], help="PATH or PATH=Menu title (repeat)")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--self-check", action="store_true", help="test only: default entry opens every ISO and powers off")
+    parser.add_argument("--secure-boot", action="store_true", help="use the host's signed shim + GRUB as the UEFI loader")
     parser.add_argument("--legacy-bios", action="store_true", help="also install GRUB for PCs booting in legacy BIOS mode")
     parser.add_argument("--iso-store", choices=("auto", "ext4"), default="auto",
                         help="auto: only ISOs of 4 GiB or more go on the ext4 partition; ext4: all ISOs do")
@@ -567,7 +647,7 @@ def main(argv: list[str] | None = None) -> int:
         path, _, title = item.partition("=")
         isos.append((Path(path), title or Path(path).stem))
     try:
-        receipt = build(isos, args.output, args.self_check, args.iso_store, args.legacy_bios)
+        receipt = build(isos, args.output, args.self_check, args.iso_store, args.legacy_bios, args.secure_boot)
     except (MultibootError, fat.BuildError, OSError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))
         return 2
