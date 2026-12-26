@@ -44,6 +44,9 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
   const [entryId, setEntryId] = useState("");
   const [url, setUrl] = useState("");
   const [manifestUrl, setManifestUrl] = useState("");
+  const [signatureUrl, setSignatureUrl] = useState("");
+  const [keys, setKeys] = useState<{ fingerprint: string; label: string; user_ids: string[] }[]>([]);
+  const [keyForm, setKeyForm] = useState({ path: "", label: "", confirm: "" });
   const [sha256, setSha256] = useState("");
   const [board, setBoard] = useState("");
   const [download, setDownload] = useState<DownloadStatus | null>(null);
@@ -65,6 +68,7 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
     if (!isDesktopRuntime()) return;
     refresh();
     invoke<{ entries: CatalogEntry[] }>("load_os_image_catalog").then((c) => setCatalog(c.entries)).catch(() => undefined);
+    invoke<{ keys: typeof keys }>("library_publisher_keys").then((k) => setKeys(k.keys)).catch(() => undefined);
   }, [refresh]);
 
   useEffect(() => {
@@ -91,7 +95,7 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
   async function start() {
     setBusy(true);
     try {
-      await invoke("library_start_download", { catalogEntryId: entryId, url, manifestUrl: manifestUrl || null, sha256: sha256 || null, board: board || null });
+      await invoke("library_start_download", { catalogEntryId: entryId, url, manifestUrl: manifestUrl || null, signatureUrl: signatureUrl || null, sha256: sha256 || null, board: board || null });
       setDownload({ active: true, url, progress: { state: "starting" } });
       setMessage("Downloading. You can keep working; the download resumes if it is interrupted and started again with the same URL.");
     } catch (error) {
@@ -184,6 +188,7 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
         <label className="path-field"><span>Direct download URL (https)</span><input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/image.iso" /></label>
         {mode === "official_publisher_manifest_or_user_supplied" && <>
           <label className="path-field"><span>Publisher checksum list URL (SHA256SUMS), optional</span><input value={manifestUrl} onChange={(e) => setManifestUrl(e.target.value)} placeholder="https://…/SHA256SUMS" /></label>
+          <label className="path-field"><span>Publisher signature of that list (SHA256SUMS.gpg / .sign), optional</span><input value={signatureUrl} onChange={(e) => setSignatureUrl(e.target.value)} placeholder="https://…/SHA256SUMS.gpg" /></label>
           <label className="path-field"><span>Or the published SHA-256, optional</span><input value={sha256} onChange={(e) => setSha256(e.target.value.trim().toLowerCase())} placeholder="64 hex characters" /></label>
         </>}
         {mode === "chromeos_recovery_manifest" && <label className="path-field"><span>Chromebook board name</span><input value={board} onChange={(e) => setBoard(e.target.value.trim().toLowerCase())} placeholder={entryId === "chromeos-flex" ? "reven" : "e.g. octopus"} /></label>}
@@ -193,6 +198,26 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
           <button className="suite-secondary" onClick={() => act("library_cancel_download", {}, "Download paused. Start it again with the same URL to resume.")} disabled={busy}>Pause / cancel</button>
         </> : <button className="scan-button" onClick={start} disabled={busy || !entryId || !url.trim().startsWith("https://")}>Download and verify</button>}
         {partials.length > 0 && !download?.active && <p className="suite-muted">Paused downloads: {partials.map((p) => `${gb(p.downloaded_bytes)} of ${gb(p.total_bytes)}`).join(" · ")}. Start the same URL again to resume.</p>}
+      </div>
+    </section>
+    <section className="details panel">
+      <div className="panel-heading"><div><p className="eyebrow">PUBLISHER KEYS</p><h3>Signed checksum lists</h3></div></div>
+      <div className="detail-body">
+        <p className="suite-muted">Publishers sign their checksum lists. Import a publisher's public key (from the publisher's own website) to check those signatures. No key is trusted until you add it.</p>
+        {keys.length === 0 ? <p className="suite-muted">No publisher keys trusted.</p> : keys.map((k) => <div className="recommendation" key={k.fingerprint}><strong>{k.label}</strong><p className="suite-muted" style={{ wordBreak: "break-all" }}>{k.fingerprint} · {k.user_ids.join(", ")}</p><button className="suite-secondary" disabled={busy} onClick={() => invoke("library_remove_publisher_key", { fingerprint: k.fingerprint }).then(() => invoke<{ keys: typeof keys }>("library_publisher_keys")).then((r) => setKeys(r.keys)).catch((e) => setMessage(String(e)))}>Remove</button></div>)}
+        <label className="path-field"><span>Public key file (.asc / .gpg)</span><input value={keyForm.path} onChange={(e) => setKeyForm({ ...keyForm, path: e.target.value })} /></label>
+        <label className="path-field"><span>Name (e.g. Ubuntu CD image signing)</span><input value={keyForm.label} onChange={(e) => setKeyForm({ ...keyForm, label: e.target.value })} /></label>
+        <label className="path-field"><span>Type TRUST and the key's fingerprint (shown after a first try)</span><input value={keyForm.confirm} onChange={(e) => setKeyForm({ ...keyForm, confirm: e.target.value })} /></label>
+        <button className="suite-secondary" disabled={busy || !keyForm.path.trim() || !keyForm.label.trim()} onClick={async () => {
+          try {
+            const result = await invoke<{ ok: boolean; detail?: string }>("library_trust_publisher_key", { keyPath: keyForm.path, label: keyForm.label, confirmation: keyForm.confirm });
+            if (result && result.ok === false) { setMessage(result.detail ?? "Key not trusted."); return; }
+            setKeyForm({ path: "", label: "", confirm: "" });
+            setKeys((await invoke<{ keys: typeof keys }>("library_publisher_keys")).keys);
+            setMessage("Publisher key trusted. Verify images again to check their signed checksum lists.");
+          } catch (e) { setMessage(String(e)); }
+        }}>Trust Publisher Key</button>
+        <p className="suite-muted">Compare the fingerprint with the one the publisher lists on its website before you trust it.</p>
       </div>
     </section>
     <section className="details panel">

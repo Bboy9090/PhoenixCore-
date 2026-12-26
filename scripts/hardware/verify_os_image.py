@@ -9,7 +9,9 @@ Modes (``checksum_verification_mode`` in catalog/os_image_catalog.json):
 * ``official_publisher_manifest_or_user_supplied`` — the image SHA-256 must match
   either an operator-supplied SHA-256 or exactly one entry for the image's file
   name in a publisher checksum manifest (GNU ``<hash>  <name>`` or BSD
-  ``SHA256 (<name>) = <hash>``). The manifest's own signature is NOT checked
+  ``SHA256 (<name>) = <hash>``). With a detached signature (or a clearsigned
+  manifest) and keys the person trusted, the manifest's publisher signature is
+  checked with gpgv (verify_manifest_signature.py); otherwise it is NOT checked
   here, and the receipt says so.
 * ``chromeos_recovery_manifest`` — the exact board's newest Stable-channel entry
   is selected from Google's recovery feed (Flex uses board ``reven``). A ``.zip``
@@ -97,7 +99,19 @@ def parse_manifest(text: str) -> list[tuple[str, str]]:
     return pairs
 
 
-def verify_publisher(image: Path, digests: dict[str, Any], sha256: str | None, manifest_text: str | None) -> dict[str, Any]:
+def check_manifest_signature(manifest_text: str, signature: bytes | None, trusted_keys: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    """None when there is nothing to check (no signature, not clearsigned)."""
+    clearsigned = "-----BEGIN PGP SIGNED MESSAGE-----" in manifest_text
+    if signature is None and not clearsigned:
+        return None
+    import verify_manifest_signature as vms
+
+    keys = trusted_keys or []
+    return vms.verify(manifest_text.encode("utf-8"), signature, [Path(k["key_path"]) for k in keys], {str(k["fingerprint"]) for k in keys})
+
+
+def verify_publisher(image: Path, digests: dict[str, Any], sha256: str | None, manifest_text: str | None,
+                     manifest_signature: bytes | None = None, trusted_keys: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     if bool(sha256) == bool(manifest_text):
         raise VerificationError("give exactly one of --sha256 or --manifest for this catalog entry")
     if sha256:
@@ -111,18 +125,27 @@ def verify_publisher(image: Path, digests: dict[str, Any], sha256: str | None, m
             "manifest_signature_verified": None,
             "trust_note": "Matches only the hash the operator supplied; its source is the operator's responsibility.",
         }
-    matches = {h for name, h in parse_manifest(manifest_text or "") if Path(name).name == image.name}
+    signature = check_manifest_signature(manifest_text or "", manifest_signature, trusted_keys)
+    if signature and signature["status"] == "bad-signature":
+        raise VerificationError("the checksum manifest was changed after the publisher signed it; do not use this image")
+    text = signature["signed_text"] if signature and signature["verified"] else (manifest_text or "")
+    matches = {h for name, h in parse_manifest(text) if Path(name).name == image.name}
     if not matches:
         raise VerificationError(f"manifest has no SHA-256 entry for {image.name!r}")
     if len(matches) > 1:
         raise VerificationError(f"manifest lists conflicting SHA-256 values for {image.name!r}")
     expected = matches.pop()
+    signed = bool(signature and signature["verified"])
     return {
-        "method": "publisher_manifest_sha256",
+        "method": "publisher_signed_manifest_sha256" if signed else "publisher_manifest_sha256",
         "expected_sha256": expected,
         "verified": digests["sha256"] == expected,
-        "manifest_signature_verified": False,
-        "trust_note": "The checksum manifest's own signature (e.g. GPG) was not verified by this tool.",
+        "manifest_signature_verified": signed,
+        "manifest_signature_status": signature["status"] if signature else "not-signed",
+        "manifest_signer_fingerprint": signature["signer_fingerprint"] if signature else None,
+        "trust_note": ("The checksum manifest's publisher signature was verified with a key you trusted (" + str(signature["signer_fingerprint"]) + ")."
+                       if signed else
+                       "The checksum manifest's own signature was not verified" + (f" ({signature['status']})." if signature else " (no signature was given).")),
     }
 
 
@@ -255,6 +278,8 @@ def verify(
     image: Path,
     sha256: str | None = None,
     manifest_text: str | None = None,
+    manifest_signature: bytes | None = None,
+    trusted_keys: list[dict[str, Any]] | None = None,
     board: str | None = None,
     feed_loader: Callable[[str], list[dict[str, Any]]] = fetch_feed,
     tool_runner: Callable[[list[str]], tuple[int, str]] = run_tool,
@@ -269,7 +294,7 @@ def verify(
     digests = {"size_bytes": None, "sha256": None, "sha1": None} if is_app_bundle else file_digests(image)
 
     if mode == "official_publisher_manifest_or_user_supplied":
-        result = verify_publisher(image, digests, sha256, manifest_text)
+        result = verify_publisher(image, digests, sha256, manifest_text, manifest_signature, trusted_keys)
     elif mode == "chromeos_recovery_manifest":
         feed_url = CHROMEOS_FEEDS.get(str(entry.get("id")))
         if not feed_url:
@@ -302,7 +327,7 @@ def verify(
         "image_size_bytes": digests["size_bytes"],
         "image_sha256": digests["sha256"],
         "container_warning": container_note,
-        "authenticity_claim": "checksum-match-only" if result["verified"] else "not-verified",
+        "authenticity_claim": ("publisher-signed-checksum" if result.get("manifest_signature_verified") else "checksum-match-only") if result["verified"] else "not-verified",
         "bootability_claim": "none",
         **result,
     }

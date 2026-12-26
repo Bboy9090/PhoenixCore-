@@ -97,7 +97,7 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
       case "library.list": return invoke("library_list");
       case "library.verify": return invoke("library_verify", { itemId: p.item_id, sha256: null, manifestPath: null, board: null });
       case "library.download": {
-        await invoke("library_start_download", { catalogEntryId: p.catalog_entry_id, url: p.url, manifestUrl: p.manifest_url ?? null, sha256: p.sha256 ?? null, board: p.board ?? null });
+        await invoke("library_start_download", { catalogEntryId: p.catalog_entry_id, url: p.url, manifestUrl: p.manifest_url ?? null, signatureUrl: p.signature_url ?? null, sha256: p.sha256 ?? null, board: p.board ?? null });
         for (;;) {
           await new Promise((r) => setTimeout(r, 1500));
           const status = await invoke<{ active: boolean; error?: string | null }>("library_download_status");

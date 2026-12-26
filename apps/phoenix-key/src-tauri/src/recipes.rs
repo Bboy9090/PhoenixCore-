@@ -48,7 +48,7 @@ pub const ACTIONS: &[Action] = &[
         name: "library.download",
         command: "library_start_download",
         capability: "network",
-        params: &[("catalog_entry_id", "string", true), ("url", "url", true), ("manifest_url", "url", false), ("sha256", "sha256", false), ("board", "string", false)],
+        params: &[("catalog_entry_id", "string", true), ("url", "url", true), ("manifest_url", "url", false), ("signature_url", "url", false), ("sha256", "sha256", false), ("board", "string", false)],
         summary: "Download an OS image from its publisher and verify it",
     },
     Action { name: "image.persistent", command: "library_build_persistent_image", capability: "build_image", params: &[("item_id", "item_id", true), ("size_mb", "int", true)], summary: "Build a Linux live USB image that keeps changes" },
