@@ -138,11 +138,13 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
     }
   }
 
+  const [filecopyBios, setFilecopyBios] = useState(false);
+
   async function buildFilecopy(item: LibraryItem) {
     setBusy(true);
     setMessage("Copying the ISO's files onto a new FAT32 USB image. The ISO stays unchanged.");
     try {
-      const receipt = await invoke<(typeof filecopy)[string]>("library_build_filecopy_image", { itemId: item.id });
+      const receipt = await invoke<(typeof filecopy)[string]>("library_build_filecopy_image", { itemId: item.id, legacyBios: filecopyBios });
       setFilecopy({ ...filecopy, [item.id]: receipt });
       setMessage(`File-copy image ready: ${receipt.files_copied} files, label ${receipt.fat_label}.${receipt.warnings.length ? " Read the warnings before using it." : ""}`);
     } catch (error) {
@@ -252,6 +254,7 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
           {item.status === "verified" && catalog.find((e) => e.id === item.catalog_entry_id)?.family === "linux" && <>
             <label className="path-field"><span>Persistence size (GB) for a live USB that keeps changes</span><input value={persistSize[item.id] ?? "4"} onChange={(e) => setPersistSize({ ...persistSize, [item.id]: e.target.value })} /></label>
             <button className="suite-secondary" disabled={busy} onClick={() => buildPersistent(item)}>Make Persistent USB Image</button>
+            <label className="acknowledgement"><input type="checkbox" checked={filecopyBios} onChange={(e) => setFilecopyBios(e.target.checked)} /><span>Copied-files USB also starts on older PCs in legacy BIOS mode (uses the ISO's own GRUB menu; needs grub-pc-bin on a Linux computer)</span></label>
             <button className="suite-secondary" disabled={busy} onClick={() => buildFilecopy(item)}>Make USB By Copying Files</button>
             {filecopy[item.id] && <div className={filecopy[item.id].warnings.length ? "warning-box" : "recommendation"}>
               <strong>File-copy image · {filecopy[item.id].files_copied} files · label {filecopy[item.id].fat_label} · {gb(filecopy[item.id].image_size_bytes)}</strong>

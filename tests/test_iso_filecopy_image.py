@@ -134,5 +134,73 @@ class OvmfFileCopyBootTest(unittest.TestCase):
             self.assertTrue(receipt["boot_verified"])
 
 
+HAVE_GRUB_PC = shutil.which("grub-mkimage") is not None and Path("/usr/lib/grub/i386-pc/boot.img").is_file()
+
+
+@unittest.skipUnless(shutil.which("xorriso") and HAVE_GRUB_PC, "xorriso and grub-pc-bin required")
+class LegacyBiosFileCopyTests(unittest.TestCase):
+    def _iso(self, base: Path, with_grub_cfg: bool) -> Path:
+        tree = base / "tree"
+        (tree / "EFI" / "BOOT").mkdir(parents=True)
+        (tree / "EFI" / "BOOT" / "BOOTX64.EFI").write_bytes(b"MZ" + os.urandom(4000))
+        (tree / "casper").mkdir()
+        (tree / "casper" / "vmlinuz").write_bytes(os.urandom(3000))
+        if with_grub_cfg:
+            (tree / "boot" / "grub").mkdir(parents=True)
+            # Stands in for a distribution's BIOS GRUB menu; prints to serial so the test can read it.
+            (tree / "boot" / "grub" / "grub.cfg").write_text(
+                "serial --unit=0 --speed=115200\nterminal_output --append serial\ninsmod part_gpt\ninsmod not_a_builtin_module\n"
+                'echo "ISO_GRUB_CFG_LOADED"\nif test -f /casper/vmlinuz; then echo "ISO_KERNEL_FOUND"; fi\n'
+                'echo "PHOENIX_KEY_UEFI_BOOT_OK"\nhalt\n')
+        iso = base / "live.iso"
+        make_iso(tree, iso, label="UBUNTU_TEST")
+        return iso
+
+    def test_iso_without_grub_config_is_refused_for_legacy_bios(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            iso = self._iso(base, with_grub_cfg=False)
+            with self.assertRaisesRegex(fc.FileCopyError, "no GRUB configuration"):
+                fc.build(iso, base / "x.img", legacy_bios=True)
+            self.assertFalse((base / "x.img").exists())
+            self.assertIsNone(fc.build(iso, base / "uefi.img")["legacy_bios_boot"])  # UEFI-only still fine
+
+    def test_bios_boot_code_marker_and_iso_config(self):
+        import struct
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            iso = self._iso(base, with_grub_cfg=True)
+            out = base / "bios.img"
+            receipt = fc.build(iso, out, legacy_bios=True)
+            bios = receipt["legacy_bios_boot"]
+            self.assertEqual(bios["iso_grub_config"], "/boot/grub/grub.cfg")
+            self.assertEqual(receipt["image_sha256"], fc.sha256_file(out))
+            files = fat.read_fat32_files(out, fat.PART_START_LBA * 512)
+            self.assertIn("/arcwyre-usb.id", files)
+            self.assertIn("/boot/grub/grub.cfg", files)
+            mbr = out.read_bytes()[:512]
+            self.assertEqual(struct.unpack_from("<Q", mbr, 0x5C)[0], bios["core_start_lba"])
+            self.assertEqual(mbr[446 + 4], 0xEE)
+            if shutil.which("sgdisk"):
+                self.assertIn("No problems found", subprocess.run(["sgdisk", "-v", str(out)], capture_output=True, text=True).stdout)
+
+    @unittest.skipUnless(shutil.which("qemu-system-x86_64"), "QEMU required")
+    def test_seabios_starts_grub_which_opens_the_iso_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            iso = self._iso(base, with_grub_cfg=True)
+            out = base / "bios.img"
+            fc.build(iso, out, legacy_bios=True)
+            before = fc.sha256_file(out)
+            log = base / "serial.log"
+            subprocess.run(["qemu-system-x86_64", "-m", "512", "-display", "none", "-no-reboot", "-nodefaults",
+                            "-drive", f"file={out},format=raw,snapshot=on", "-serial", f"file:{log}"], check=True, capture_output=True, timeout=120)
+            text = log.read_text(errors="replace")
+            self.assertEqual(fc.sha256_file(out), before)
+            for marker in ("ISO_GRUB_CFG_LOADED", "ISO_KERNEL_FOUND", "PHOENIX_KEY_UEFI_BOOT_OK"):
+                self.assertIn(marker, text)
+
+
 if __name__ == "__main__":
     unittest.main()

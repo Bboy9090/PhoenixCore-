@@ -12,6 +12,13 @@ hold them) and names FAT32 cannot store. Rock Ridge symbolic links are skipped
 and listed. Boot configurations that find their root filesystem by volume
 label (CDLABEL=, archisolabel=, ...) are reported: a FAT32 label is at most 11
 characters and usually cannot match, so such ISOs may not finish booting.
+With --legacy-bios the image also gets GRUB for PCs booting in legacy BIOS
+mode (boot code in the MBR, core in a GPT BIOS boot partition, as for
+multiboot media). That GRUB finds the USB by a marker file and opens the
+ISO's own GRUB configuration (/boot/grub/grub.cfg or /boot/grub2/grub.cfg);
+ISOs without one (syslinux-only) are refused for legacy BIOS. Its modules
+are built in and the ISO's own GRUB modules are never loaded (they may be
+another GRUB version).
 No bootability is claimed.
 """
 from __future__ import annotations
@@ -24,12 +31,14 @@ import shutil
 import struct
 import sys
 import tempfile
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_fat32_media_image as fat  # noqa: E402
+import build_multiboot_image as mb  # noqa: E402
 from build_multiboot_image import Iso, MultibootError  # noqa: E402
 
 SCHEMA = "arcwyre-drive.iso-filecopy-image.v1"
@@ -42,6 +51,8 @@ LABEL_PATTERNS = [
     re.compile(r"search\s+[^\n]*--label\s+['\"]?([^\s'\"]+)"),
 ]
 MAX_FILES = 200_000
+BIOS_GRUB_CONFIGS = ("boot/grub/grub.cfg", "boot/grub2/grub.cfg")
+MARKER_NAME = "arcwyre-usb.id"
 
 
 class FileCopyError(RuntimeError):
@@ -157,7 +168,17 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def build(iso_path: Path, output: Path, label: str | None = None) -> dict[str, Any]:
+def bios_stub(config: str) -> str:
+    # The prefix points at a folder that does not exist, so `insmod` in the ISO's
+    # configuration uses only the modules built into this core (or fails harmlessly).
+    return (f"search --no-floppy --file --set=root /{MARKER_NAME}\n"
+            "set prefix=($root)/arcwyre-builtin-modules-only\n"
+            f"configfile ($root)/{config}\n")
+
+
+def build(iso_path: Path, output: Path, label: str | None = None, legacy_bios: bool = False) -> dict[str, Any]:
+    if legacy_bios and not (shutil.which("grub-mkimage") and (mb.GRUB_PC_DIR / "boot.img").is_file()):
+        raise FileCopyError("legacy BIOS boot needs grub-mkimage and the i386-pc modules (install grub-pc-bin)")
     if output.exists():
         raise FileCopyError("output already exists; choose a new file name")
     if not iso_path.is_file():
@@ -171,10 +192,35 @@ def build(iso_path: Path, output: Path, label: str | None = None) -> dict[str, A
         if not loaders:
             raise FileCopyError("this ISO has no UEFI loader in its file tree (EFI/BOOT/BOOTX64.EFI); it cannot boot from a file-copied USB. Write it raw if it is a hybrid ISO, or use a CD")
         fat_label = re.sub(r"[^A-Z0-9_\-]", "", (label or tree["volume_label"] or "ARCWYRE").upper())[:11] or "ARCWYRE"
+        bios = None
+        if legacy_bios:
+            by_lower = {f.lower(): f for f in tree["files"]}
+            config = next((by_lower[c] for c in BIOS_GRUB_CONFIGS if c in by_lower), None)
+            if config is None:
+                raise FileCopyError("this ISO has no GRUB configuration (/boot/grub/grub.cfg or /boot/grub2/grub.cfg) for legacy BIOS boot; build it for UEFI only")
+            if any(f.lower() == MARKER_NAME for f in tree["files"]):
+                raise FileCopyError(f"the ISO already contains /{MARKER_NAME}")
+            marker = str(uuid.uuid4())
+            (staged / MARKER_NAME).write_text(marker + "\n", encoding="ascii")
+            core = Path(raw) / "core.img"
+            try:
+                core_sha = mb.build_grub_bios(core, bios_stub(config))
+            except MultibootError as error:
+                raise FileCopyError(str(error)) from error
+            bios = {"iso_grub_config": "/" + config, "marker_file": "/" + MARKER_NAME, "marker": marker, "grub_core_sha256": core_sha}
         try:
             image = fat.build_image(staged, output, label_text=fat_label)
         except fat.BuildError as error:
             raise FileCopyError(str(error)) from error
+        if bios is not None:
+            try:
+                fat_before = fat.read_fat32_files(output, fat.PART_START_LBA * 512)
+                bios.update(mb.install_bios_boot(output, core))
+                if fat.read_fat32_files(output, fat.PART_START_LBA * 512) != fat_before:
+                    raise FileCopyError("the FAT32 partition changed while adding BIOS boot code")
+            except BaseException:
+                output.unlink(missing_ok=True)
+                raise
     deps = label_dependencies(tree["configs"])
     mismatched = [d for d in deps if d["label"].replace("\\x20", " ").strip("'\"") != fat_label]
     receipt = {
@@ -194,6 +240,7 @@ def build(iso_path: Path, output: Path, label: str | None = None) -> dict[str, A
         "warnings": ([f"boot configuration looks for volume label '{d['label']}' ({d['config']}); the USB is labelled '{fat_label}', so the system may not find its files" for d in mismatched]
                      + ([f"{len(tree['skipped_symlinks'])} symbolic link(s) skipped: FAT32 cannot store links"] if tree["skipped_symlinks"] else [])),
         "fat32": {k: image.get(k) for k in ("volume_serial", "cluster_bytes") if k in image},
+        "legacy_bios_boot": bios,
         "bootability_claim": "none",
     }
     receipt["receipt_sha256"] = hashlib.sha256(json.dumps(receipt, sort_keys=True).encode()).hexdigest()
@@ -205,10 +252,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--iso", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--label", help="FAT32 volume label (defaults to the ISO's, cut to 11 characters)")
+    parser.add_argument("--legacy-bios", action="store_true", help="also install GRUB for PCs booting in legacy BIOS mode")
     args = parser.parse_args(argv)
     try:
-        receipt = build(args.iso, args.output, args.label)
-    except (FileCopyError, OSError, ValueError) as error:
+        receipt = build(args.iso, args.output, args.label, args.legacy_bios)
+    except (FileCopyError, MultibootError, OSError, ValueError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))
         return 2
     print(json.dumps({"ok": True, "receipt": receipt}))
