@@ -3169,8 +3169,8 @@ async fn library_build_filecopy_image(item_id: String) -> Result<Value, String> 
 
 #[cfg(not(feature = "store-safe"))]
 #[tauri::command]
-async fn library_build_multiboot_image(items: Vec<(String, String)>) -> Result<Value, String> {
-    blocking(move || image_library::build_multiboot_image(&items)).await
+async fn library_build_multiboot_image(items: Vec<(String, String)>, legacy_bios: Option<bool>) -> Result<Value, String> {
+    blocking(move || image_library::build_multiboot_image(&items, legacy_bios.unwrap_or(false))).await
 }
 
 #[cfg(not(feature = "store-safe"))]

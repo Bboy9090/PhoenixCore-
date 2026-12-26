@@ -25,6 +25,7 @@ import build_multiboot_image as mb  # noqa: E402
 
 HAVE_XORRISO = shutil.which("xorriso") is not None
 HAVE_GRUB = shutil.which("grub-mkstandalone") is not None and Path("/usr/lib/grub/x86_64-efi").is_dir()
+HAVE_GRUB_PC = shutil.which("grub-mkimage") is not None and Path("/usr/lib/grub/i386-pc/boot.img").is_file()
 HAVE_E2FS = all(shutil.which(t) for t in ("mkfs.ext4", "debugfs", "e2fsck"))
 
 LAYOUTS = {
@@ -168,6 +169,59 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(receipt["manifest"]["iso_partition_uuid"], part["uuid"])
 
 
+@unittest.skipUnless(HAVE_XORRISO and HAVE_GRUB and HAVE_GRUB_PC, "xorriso, grub-efi-amd64-bin and grub-pc-bin required")
+class LegacyBiosLayoutTests(unittest.TestCase):
+    def test_mbr_and_core_are_laid_out_like_grub_bios_setup(self):
+        import struct
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            isos = make_isos(base)
+            out = base / "bios.img"
+            receipt = mb.build([(isos["debian-live-test.iso"], "Debian")], out, legacy_bios=True)
+            info = receipt["legacy_bios_boot"]
+            self.assertTrue(receipt["manifest"]["legacy_bios"])
+            self.assertEqual(receipt["image_sha256"], fat.sha256_file(out))
+            data = out.read_bytes()
+            mbr = data[:512]
+            boot = Path("/usr/lib/grub/i386-pc/boot.img").read_bytes()
+            self.assertEqual(mbr[0x66:0x68], b"\x90\x90")
+            self.assertEqual(struct.unpack_from("<Q", mbr, 0x5C)[0], info["core_start_lba"])
+            # boot.img outside the patched fields, partition table untouched (protective 0xEE entry)
+            self.assertEqual(mbr[:0x5C], boot[:0x5C])
+            self.assertEqual(mbr[0x68:0x1B8], boot[0x68:0x1B8])
+            self.assertEqual(mbr[446 + 4], 0xEE)
+            self.assertEqual(mbr[510:], b"\x55\xaa")
+            core = data[34 * 512 : (34 + info["core_sectors"]) * 512]
+            start, length = struct.unpack_from("<QH", core, 512 - 12)
+            self.assertEqual((start, length), (35, info["core_sectors"] - 1))
+            # FAT32 files still intact and the GPT valid with a BIOS boot partition
+            files = fat.read_fat32_files(out, fat.PART_START_LBA * 512)
+            self.assertIn("/EFI/BOOT/BOOTX64.EFI", files)
+            if shutil.which("sgdisk"):
+                self.assertIn("No problems found", subprocess.run(["sgdisk", "-v", str(out)], capture_output=True, text=True).stdout)
+                listing = subprocess.run(["sgdisk", "-p", str(out)], capture_output=True, text=True).stdout
+                self.assertIn("EF02", listing)
+
+    def test_missing_grub_pc_is_refused_before_building(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            isos = make_isos(base)
+            with mock.patch.object(mb, "GRUB_PC_DIR", base / "nowhere"):
+                with self.assertRaisesRegex(mb.MultibootError, "grub-pc-bin"):
+                    mb.build([(isos["debian-live-test.iso"], "Debian")], base / "x.img", legacy_bios=True)
+            self.assertFalse((base / "x.img").exists())
+
+
+def _seabios_boot(image: Path, timeout: int = 120) -> str:
+    """Boot a snapshot of the image with QEMU's default BIOS (SeaBIOS); return serial output."""
+    log = image.with_suffix(".serial.log")
+    subprocess.run(["qemu-system-x86_64", "-m", "512", "-display", "none", "-no-reboot", "-nodefaults",
+                    "-drive", f"file={image},format=raw,snapshot=on", "-serial", f"file:{log}"],
+                   check=True, capture_output=True, timeout=timeout)
+    return log.read_text(errors="replace")
+
+
 def _ovmf_ready() -> bool:
     import verify_qemu_ovmf_boot as q
 
@@ -212,6 +266,30 @@ class OvmfGrubProbeTest(unittest.TestCase):
             self.assertEqual(json.loads(text)["status"], "passed")
             found = set(re.findall(r"ARCWYRE_PROBE_OK ([A-Za-z0-9._-]+\.iso)", text))
             self.assertEqual(found, {"archlinux-big.iso", "ubuntu-24.04-test.iso"})
+
+
+@unittest.skipUnless(HAVE_XORRISO and HAVE_GRUB and HAVE_GRUB_PC and HAVE_E2FS and shutil.which("qemu-system-x86_64"), "xorriso, GRUB (EFI and PC), e2fsprogs and QEMU required")
+class SeaBiosGrubProbeTest(unittest.TestCase):
+    def test_legacy_bios_grub_opens_isos_on_fat32_and_ext4(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            isos = make_isos(base)
+            out = base / "bios-probe.img"
+            names = ["ubuntu-24.04-test.iso", "fedora-test.iso"]
+            # One ISO forced onto ext4 is enough to prove BIOS GRUB reads the second partition.
+            receipt = mb.build([(isos[n], n) for n in names], out, probe=True, iso_store="ext4", legacy_bios=True)
+            before = fat.sha256_file(out)
+            text = _seabios_boot(out)
+            self.assertEqual(fat.sha256_file(out), before)  # snapshot: image never modified
+            self.assertIn(mb.PROBE_MARKER, text)
+            self.assertEqual(set(re.findall(r"ARCWYRE_PROBE_OK ([A-Za-z0-9._-]+\.iso)", text)), set(names))
+            self.assertTrue(all(e["store"] == "ext4" for e in receipt["manifest"]["entries"]))
+            if _ovmf_ready():  # the same image must still start under UEFI
+                receipt_path = base / "uefi.json"
+                subprocess.run([sys.executable, str(ROOT / "scripts" / "hardware" / "verify_qemu_ovmf_boot.py"), "--image", str(out), "--timeout", "120", "--output", str(receipt_path)], check=True, capture_output=True)
+                uefi = receipt_path.read_text()
+                self.assertEqual(json.loads(uefi)["status"], "passed")
+                self.assertEqual(set(re.findall(r"ARCWYRE_PROBE_OK ([A-Za-z0-9._-]+\.iso)", uefi)), set(names))
 
 
 if __name__ == "__main__":

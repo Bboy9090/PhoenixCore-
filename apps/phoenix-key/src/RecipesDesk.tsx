@@ -110,7 +110,7 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
       case "image.persistent": return invoke("library_build_persistent_image", { itemId: p.item_id, sizeMb: num(p.size_mb) });
       case "image.multiboot": {
         const items = (p.items as string[]).map((id) => [id, library.find((i) => i.id === id)?.catalog_entry_name ?? library.find((i) => i.id === id)?.file_name ?? id]);
-        return invoke("library_build_multiboot_image", { items });
+        return invoke("library_build_multiboot_image", { items, legacyBios: p.legacy_bios === true });
       }
       case "firmware.samsung": return invoke("inspect_samsung_firmware", { paths: [p.folder], verifyMd5: p.verify_md5 === true });
       case "firmware.fastboot": return invoke("inspect_fastboot_factory", { folder: p.folder, computeHashes: p.compute_hashes === true });

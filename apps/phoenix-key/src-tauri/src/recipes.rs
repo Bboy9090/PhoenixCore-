@@ -52,7 +52,7 @@ pub const ACTIONS: &[Action] = &[
         summary: "Download an OS image from its publisher and verify it",
     },
     Action { name: "image.persistent", command: "library_build_persistent_image", capability: "build_image", params: &[("item_id", "item_id", true), ("size_mb", "int", true)], summary: "Build a Linux live USB image that keeps changes" },
-    Action { name: "image.multiboot", command: "library_build_multiboot_image", capability: "build_image", params: &[("items", "item_list", true)], summary: "Build one USB image with several Linux ISOs" },
+    Action { name: "image.multiboot", command: "library_build_multiboot_image", capability: "build_image", params: &[("items", "item_list", true), ("legacy_bios", "bool", false)], summary: "Build one USB image with several Linux ISOs" },
     Action { name: "firmware.samsung", command: "inspect_samsung_firmware", capability: "read", params: &[("folder", "folder", true), ("verify_md5", "bool", false)], summary: "Check a Samsung firmware folder" },
     Action { name: "firmware.fastboot", command: "inspect_fastboot_factory", capability: "read", params: &[("folder", "folder", true), ("compute_hashes", "bool", false)], summary: "Check a Fastboot factory image folder" },
     Action { name: "drivers.inspect", command: "inspect_driver_folder", capability: "read", params: &[("folder", "folder", true)], summary: "Check a driver package: catalogs and Windows signatures" },
