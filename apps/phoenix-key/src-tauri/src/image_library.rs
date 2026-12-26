@@ -268,6 +268,9 @@ pub fn verified_image_path(item_id: &str) -> Result<String, String> {
 /// library's built-media folder. The image is written to a USB drive only by
 /// Media Builder's guarded writer, after its own scan and authorization.
 pub fn build_media_image(staging_directory: &str, prepared_manifest_json: &str, legacy_bios: bool) -> Result<Value, String> {
+    if legacy_bios {
+        require_linux_host("Legacy BIOS boot for Windows installation USB images")?;
+    }
     let staged = PathBuf::from(staging_directory.trim());
     if !staged.is_dir() {
         return Err("prepared media folder not found".to_string());
@@ -347,6 +350,7 @@ pub fn build_media_image(staging_directory: &str, prepared_manifest_json: &str, 
 /// Persistent copy of a verified hybrid Linux ISO from the library (casper or
 /// live-boot), written as a new image for Media Builder. Needs mkfs.ext4.
 pub fn build_persistent_image(item_id: &str, size_mb: u64) -> Result<Value, String> {
+    require_linux_host("Persistent Linux USB images")?;
     let iso = verified_image_path(item_id)?;
     let out_dir = library_root()?.join("built-media");
     fs::create_dir_all(&out_dir).map_err(|e| format!("cannot create built-media folder: {e}"))?;
@@ -387,6 +391,38 @@ pub fn build_persistent_image(item_id: &str, size_mb: u64) -> Result<Value, Stri
     result
 }
 
+/// Refuse an image builder that needs Linux-only tools on Mac and Windows.
+pub fn require_linux_host(what: &str) -> Result<(), String> {
+    if cfg!(target_os = "linux") {
+        Ok(())
+    } else {
+        Err(format!("{what} needs a Linux computer (GRUB and e2fsprogs tools); it is not available on this Mac or Windows PC"))
+    }
+}
+
+fn on_path(tool: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(tool).is_file()))
+        .unwrap_or(false)
+}
+
+/// Which Linux image tools this host has, so the UI can offer only the
+/// options that will work (Linux only).
+pub fn linux_media_tools() -> Value {
+    let grub_efi = on_path("grub-mkstandalone") && Path::new("/usr/lib/grub/x86_64-efi").is_dir();
+    let grub_pc = on_path("grub-mkimage") && Path::new("/usr/lib/grub/i386-pc/boot.img").is_file();
+    let e2fs = ["mkfs.ext4", "debugfs", "e2fsck"].iter().all(|t| on_path(t) || Path::new("/usr/sbin").join(t).is_file() || Path::new("/sbin").join(t).is_file());
+    let signed = (Path::new("/usr/lib/shim/shimx64.efi.signed").exists() || Path::new("/usr/lib/shim/shimx64.efi.signed.latest").is_file())
+        && Path::new("/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed").is_file();
+    json!({
+        "multiboot_uefi": grub_efi,
+        "legacy_bios": grub_pc,
+        "ext4": e2fs,
+        "secure_boot": signed,
+        "packages": {"multiboot_uefi": "grub-efi-amd64-bin", "legacy_bios": "grub-pc-bin", "ext4": "e2fsprogs", "secure_boot": "shim-signed grub-efi-amd64-signed"},
+    })
+}
+
 /// GRUB multiboot image from several verified library ISOs. Needs
 /// grub-mkstandalone with x86_64-efi modules on the host (Linux); ISOs of
 /// 4 GiB or more also need e2fsprogs for the second (ext4) partition, and
@@ -394,6 +430,7 @@ pub fn build_persistent_image(item_id: &str, size_mb: u64) -> Result<Value, Stri
 /// media copies the host's signed shim and GRUB (shim-signed,
 /// grub-efi-amd64-signed) unchanged.
 pub fn build_multiboot_image(items: &[(String, String)], legacy_bios: bool, secure_boot: bool) -> Result<Value, String> {
+    require_linux_host("Multiboot USB images")?;
     if items.is_empty() || items.len() > 16 {
         return Err("choose between 1 and 16 verified images".to_string());
     }
@@ -448,6 +485,9 @@ pub fn build_multiboot_image(items: &[(String, String)], legacy_bios: bool, secu
 /// the guarded writer. Nothing is written to a drive. `legacy_bios` adds
 /// GRUB for legacy BIOS PCs that opens the ISO's own GRUB menu (grub-pc-bin).
 pub fn build_filecopy_image(item_id: &str, legacy_bios: bool) -> Result<Value, String> {
+    if legacy_bios {
+        require_linux_host("Legacy BIOS boot for copied-files USB images")?;
+    }
     let iso = verified_image_path(item_id)?;
     let out_dir = library_root()?.join("built-media");
     fs::create_dir_all(&out_dir).map_err(|e| format!("cannot create built-media folder: {e}"))?;
