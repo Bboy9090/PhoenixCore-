@@ -76,6 +76,24 @@ def key_fingerprints(key_file: Path) -> dict[str, Any]:
     return {"fingerprint": primary, "subkeys": subkeys, "user_ids": uids}
 
 
+def cleartext_body(manifest: bytes) -> bytes:
+    """The signed text of a single OpenPGP cleartext-signed message (RFC 4880 section 7).
+
+    Everything outside the signed block is dropped; more than one signed block
+    is refused, so the text returned is exactly what one signature covers.
+    """
+    text = manifest.decode("utf-8", errors="strict").replace("\r\n", "\n")
+    if text.count("-----BEGIN PGP SIGNED MESSAGE-----") != 1 or text.count("-----BEGIN PGP SIGNATURE-----") != 1:
+        raise SignatureError("expected exactly one clearsigned block")
+    after = text.split("-----BEGIN PGP SIGNED MESSAGE-----\n", 1)[1]
+    headers, _, rest = after.partition("\n\n")
+    if any(not line.startswith("Hash:") for line in headers.splitlines() if line):
+        raise SignatureError("unexpected armor header in the clearsigned block")
+    body = rest.split("\n-----BEGIN PGP SIGNATURE-----", 1)[0]
+    lines = [line[2:] if line.startswith("- ") else line for line in body.split("\n")]
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
 def verify(manifest: bytes, signature: bytes | None, trusted_key_files: list[Path], trusted_fingerprints: set[str]) -> dict[str, Any]:
     """Return {'verified', 'signer_fingerprint', 'signed_text', ...}. signature=None means clearsigned."""
     gpg, gpgv = gpg_tool("gpg"), gpg_tool("gpgv")
@@ -99,16 +117,20 @@ def verify(manifest: bytes, signature: bytes | None, trusted_key_files: list[Pat
             raise SignatureError("could not build the trusted keyring")
         data = home / "manifest"
         data.write_bytes(manifest)
-        out = home / "signed.txt"
         if signature is None:
-            cmd = [gpgv, "--status-fd", "1", "--keyring", str(keyring), "--output", str(out), str(data)]
+            try:
+                body = cleartext_body(manifest)
+            except (SignatureError, UnicodeDecodeError) as error:
+                return {"verified": False, "status": "invalid", "signer_fingerprint": None, "signed_text": None, "note": f"clearsigned manifest is malformed: {error}"}
+            cmd = [gpgv, "--status-fd", "1", "--keyring", str(keyring), str(data)]
         else:
+            body = manifest
             sig = home / "manifest.sig"
             sig.write_bytes(signature)
             cmd = [gpgv, "--status-fd", "1", "--keyring", str(keyring), str(sig), str(data)]
         proc = _run(cmd, home)
         status = proc.stdout.decode(errors="replace").splitlines()
-        signed_text = (out.read_bytes() if out.exists() else manifest) if proc.returncode == 0 else None
+        signed_text = body if proc.returncode == 0 else None
     def has(tag: str) -> bool:
         return any(line.startswith(f"[GNUPG:] {tag}") for line in status)
 

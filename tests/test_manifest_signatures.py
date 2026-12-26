@@ -105,6 +105,15 @@ class ManifestSignatureTests(unittest.TestCase):
         self.assertEqual(receipt["expected_sha256"], self.sha)
         self.assertEqual(receipt["authenticity_claim"], "publisher-signed-checksum")
 
+    def test_two_clearsigned_blocks_never_verify(self):
+        signed = self.publisher.clearsign(self.manifest)
+        evil_manifest = self.work / "evil"
+        evil_manifest.write_text(f"{'e' * 64}  {self.image.name}\n")
+        doubled = signed + b"\n" + self.attacker.clearsign(evil_manifest)
+        result = vms.verify(doubled, None, [self.publisher.public], {self.publisher.fingerprint})
+        self.assertFalse(result["verified"])
+        self.assertIsNone(result["signed_text"])
+
     def test_verify_os_image_end_to_end(self):
         sig = self.publisher.detached(self.manifest)
         ok = verify_os_image.verify(entry=ENTRY, image=self.image, manifest_text=self.manifest.read_text(), manifest_signature=sig, trusted_keys=self.trusted)
