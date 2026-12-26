@@ -43,6 +43,8 @@ on:
       - "scripts/hardware/verify_manifest_signature.py"
       - "tests/test_manifest_signatures.py"
       - "tests/test_multiboot_image.py"
+      - "scripts/hardware/add_windows_bios_boot.py"
+      - "tests/test_windows_bios_boot.py"
       - "tests/test_capture_disk_image.py"
       - "tests/test_linux_persistence.py"
       - "tests/test_fat32_media_image.py"
@@ -120,6 +122,9 @@ jobs:
       - name: Multiboot image tests (includes GRUB-under-OVMF ISO probe)
         if: runner.os == 'Linux'
         run: python -m unittest tests.test_multiboot_image -v
+      - name: Windows media legacy BIOS boot (GRUB ntldr starts a stand-in bootmgr under SeaBIOS)
+        if: runner.os == 'Linux'
+        run: python -m unittest tests.test_windows_bios_boot -v
       - name: Linux persistence image tests
         if: runner.os == 'Linux'
         run: python -m unittest tests.test_linux_persistence -v

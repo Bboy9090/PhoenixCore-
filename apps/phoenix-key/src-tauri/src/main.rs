@@ -3008,8 +3008,9 @@ async fn library_remove(item_id: String) -> Result<Value, String> {
 async fn build_windows_media_image(
     staging_directory: String,
     prepared_manifest: String,
+    legacy_bios: Option<bool>,
 ) -> Result<Value, String> {
-    blocking(move || image_library::build_media_image(&staging_directory, &prepared_manifest)).await
+    blocking(move || image_library::build_media_image(&staging_directory, &prepared_manifest, legacy_bios.unwrap_or(false))).await
 }
 
 #[cfg(not(feature = "store-safe"))]

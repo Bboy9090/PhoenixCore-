@@ -582,7 +582,8 @@ export default function RecoveryCenter({
   distributionProfile: DistributionProfile | null;
   onUseMediaImage?: (imagePath: string) => void;
 }) {
-  const [mediaImage, setMediaImage] = useState<{ image_path: string; image_size_bytes: number; image_sha256: string; file_count: number; uefi_x64_loader: boolean; manifest_bound: boolean } | null>(null);
+  const [mediaImage, setMediaImage] = useState<{ image_path: string; image_size_bytes: number; image_sha256: string; file_count: number; uefi_x64_loader: boolean; manifest_bound: boolean; legacy_bios_boot?: { starts: string } | false | null } | null>(null);
+  const [mediaLegacyBios, setMediaLegacyBios] = useState(false);
   const [sourcePath, setSourcePath] = useState("");
   const [analysis, setAnalysis] = useState<RecoveryAnalysis | null>(null);
   const [plan, setPlan] = useState<RecoveryPlan | null>(null);
@@ -1087,6 +1088,7 @@ export default function RecoveryCenter({
       const receipt = await invoke<NonNullable<typeof mediaImage>>("build_windows_media_image", {
         stagingDirectory: mediaPreparation.staging_directory,
         preparedManifest: JSON.stringify(mediaPreparation.prepared_manifest),
+        legacyBios: mediaLegacyBios,
       });
       setMediaImage(receipt);
       setMessage(receipt.uefi_x64_loader
@@ -2131,11 +2133,12 @@ export default function RecoveryCenter({
                 {mediaPreparation.error && <p>{mediaPreparation.error}</p>}
                 <p>Physical drive creation: {mediaImage ? "image ready for Media Builder" : "pending"} · Boot test: pending</p>
                 {mediaPreparation.complete && !storeSafe && <>
-                  <button type="button" onClick={buildWindowsMediaImage} disabled={busy || !mediaPreparation.prepared_manifest}>Build USB Image (GPT + FAT32, UEFI)</button>
+                  <label className="acknowledgement"><input type="checkbox" checked={mediaLegacyBios} onChange={(e) => setMediaLegacyBios(e.target.checked)} disabled={busy} /><span>Also start on older PCs in legacy BIOS mode (GRUB starts the media's own bootmgr; Windows files unchanged; needs grub-pc-bin on a Linux computer)</span></label>
+                  <button type="button" onClick={buildWindowsMediaImage} disabled={busy || !mediaPreparation.prepared_manifest}>{mediaLegacyBios ? "Build USB Image (GPT + FAT32, UEFI + legacy BIOS)" : "Build USB Image (GPT + FAT32, UEFI)"}</button>
                   {mediaImage && <div className="good-list">
                     <strong>USB image ready</strong>
                     <p>{mediaImage.image_path}</p>
-                    <p>{(mediaImage.image_size_bytes / 1e9).toFixed(2)} GB · {mediaImage.file_count} files · UEFI x64 loader {mediaImage.uefi_x64_loader ? "present" : "missing"} · bound to the prepared manifest: {mediaImage.manifest_bound ? "yes" : "no"}</p>
+                    <p>{(mediaImage.image_size_bytes / 1e9).toFixed(2)} GB · {mediaImage.file_count} files · UEFI x64 loader {mediaImage.uefi_x64_loader ? "present" : "missing"} · bound to the prepared manifest: {mediaImage.manifest_bound ? "yes" : "no"} · legacy BIOS: {mediaImage.legacy_bios_boot ? `GRUB starts ${mediaImage.legacy_bios_boot.starts}` : "no"}</p>
                     <p>Image SHA-256: {mediaImage.image_sha256}</p>
                     {onUseMediaImage && <button type="button" onClick={() => onUseMediaImage(mediaImage.image_path)} disabled={busy}>Write It With Media Builder</button>}
                     <p className="field-help">UEFI only; legacy BIOS start is not provided. Booting real PCs has not been tested by this step.</p>
