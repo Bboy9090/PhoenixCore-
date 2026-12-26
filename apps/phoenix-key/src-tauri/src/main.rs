@@ -2949,10 +2949,29 @@ fn library_start_download(
     catalog_entry_id: String,
     url: String,
     manifest_url: Option<String>,
+    signature_url: Option<String>,
     sha256: Option<String>,
     board: Option<String>,
 ) -> Result<Value, String> {
-    image_library::start_download(&catalog_entry_id, &url, manifest_url, sha256, board)
+    image_library::start_download(&catalog_entry_id, &url, manifest_url, signature_url, sha256, board)
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn library_trust_publisher_key(key_path: String, label: String, confirmation: String) -> Result<Value, String> {
+    blocking(move || image_library::trust_publisher_key(&key_path, &label, &confirmation)).await
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn library_publisher_keys() -> Result<Value, String> {
+    blocking(image_library::publisher_keys).await
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn library_remove_publisher_key(fingerprint: String) -> Result<Value, String> {
+    blocking(move || image_library::remove_publisher_key(&fingerprint)).await
 }
 
 #[cfg(not(feature = "store-safe"))]
@@ -3495,6 +3514,9 @@ command_set! { FULL_COMMANDS, full_handler;
     execute_partition_restore,
     library_build_multiboot_image,
     library_build_filecopy_image,
+    library_trust_publisher_key,
+    library_publisher_keys,
+    library_remove_publisher_key,
     run_host_diagnostics,
     export_host_diagnostics,
     build_macos_installer_image,

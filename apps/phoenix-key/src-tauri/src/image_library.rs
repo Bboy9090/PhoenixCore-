@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const LIBRARY_SOURCE: &str = include_str!("../../../../scripts/hardware/image_library.py");
 const VERIFIER_SOURCE: &str = include_str!("../../../../scripts/hardware/verify_os_image.py");
+const SIGNATURE_SOURCE: &str = include_str!("../../../../scripts/hardware/verify_manifest_signature.py");
 const APP_FOLDER: &str = "com.bobbysworld.phoenixkey";
 const MEDIA_BUILDER_SOURCE: &str = include_str!("../../../../scripts/hardware/build_fat32_media_image.py");
 const MULTIBOOT_SOURCE: &str = include_str!("../../../../scripts/hardware/build_multiboot_image.py");
@@ -55,6 +56,7 @@ fn stage() -> Result<PathBuf, String> {
     fs::create_dir_all(&dir).map_err(|e| format!("cannot stage the image library helper: {e}"))?;
     fs::write(dir.join("image_library.py"), LIBRARY_SOURCE).map_err(|e| e.to_string())?;
     fs::write(dir.join("verify_os_image.py"), VERIFIER_SOURCE).map_err(|e| e.to_string())?;
+    fs::write(dir.join("verify_manifest_signature.py"), SIGNATURE_SOURCE).map_err(|e| e.to_string())?;
     fs::write(dir.join("os_image_catalog.json"), crate::os_catalog::EMBEDDED_CATALOG_JSON).map_err(|e| e.to_string())?;
     Ok(dir)
 }
@@ -130,6 +132,29 @@ pub fn verify(item_id: &str, sha256: Option<String>, manifest_path: Option<Strin
     run(args)
 }
 
+/// Trust a publisher's OpenPGP public key for checking signed checksum
+/// manifests. The person must type "TRUST <fingerprint>".
+pub fn trust_publisher_key(key_path: &str, label: &str, confirmation: &str) -> Result<Value, String> {
+    let root = library_root()?;
+    run(vec![
+        "trust-key".into(), "--library".into(), root.to_string_lossy().into(),
+        "--key".into(), key_path.trim().to_string(), "--label".into(), label.trim().to_string(), "--confirm".into(), confirmation.trim().to_string(),
+    ])
+}
+
+pub fn publisher_keys() -> Result<Value, String> {
+    let root = library_root()?;
+    run(vec!["list-keys".into(), "--library".into(), root.to_string_lossy().into()])
+}
+
+pub fn remove_publisher_key(fingerprint: &str) -> Result<Value, String> {
+    if fingerprint.len() > 64 || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("a key fingerprint is hexadecimal".to_string());
+    }
+    let root = library_root()?;
+    run(vec!["remove-key".into(), "--library".into(), root.to_string_lossy().into(), "--fingerprint".into(), fingerprint.to_string()])
+}
+
 pub fn remove(item_id: &str) -> Result<Value, String> {
     let root = library_root()?;
     run(vec!["remove".into(), "--library".into(), root.to_string_lossy().into(), "--item".into(), item_id.trim().to_string()])
@@ -139,6 +164,7 @@ pub fn start_download(
     catalog_entry_id: &str,
     url: &str,
     manifest_url: Option<String>,
+    signature_url: Option<String>,
     sha256: Option<String>,
     board: Option<String>,
 ) -> Result<Value, String> {
@@ -166,6 +192,7 @@ pub fn start_download(
         progress.to_string_lossy().into(),
     ];
     opt(&mut args, "--manifest-url", &manifest_url);
+    opt(&mut args, "--signature-url", &signature_url);
     opt(&mut args, "--sha256", &sha256);
     opt(&mut args, "--board", &board);
     let child = command_for(&staging, &args)?
