@@ -3678,7 +3678,8 @@ mod tests {
         for expected in ["registered_commands", "execute_media_write", "inspect_samsung_firmware", "run_host_diagnostics", "library_list", "start_companion_bridge"] {
             assert!(names.contains(&expected), "{expected} missing from the full build");
         }
-        assert_eq!(super::registered_commands(), names.to_vec());
+        // Off Linux the manifest leaves out the Linux-only image builders.
+        assert_eq!(super::registered_commands(), super::reported_commands(names, cfg!(target_os = "linux")));
     }
 
     #[cfg(feature = "store-safe")]
