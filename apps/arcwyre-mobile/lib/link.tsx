@@ -29,6 +29,9 @@ interface LinkState {
   /** timeoutMs: for slow desktop work (default 8 s). */
   request: <T>(method: 'GET' | 'POST', path: string, payload?: unknown, options?: { timeoutMs?: number }) => Promise<T>;
   guides: SavedGuide[];
+  /** Set when the saved guides exist but could not be read; nothing is
+   *  written to the guides file while it is set. */
+  guidesError: string | null;
   /** Resolves true only if the guide was written to the device's storage. */
   saveGuide: (guide: any) => Promise<boolean>;
   deleteGuide: (index: number) => Promise<boolean>;
@@ -37,14 +40,23 @@ interface LinkState {
 const Ctx = createContext<LinkState | null>(null);
 const guidesFile = () => new File(Paths.document, 'arcwyre-offline-guides.json');
 
-async function readGuides(): Promise<SavedGuide[]> {
+/** A missing file is an empty library. A file that exists but cannot be read
+ *  or parsed is an error: the library is then never rewritten, so saved
+ *  guides are not replaced by whatever is saved next. */
+async function readGuides(): Promise<{ guides: SavedGuide[]; error: string | null }> {
+  let file: File;
   try {
-    const file = guidesFile();
-    if (!file.exists) return [];
+    file = guidesFile();
+    if (!file.exists) return { guides: [], error: null };
+  } catch (e) {
+    return { guides: [], error: `saved guides could not be opened (${e instanceof Error ? e.message : String(e)})` };
+  }
+  try {
     const parsed = JSON.parse(await file.text());
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+    if (!Array.isArray(parsed)) return { guides: [], error: 'the saved guides file is not in the expected format' };
+    return { guides: parsed, error: null };
+  } catch (e) {
+    return { guides: [], error: `saved guides could not be read (${e instanceof Error ? e.message : String(e)})` };
   }
 }
 
@@ -65,6 +77,7 @@ export function LinkProvider({ children }: { children: ReactNode }) {
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [guides, setGuides] = useState<SavedGuide[]>([]);
+  const [guidesError, setGuidesError] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -78,7 +91,9 @@ export function LinkProvider({ children }: { children: ReactNode }) {
       } catch {
         await SecureStore.deleteItemAsync(PAIRING_KEY).catch(() => undefined);
       }
-      setGuides(await readGuides());
+      const stored = await readGuides();
+      setGuides(stored.guides);
+      setGuidesError(stored.error);
       setLoaded(true);
     })();
   }, []);
@@ -123,17 +138,18 @@ export function LinkProvider({ children }: { children: ReactNode }) {
 
   const saveGuide = useCallback(async (guide: any) => {
     const next = [{ saved_at_unix: nowUnix(), guide }, ...guides.filter((g) => g.guide?.guide_sha256 !== guide?.guide_sha256)].slice(0, 20);
-    const persisted = writeGuides(next);
+    // While the stored library cannot be read, writing would replace it.
+    const persisted = guidesError ? false : writeGuides(next);
     // A successful write stores the whole list; a failed one leaves only the
     // new guide unsaved (the earlier file still holds the others).
     const marked = next.map((g, i) => (persisted ? { ...g, persisted: true } : i === 0 ? { ...g, persisted: false } : g));
     setGuides(marked);
     return persisted;
-  }, [guides]);
+  }, [guides, guidesError]);
 
   const deleteGuide = useCallback(async (index: number) => {
     const next = guides.filter((_, i) => i !== index);
-    const persisted = writeGuides(next);
+    const persisted = guidesError ? false : writeGuides(next);
     if (persisted) {
       setGuides(next.map((g) => ({ ...g, persisted: true })));
       return true;
@@ -145,7 +161,7 @@ export function LinkProvider({ children }: { children: ReactNode }) {
       return true;
     }
     return false;
-  }, [guides]);
+  }, [guides, guidesError]);
 
   const value = useMemo<LinkState>(() => ({
     pairing,
@@ -155,9 +171,10 @@ export function LinkProvider({ children }: { children: ReactNode }) {
     forget,
     request,
     guides,
+    guidesError,
     saveGuide,
     deleteGuide,
-  }), [pairing, loaded, pair, forget, request, guides, saveGuide, deleteGuide]);
+  }), [pairing, loaded, pair, forget, request, guides, guidesError, saveGuide, deleteGuide]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
