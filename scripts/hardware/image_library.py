@@ -399,6 +399,10 @@ def _verify_item(
         return item
     item["status"] = "verified" if receipt.get("verified") else "failed"
     item["verification"] = receipt
+    if receipt.get("verified") and receipt.get("method") == "operator_supplied_sha256":
+        # Kept apart from the receipt (which a later failure replaces) so
+        # "Verify again" can re-check against the same published checksum.
+        item["operator_sha256"] = receipt.get("expected_sha256")
     after = image.stat()
     unchanged = (before.st_size, before.st_mtime_ns) == (
         after.st_size,
@@ -550,15 +554,38 @@ def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
             manifest_text = lib.contained(lib.root / item["manifest_path"]).read_text(
                 encoding="utf-8", errors="replace"
             )
+        sha256 = args.sha256
+        if not sha256 and manifest_text is None:
+            # Re-check against the checksum this image was verified with.
+            previous = item.get("verification") or {}
+            sha256 = item.get("operator_sha256") or (
+                previous.get("expected_sha256")
+                if previous.get("method") == "operator_supplied_sha256"
+                else None
+            )
         board = args.board or item.get("board")
         if args.board:
             item["board"] = args.board
-        _verify_item(lib, item, entry, args.sha256, manifest_text, board)
-        # A re-identified item replaces any older record of the same contents.
+        _verify_item(lib, item, entry, sha256, manifest_text, board)
+        # A re-identified item replaces any older record of the same contents;
+        # files only the replaced records pointed at are removed with them.
+        replaced = [
+            i for i in data["items"] if i is not item and i.get("id") == item["id"]
+        ]
         data["items"] = [
-            i for i in data["items"] if i is item or i.get("id") != item["id"]
+            i for i in data["items"] if not any(i is old for old in replaced)
         ]
         lib.save(data)
+        in_use = {
+            i.get(key) for i in data["items"] for key in ("path", "manifest_path")
+        }
+        for old in replaced:
+            for key in ("path", "manifest_path"):
+                if old.get(key) and old[key] not in in_use:
+                    try:
+                        lib.contained(lib.root / old[key]).unlink(missing_ok=True)
+                    except LibraryError:
+                        pass
     return {"ok": True, "item": item}
 
 
