@@ -6,6 +6,7 @@ entitlements file, that the entitlements carry no risky exceptions, and that
 the bundle declares no extra binaries or resources. Prints JSON; exit 1 on
 any problem.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -40,9 +41,13 @@ def check(conf_path: Path) -> dict:
     if bundle.get("resources"):
         problems.append(f"bundle declares resources: {bundle['resources']!r}")
     if macos.get("hardenedRuntime") is False:
-        problems.append("macOS.hardenedRuntime is false; notarization requires the hardened runtime")
+        problems.append(
+            "macOS.hardenedRuntime is false; notarization requires the hardened runtime"
+        )
     if macos.get("signingIdentity"):
-        problems.append("macOS.signingIdentity is committed; pass the identity at release time instead")
+        problems.append(
+            "macOS.signingIdentity is committed; pass the identity at release time instead"
+        )
 
     entitlements_rel = macos.get("entitlements")
     entitlements: dict = {}
@@ -64,7 +69,9 @@ def check(conf_path: Path) -> dict:
         if entitlements.get(key) is True:
             problems.append(f"entitlement {key} weakens the hardened runtime")
     if entitlements.get("com.apple.security.app-sandbox") is True:
-        problems.append("the Developer ID build must not be sandboxed: its elevated disk helpers cannot run in the App Sandbox")
+        problems.append(
+            "the Developer ID build must not be sandboxed: its elevated disk helpers cannot run in the App Sandbox"
+        )
 
     return {
         "ok": not problems,
@@ -79,7 +86,9 @@ def check(conf_path: Path) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=APP_DIR / "src-tauri" / "tauri.conf.json")
+    parser.add_argument(
+        "--config", type=Path, default=APP_DIR / "src-tauri" / "tauri.conf.json"
+    )
     args = parser.parse_args(argv)
     result = check(args.config)
     print(json.dumps(result, indent=2))
