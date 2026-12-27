@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/tauri";
 
 interface PartitionRow {
@@ -19,8 +19,11 @@ export default function PartitionPicker({ drivePath, busy, onCapture }: { driveP
   const [rows, setRows] = useState<PartitionRow[] | null>(null);
   const [chosen, setChosen] = useState("");
   const [error, setError] = useState("");
+  // The drive the newest request was for; an answer for another drive is dropped.
+  const current = useRef(drivePath);
 
   useEffect(() => {
+    current.current = drivePath;
     setRows(null);
     setChosen("");
     setError("");
@@ -28,13 +31,15 @@ export default function PartitionPicker({ drivePath, busy, onCapture }: { driveP
 
   async function load() {
     setError("");
+    const asked = drivePath;
     try {
-      const result = await invoke<{ partitions: PartitionRow[] }>("list_drive_partitions", { targetDrive: drivePath });
+      const result = await invoke<{ partitions: PartitionRow[] }>("list_drive_partitions", { targetDrive: asked });
+      if (current.current !== asked) return;
       setRows(result.partitions);
       // A choice that is no longer listed, or is now mounted, is dropped.
       setChosen((current) => (result.partitions.some((p) => p.path === current && !p.mounted) ? current : ""));
     } catch (e) {
-      setError(String(e));
+      if (current.current === asked) setError(String(e));
     }
   }
 
