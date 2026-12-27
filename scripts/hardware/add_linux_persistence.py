@@ -241,6 +241,12 @@ def update_protective_mbr(f, total_sectors: int) -> None:
     f.write(mbr)
 
 
+def has_protective_mbr(f) -> bool:
+    f.seek(0)
+    mbr = f.read(SECTOR)
+    return any(mbr[446 + slot * 16 + 4] == 0xEE for slot in range(4))
+
+
 def add_mbr_partition(f, start: int, count: int) -> int:
     f.seek(0)
     mbr = bytearray(f.read(SECTOR))
@@ -356,6 +362,7 @@ def build(
                 source_sha.update(block)
             out.truncate(total_sectors * SECTOR)
 
+        mbr_number = None
         with output.open("r+b") as f:
             if gpt:
                 # The old backup GPT inside the ISO area is left as is; it is past no partition.
@@ -398,6 +405,12 @@ def build(
                 update_protective_mbr(f, total_sectors)
                 table = "GPT"
                 number = free + 1
+                if not has_protective_mbr(f):
+                    # Dual-table hybrid: GPT headers but a real DOS table and no
+                    # 0xEE entry. Linux then ignores the GPT and reads the DOS
+                    # table, so the persistence partition must be listed there too.
+                    mbr_number = add_mbr_partition(f, start_lba, part_sectors)
+                    table = "GPT+MBR"
             else:
                 number = add_mbr_partition(f, start_lba, part_sectors)
                 table = "MBR"
@@ -466,6 +479,8 @@ def build(
         "flavor": flavor,
         "partition_table": table,
         "persistence_partition_number": number,
+        # Set for dual-table hybrids, where the DOS table also lists the partition.
+        "persistence_mbr_partition_number": mbr_number,
         "persistence_partition_start_bytes": start_lba * SECTOR,
         "persistence_partition_bytes": part_sectors * SECTOR,
         "filesystem": "ext4",
