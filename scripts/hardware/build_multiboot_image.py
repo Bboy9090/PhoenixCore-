@@ -55,7 +55,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_fat32_media_image as fat  # noqa: E402
 
 SCHEMA = "bws.multiboot-image/v1"
-GRUB_MODULES = "part_gpt part_msdos fat ext2 iso9660 loopback linux normal configfile echo test search search_fs_file regexp all_video gfxterm halt"
+GRUB_MODULES = "part_gpt part_msdos fat ext2 iso9660 loopback linux normal configfile echo test search search_fs_file regexp all_video gfxterm halt reboot"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,120}\.iso$")
 CFG_SAFE = re.compile(r"^[A-Za-z0-9._+/=:-]*$")
 PROBE_MARKER = "PHOENIX_KEY_UEFI_BOOT_OK"
