@@ -13,6 +13,7 @@ interface Disk {
   verdict: "healthy" | "attention" | "failing" | "unknown";
   verdict_reasons: string[];
   health: Record<string, unknown> | null;
+  smart_error?: string | null;
 }
 
 interface Report {
@@ -52,7 +53,9 @@ export default function DiagnosticsDesk() {
       setReport(result);
       const failing = result.disks.filter((d) => d.verdict === "failing").length;
       const attention = result.disks.filter((d) => d.verdict === "attention").length;
-      setMessage(result.drive_scan_error ? `The drive list could not be read (${result.drive_scan_error}), so drive health was not checked.` : failing ? `${failing} drive${failing > 1 ? "s report" : " reports"} failure. Back up its files now and stop using it.` : attention ? `${attention} drive${attention > 1 ? "s need" : " needs"} attention.` : "No drive reported a problem.");
+      const smartFailed = result.disks.filter((d) => d.smart_error).length;
+      const incomplete = smartFailed ? ` The detailed SMART check failed for ${smartFailed} drive${smartFailed > 1 ? "s" : ""}; see each drive below.` : "";
+      setMessage((result.drive_scan_error ? `The drive list could not be read (${result.drive_scan_error}), so drive health was not checked.` : failing ? `${failing} drive${failing > 1 ? "s report" : " reports"} failure. Back up its files now and stop using it.` : attention ? `${attention} drive${attention > 1 ? "s need" : " needs"} attention.` : "No drive reported a problem.") + incomplete);
     } catch (error) {
       setMessage(`Diagnostics did not complete: ${String(error)}`);
     } finally {
