@@ -403,7 +403,14 @@ def inject(
 
     source_sha = sha256(wim)
     part = output.with_name(output.name + ".part")
-    part.unlink(missing_ok=True)
+    if part.exists():
+        # It may be the backing file of a mount an earlier failed discard
+        # left in place; deleting it would destroy that image.
+        raise DriverError(
+            f"a working file from an earlier attempt exists at {part}; if DISM still "
+            "has it mounted, run 'dism /Cleanup-Mountpoints' as administrator, then "
+            "delete it or choose another output name"
+        )
     output.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(wim, part)
     mount = Path(
