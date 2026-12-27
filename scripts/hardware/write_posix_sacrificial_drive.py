@@ -114,7 +114,9 @@ def load_drive_evidence(path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     if receipt.get("evidence_source") != "live":
         raise WriteGateError("Fixture evidence cannot authorize a physical write.")
     if receipt.get("hardware_observed") is not True:
-        raise WriteGateError("Drive evidence does not contain a live hardware observation.")
+        raise WriteGateError(
+            "Drive evidence does not contain a live hardware observation."
+        )
     if receipt.get("physical_write_attempted") is not False:
         raise WriteGateError("Drive evidence is not a clean pre-write receipt.")
     if receipt.get("bytes_written") != 0:
@@ -143,13 +145,17 @@ def verify_live_identity(
     if fresh["identity_sha256"] != disk["identity_sha256"]:
         raise WriteGateError("Fresh target identity does not match the evidence lock.")
     if fresh.get("stable_identity_sha256") != disk.get("stable_identity_sha256"):
-        raise WriteGateError("Fresh target stable identity does not match the evidence lock.")
+        raise WriteGateError(
+            "Fresh target stable identity does not match the evidence lock."
+        )
     if int(fresh["size_bytes"]) != int(disk["size_bytes"]):
         raise WriteGateError("Fresh target capacity does not match the evidence lock.")
     if fresh.get("is_system") or fresh.get("is_internal"):
         raise WriteGateError("Fresh scan identifies a system or internal disk.")
     if fresh.get("write_candidate") is not True:
-        raise WriteGateError(f"Fresh scan blocks writing: {fresh.get('write_block_reasons')}")
+        raise WriteGateError(
+            f"Fresh scan blocks writing: {fresh.get('write_block_reasons')}"
+        )
     return fresh
 
 
@@ -169,7 +175,9 @@ def linux_whole_disk_for_dev(st_dev: int, sys_root: Path = Path("/sys")) -> str:
     try:
         resolved = link.resolve(strict=True)
     except OSError as exc:
-        raise WriteGateError(f"Cannot resolve the source image's block device: {exc}") from exc
+        raise WriteGateError(
+            f"Cannot resolve the source image's block device: {exc}"
+        ) from exc
     name = resolved.name
     if (resolved / "partition").exists():
         name = resolved.parent.name
@@ -188,7 +196,9 @@ def linux_source_disks(image_path: Path) -> set[str]:
 def _run_plist(cmd: list[str]) -> dict[str, Any]:
     proc = subprocess.run(cmd, check=False, capture_output=True, timeout=15)
     if proc.returncode != 0:
-        raise WriteGateError(f"{' '.join(cmd)} failed: {proc.stderr.decode(errors='ignore').strip()}")
+        raise WriteGateError(
+            f"{' '.join(cmd)} failed: {proc.stderr.decode(errors='ignore').strip()}"
+        )
     try:
         return plistlib.loads(proc.stdout)
     except Exception as exc:
@@ -198,8 +208,16 @@ def _run_plist(cmd: list[str]) -> dict[str, Any]:
 def macos_source_disks(
     image_path: Path, diskutil_info: Callable[[str], dict[str, Any]] | None = None
 ) -> set[str]:
-    info_of = diskutil_info or (lambda ref: _run_plist(["diskutil", "info", "-plist", ref]))
-    proc = subprocess.run(["df", "-P", str(image_path)], check=False, capture_output=True, text=True, timeout=10)
+    info_of = diskutil_info or (
+        lambda ref: _run_plist(["diskutil", "info", "-plist", ref])
+    )
+    proc = subprocess.run(
+        ["df", "-P", str(image_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
     lines = proc.stdout.strip().splitlines()
     if proc.returncode != 0 or len(lines) < 2:
         raise WriteGateError("Cannot determine which disk holds the source image.")
@@ -207,9 +225,13 @@ def macos_source_disks(
     return macos_whole_disks_for_device(device, info_of)
 
 
-def macos_whole_disks_for_device(device: str, info_of: Callable[[str], dict[str, Any]]) -> set[str]:
+def macos_whole_disks_for_device(
+    device: str, info_of: Callable[[str], dict[str, Any]]
+) -> set[str]:
     if not device.startswith("/dev/disk"):
-        raise WriteGateError(f"Source image is on {device}, not a local disk; its location is not proven.")
+        raise WriteGateError(
+            f"Source image is on {device}, not a local disk; its location is not proven."
+        )
     info = info_of(device)
     disks: set[str] = set()
     stores = info.get("APFSPhysicalStores") or []
@@ -229,9 +251,15 @@ def macos_whole_disks_for_device(device: str, info_of: Callable[[str], dict[str,
 def assert_source_target_distinct(source_disks: set[str], target: str) -> None:
     if not source_disks:
         raise WriteGateError("Source/target physical-device distinction is not proven.")
-    raw_twin = target.replace("/dev/disk", "/dev/rdisk") if target.startswith("/dev/disk") else target
+    raw_twin = (
+        target.replace("/dev/disk", "/dev/rdisk")
+        if target.startswith("/dev/disk")
+        else target
+    )
     if target in source_disks or raw_twin in source_disks:
-        raise WriteGateError("Source image and destructive target resolve to the same physical device.")
+        raise WriteGateError(
+            "Source image and destructive target resolve to the same physical device."
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -239,11 +267,20 @@ def assert_source_target_distinct(source_disks: set[str], target: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def logical_block_size(platform_name: str, disk: dict[str, Any], sys_root: Path = Path("/sys")) -> int:
+def logical_block_size(
+    platform_name: str, disk: dict[str, Any], sys_root: Path = Path("/sys")
+) -> int:
     if platform_name == "macos":
         size = int(disk.get("device_block_size") or 0)
     else:
-        path = sys_root / "class" / "block" / Path(str(disk["target"])).name / "queue" / "logical_block_size"
+        path = (
+            sys_root
+            / "class"
+            / "block"
+            / Path(str(disk["target"])).name
+            / "queue"
+            / "logical_block_size"
+        )
         try:
             size = int(path.read_text().strip())
         except (OSError, ValueError):
@@ -293,11 +330,15 @@ def validate_write_request(
         )
 
     image_hash = file_sha256(image_path)
-    resolve = source_disks or (linux_source_disks if platform["name"] == "linux" else macos_source_disks)
+    resolve = source_disks or (
+        linux_source_disks if platform["name"] == "linux" else macos_source_disks
+    )
     sources = resolve(image_path)
     assert_source_target_distinct(sources, target)
 
-    required = expected_authorization(target, str(disk["identity_sha256"]), int(disk["size_bytes"]), image_hash)
+    required = expected_authorization(
+        target, str(disk["identity_sha256"]), int(disk["size_bytes"]), image_hash
+    )
     if authorization != required:
         raise WriteGateError("Sacrificial-drive authorization phrase does not match.")
     if execute is not True:
@@ -307,7 +348,9 @@ def validate_write_request(
     if not is_root:
         raise WriteGateError("Physical write requires a root (sudo) process.")
 
-    fresh = verify_live_identity(evidence=evidence, fresh_disk=fresh_disk or platform["fresh_disk"])
+    fresh = verify_live_identity(
+        evidence=evidence, fresh_disk=fresh_disk or platform["fresh_disk"]
+    )
     return {
         "platform": platform["name"],
         "target": target,
@@ -332,7 +375,9 @@ def revalidate_source_before_raw_open(
 ) -> dict[str, Any]:
     sources = source_disks(image_path)
     if ",".join(sorted(sources)) != plan["source_physical_target"]:
-        raise WriteGateError("Source image physical device changed after authorization.")
+        raise WriteGateError(
+            "Source image physical device changed after authorization."
+        )
     assert_source_target_distinct(sources, plan["target"])
     # Hash last, as close to the raw open as possible.
     if image_path.stat().st_size != int(plan["image_size_bytes"]):
@@ -388,22 +433,36 @@ def run_write(
     open_device: Callable[[str, str], BinaryIO] = open_posix_raw_device,
 ) -> dict[str, Any]:
     fresh_fn = fresh_disk or platform["fresh_disk"]
-    source_fn = source_disks or (linux_source_disks if platform["name"] == "linux" else macos_source_disks)
+    source_fn = source_disks or (
+        linux_source_disks if platform["name"] == "linux" else macos_source_disks
+    )
     plan = validate_write_request(
-        evidence=evidence, platform=platform, image_path=image_path, target=target,
-        authorization=authorization, source_commit=source_commit, execute=execute,
-        environment=environment, is_root=is_root, fresh_disk=fresh_fn,
-        source_disks=source_fn, block_size=block_size,
+        evidence=evidence,
+        platform=platform,
+        image_path=image_path,
+        target=target,
+        authorization=authorization,
+        source_commit=source_commit,
+        execute=execute,
+        environment=environment,
+        is_root=is_root,
+        fresh_disk=fresh_fn,
+        source_disks=source_fn,
+        block_size=block_size,
     )
     plan["prewrite_source_recheck"] = revalidate_source_before_raw_open(
         plan=plan, image_path=image_path, source_disks=source_fn
     )
-    plan["prewrite_target_recheck"] = verify_live_identity(evidence=evidence, fresh_disk=fresh_fn)
+    plan["prewrite_target_recheck"] = verify_live_identity(
+        evidence=evidence, fresh_disk=fresh_fn
+    )
 
     started_at = utc_now_iso()
     try:
         with open_device(plan["target"], platform["name"]) as stream:
-            write_result = write_and_verify(image_path=image_path, target_stream=stream, byte_cap=plan["byte_cap"])
+            write_result = write_and_verify(
+                image_path=image_path, target_stream=stream, byte_cap=plan["byte_cap"]
+            )
         # The bytes actually streamed must be the image that was authorized, not
         # a file swapped in after the last pre-write check.
         if write_result["source_sha256"] != plan["image_sha256"]:
@@ -415,10 +474,23 @@ def run_write(
                 bytes_read_back=write_result["bytes_read_back"],
             )
     except (WriteInterruptedError, OSError, WriteGateError) as exc:
-        failure = with_platform(build_failure_result(plan=plan, error=exc, started_at=started_at, failed_at=utc_now_iso()), platform["name"])
+        failure = with_platform(
+            build_failure_result(
+                plan=plan, error=exc, started_at=started_at, failed_at=utc_now_iso()
+            ),
+            platform["name"],
+        )
         write_json_atomic(failure, output)
         raise
-    receipt = with_platform(build_result(plan=plan, write_result=write_result, started_at=started_at, completed_at=utc_now_iso()), platform["name"])
+    receipt = with_platform(
+        build_result(
+            plan=plan,
+            write_result=write_result,
+            started_at=started_at,
+            completed_at=utc_now_iso(),
+        ),
+        platform["name"],
+    )
     write_json_atomic(receipt, output)
     return receipt
 
@@ -448,11 +520,18 @@ def main() -> int:
     args = parse_args()
     evidence, platform = load_drive_evidence(args.drive_receipt)
     if not sys.platform.startswith(platform["sys_platform_prefix"]):
-        raise WriteGateError(f"{platform['name']} drive evidence can only be written on {platform['name']}.")
+        raise WriteGateError(
+            f"{platform['name']} drive evidence can only be written on {platform['name']}."
+        )
     receipt = run_write(
-        evidence=evidence, platform=platform, image_path=args.image, target=args.target,
-        authorization=args.authorization, source_commit=args.source_commit,
-        output=args.output, execute=args.execute,
+        evidence=evidence,
+        platform=platform,
+        image_path=args.image,
+        target=args.target,
+        authorization=args.authorization,
+        source_commit=args.source_commit,
+        output=args.output,
+        execute=args.execute,
     )
     print(json.dumps(receipt, sort_keys=True))
     return 0
@@ -461,6 +540,12 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (linux_evidence.EvidenceError, macos_evidence.EvidenceError, WriteGateError, OSError, json.JSONDecodeError) as exc:
+    except (
+        linux_evidence.EvidenceError,
+        macos_evidence.EvidenceError,
+        WriteGateError,
+        OSError,
+        json.JSONDecodeError,
+    ) as exc:
         print(f"SACRIFICIAL_WRITE_BLOCKED: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc

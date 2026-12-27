@@ -18,6 +18,7 @@ rules:
 Only the partition's own byte range is opened and written. The desktop app
 calls this after a fresh drive scan shows the drive is a safe write candidate.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -44,7 +45,9 @@ class RestoreError(RuntimeError):
     pass
 
 
-def authorization_phrase(partition: str, identity_sha256: str, image_sha256: str) -> str:
+def authorization_phrase(
+    partition: str, identity_sha256: str, image_sha256: str
+) -> str:
     return f"I AUTHORIZE OVERWRITING PARTITION {partition.upper()} ON DRIVE IDENTITY {identity_sha256} WITH IMAGE_SHA256 {image_sha256}"
 
 
@@ -57,7 +60,11 @@ def sha256_file(path: Path) -> str:
 
 
 def _norm(path: str) -> str:
-    return path.upper() if path.startswith("\\\\") else path.replace("/dev/rdisk", "/dev/disk")
+    return (
+        path.upper()
+        if path.startswith("\\\\")
+        else path.replace("/dev/rdisk", "/dev/disk")
+    )
 
 
 class TargetWriter:
@@ -80,7 +87,9 @@ class TargetWriter:
             done += n
 
     def read_at(self, offset: int, length: int) -> bytes:
-        return cap.DriveReader(self.fd, self.size, self.windows).read_exact(offset, length)
+        return cap.DriveReader(self.fd, self.size, self.windows).read_exact(
+            offset, length
+        )
 
     def sync(self) -> None:
         os.fsync(self.fd)
@@ -106,21 +115,36 @@ def open_target(path: str, platform: str = sys.platform) -> TargetWriter:
         try:
             fd = os.open(path, os.O_RDWR | os.O_EXCL | getattr(os, "O_CLOEXEC", 0))
         except OSError as error:
-            raise RestoreError(f"cannot open {path} exclusively; unmount it first ({error})") from error
+            raise RestoreError(
+                f"cannot open {path} exclusively; unmount it first ({error})"
+            ) from error
         size = os.lseek(fd, 0, os.SEEK_END)
         os.lseek(fd, 0, os.SEEK_SET)
         return TargetWriter(fd, size, False)
     if platform == "darwin":
         import fcntl
 
-        mounted = cap.mac_mounted_on_source(path, subprocess.run(["mount"], capture_output=True, text=True).stdout, cap._mac_info)
+        mounted = cap.mac_mounted_on_source(
+            path,
+            subprocess.run(["mount"], capture_output=True, text=True).stdout,
+            cap._mac_info,
+        )
         if mounted:
-            raise RestoreError(f"{path} has mounted volumes ({', '.join(mounted)}); unmount them first")
-        fd = os.open(path, os.O_RDWR | getattr(os, "O_EXLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
+            raise RestoreError(
+                f"{path} has mounted volumes ({', '.join(mounted)}); unmount them first"
+            )
+        fd = os.open(
+            path, os.O_RDWR | getattr(os, "O_EXLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+        )
         size_buf, count_buf = bytearray(4), bytearray(8)
         fcntl.ioctl(fd, cap.DKIOCGETBLOCKSIZE, size_buf, True)
         fcntl.ioctl(fd, cap.DKIOCGETBLOCKCOUNT, count_buf, True)
-        return TargetWriter(fd, struct.unpack("<I", bytes(size_buf))[0] * struct.unpack("<Q", bytes(count_buf))[0], False)
+        return TargetWriter(
+            fd,
+            struct.unpack("<I", bytes(size_buf))[0]
+            * struct.unpack("<Q", bytes(count_buf))[0],
+            False,
+        )
     raise RestoreError("partition restore is implemented for Windows, Linux and macOS")
 
 
@@ -136,29 +160,47 @@ def restore(
 ) -> dict[str, Any]:
     env = os.environ if environ is None else environ
     if env.get(UNLOCK_ENV) != UNLOCK_VALUE:
-        raise RestoreError("partition restore is locked; it runs only from ARCWYRE Drive's authorized write flow")
-    if len(identity_sha256) != 64 or any(c not in "0123456789abcdef" for c in identity_sha256):
-        raise RestoreError("drive identity must be a lowercase SHA-256 from the fresh drive scan")
+        raise RestoreError(
+            "partition restore is locked; it runs only from ARCWYRE Drive's authorized write flow"
+        )
+    if len(identity_sha256) != 64 or any(
+        c not in "0123456789abcdef" for c in identity_sha256
+    ):
+        raise RestoreError(
+            "drive identity must be a lowercase SHA-256 from the fresh drive scan"
+        )
     if cap.source_kind(target) != "partition":
         raise RestoreError("the target must be a partition, never a whole drive")
-    if _norm(cap.source_whole_disk(target)) != _norm(cap.source_whole_disk(parent_disk)) or cap.source_kind(parent_disk) != "disk":
+    if (
+        _norm(cap.source_whole_disk(target))
+        != _norm(cap.source_whole_disk(parent_disk))
+        or cap.source_kind(parent_disk) != "disk"
+    ):
         raise RestoreError(f"{target} is not a partition of {parent_disk}")
     if not image.is_file():
         raise RestoreError("the image file does not exist")
     if image.name.endswith((".gz", ".xz")):
-        raise RestoreError("expand the compressed capture first; only raw images are written")
+        raise RestoreError(
+            "expand the compressed capture first; only raw images are written"
+        )
     image_size = image.stat().st_size
     if image_size == 0 or image_size % 512:
-        raise RestoreError("the image must be a non-empty whole number of 512-byte sectors")
+        raise RestoreError(
+            "the image must be a non-empty whole number of 512-byte sectors"
+        )
     image_sha = sha256_file(image)
     expected = authorization_phrase(target, identity_sha256, image_sha)
     if authorization != expected:
-        raise RestoreError("authorization phrase does not match this partition, drive and image")
+        raise RestoreError(
+            "authorization phrase does not match this partition, drive and image"
+        )
 
     writer = open_target_fn(target)
     try:
         if image_size > writer.size:
-            raise RestoreError(f"the image ({image_size} bytes) is larger than the partition ({writer.size} bytes)")
+            raise RestoreError(
+                f"the image ({image_size} bytes) is larger than the partition ({writer.size} bytes)"
+            )
         with image.open("rb") as src:
             offset = 0
             for block in iter(lambda: src.read(BLOCK), b""):
@@ -169,7 +211,9 @@ def restore(
         for offset in range(0, image_size, BLOCK):
             readback.update(writer.read_at(offset, min(BLOCK, image_size - offset)))
         if readback.hexdigest() != image_sha:
-            raise RestoreError("read-back does not match the image; the partition contents are not trustworthy")
+            raise RestoreError(
+                "read-back does not match the image; the partition contents are not trustworthy"
+            )
         partition_size = writer.size
     finally:
         writer.close()
@@ -188,24 +232,47 @@ def restore(
         "readback_verified": True,
         "whole_disk_written": False,
     }
-    receipt["receipt_sha256"] = hashlib.sha256(json.dumps(receipt, sort_keys=True).encode()).hexdigest()
+    receipt["receipt_sha256"] = hashlib.sha256(
+        json.dumps(receipt, sort_keys=True).encode()
+    ).hexdigest()
     return receipt
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--target", required=True, help="partition to overwrite")
     parser.add_argument("--parent-disk", required=True)
     parser.add_argument("--identity-sha256", required=True)
     parser.add_argument("--authorization", required=True)
-    parser.add_argument("--phrase-only", action="store_true", help="print the authorization phrase for this image and exit")
+    parser.add_argument(
+        "--phrase-only",
+        action="store_true",
+        help="print the authorization phrase for this image and exit",
+    )
     args = parser.parse_args(argv)
     try:
         if args.phrase_only:
-            print(json.dumps({"ok": True, "authorization_phrase": authorization_phrase(args.target, args.identity_sha256, sha256_file(args.image))}))
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "authorization_phrase": authorization_phrase(
+                            args.target, args.identity_sha256, sha256_file(args.image)
+                        ),
+                    }
+                )
+            )
             return 0
-        receipt = restore(args.image, args.target, args.parent_disk, args.identity_sha256.lower(), args.authorization)
+        receipt = restore(
+            args.image,
+            args.target,
+            args.parent_disk,
+            args.identity_sha256.lower(),
+            args.authorization,
+        )
     except (RestoreError, cap.CaptureError, OSError, ValueError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))
         return 2
