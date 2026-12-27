@@ -248,6 +248,13 @@ class MacTests(unittest.TestCase):
         self.assertEqual(disks["/dev/disk0"]["verdict"], "healthy")
         self.assertEqual(disks["/dev/disk4"]["verdict"], "unknown")
 
+    def test_a_listed_drive_that_cannot_be_read_marks_the_scan_failed(self):
+        listing = plistlib.dumps({"WholeDisks": ["disk0"]}).decode()
+        run = fake_runner({"list -plist physical": (0, listing)})
+        report = diag.collect("macos", run, smartctl="")
+        self.assertEqual(report["disks"], [])
+        self.assertIn("disk0", report["drive_scan_error"])
+
 
 class WindowsTests(unittest.TestCase):
     def test_windows_report(self):
