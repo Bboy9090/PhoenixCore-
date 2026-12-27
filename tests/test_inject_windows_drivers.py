@@ -115,6 +115,15 @@ class InspectionTests(unittest.TestCase):
         )
         self.assertFalse(unchecked["approved"])
 
+    def test_a_version_header_with_a_trailing_comment_is_read(self):
+        folder = self.tmp / "commented"
+        folder.mkdir()
+        (folder / "net.inf").write_text(
+            '[Version] ; version information\r\nSignature="$Windows NT$"\r\n'
+            "CatalogFile=net.cat\r\n\r\n[Manufacturer] ; vendors\r\n"
+        )
+        self.assertEqual(inj.inf_catalogs(folder / "net.inf"), ["net.cat"])
+
     def test_catalog_parsing_handles_utf16_and_decorations(self):
         make_package(self.tmp / "a", utf16=True)
         self.assertEqual(inj.inf_catalogs(self.tmp / "a" / "net.inf"), ["net.cat"])

@@ -65,7 +65,8 @@ def inf_catalogs(path: Path) -> list[str]:
     """Catalog file names an INF declares in its [Version] section."""
     text = read_inf(path)
     version = re.search(
-        r"^\s*\[Version\]\s*$(.*?)(?=^\s*\[|\Z)",
+        # A section header may carry a trailing ";" comment.
+        r"^\s*\[Version\]\s*(?:;[^\n]*)?$(.*?)(?=^\s*\[|\Z)",
         text,
         re.IGNORECASE | re.MULTILINE | re.DOTALL,
     )
