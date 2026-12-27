@@ -90,7 +90,10 @@ export default function GuideScreen() {
           {guides.map((saved, index) => (
             <View key={`${saved.guide?.guide_sha256}-${index}`} style={{ gap: 4 }}>
               <Choice label={`${saved.guide?.os_name} · ${saved.guide?.target_model}`} detail={new Date(saved.saved_at_unix * 1000).toLocaleString()} onPress={() => setOpen({ guide: saved.guide, persisted: saved.persisted !== false })} />
-              <Button label="Delete" kind="quiet" onPress={() => deleteGuide(index)} />
+              <Button label="Delete" kind="quiet" onPress={async () => {
+                if (!(await deleteGuide(index))) setError('This guide could not be deleted from the phone. It is still saved; try again.');
+                else setError(null);
+              }} />
             </View>
           ))}
         </Card>
