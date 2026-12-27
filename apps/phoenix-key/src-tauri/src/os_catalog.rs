@@ -162,6 +162,8 @@ mod tests {
             partition_layout: PartitionLayoutSummary {
                 scheme: "EL_TORITO".to_string(),
                 has_mbr: false,
+                mbr_boot_code_present: false,
+                mbr_protective_only: false,
                 has_gpt: false,
                 has_el_torito: true,
                 has_udf_anchor: false,
