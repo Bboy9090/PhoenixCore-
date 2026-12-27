@@ -826,15 +826,28 @@ pub fn inspect_fastboot_factory(dir: &Path, compute_hashes: bool) -> FastbootFac
     if let Some(zip) = &update_archive {
         match list_zip(zip) {
             Ok(entries) => {
-                if info.source.is_none() {
-                    if let Some(entry) = entries.iter().find(|e| e.name == "android-info.txt") {
-                        match read_zip_member(zip, entry, MAX_ANDROID_INFO_BYTES).map(|b| String::from_utf8_lossy(&b).to_string()) {
-                            Ok(text) => {
-                                info = parse_android_info(&text);
-                                info.source = Some(format!("{}!/android-info.txt", zip.file_name().and_then(|n| n.to_str()).unwrap_or("image.zip")));
+                // The archive's own requirements always count: a standalone
+                // android-info.txt may be left over from another build.
+                if let Some(entry) = entries.iter().find(|e| e.name == "android-info.txt") {
+                    match read_zip_member(zip, entry, MAX_ANDROID_INFO_BYTES).map(|b| String::from_utf8_lossy(&b).to_string()) {
+                        Ok(text) => {
+                            let mut archived = parse_android_info(&text);
+                            archived.source = Some(format!("{}!/android-info.txt", zip.file_name().and_then(|n| n.to_str()).unwrap_or("image.zip")));
+                            if info.source.is_some()
+                                && (info.board != archived.board
+                                    || info.version_bootloader != archived.version_bootloader
+                                    || info.version_baseband != archived.version_baseband
+                                    || info.requirements != archived.requirements)
+                            {
+                                errors.push(format!(
+                                    "the android-info.txt beside the image zip (board {}) disagrees with the one inside it (board {}); remove the one that does not belong to this build",
+                                    info.board.as_deref().unwrap_or("not set"),
+                                    archived.board.as_deref().unwrap_or("not set")
+                                ));
                             }
-                            Err(e) => errors.push(format!("image zip: cannot use android-info.txt: {e}")),
+                            info = archived;
                         }
+                        Err(e) => errors.push(format!("image zip: cannot use android-info.txt: {e}")),
                     }
                 }
                 images = entries.into_iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".img")).collect();
@@ -1187,6 +1200,20 @@ mod tests {
         assert!(!report.valid, "{:?}", report.android_info.board);
         assert!(report.android_info.board.is_none());
         assert!(report.errors.iter().any(|e| e.contains("android-info.txt") && e.contains("CRC-32")), "{:?} {:?}", report.errors, report.warnings);
+    }
+
+    #[test]
+    fn a_leftover_android_info_that_disagrees_with_the_archive_is_a_problem() {
+        let tmp = TempDir::new("fastboot-info-conflict");
+        fs::write(tmp.0.join("bootloader-panther-cloudripper-1.0.img"), b"bl").unwrap();
+        fs::write(tmp.0.join("android-info.txt"), "require board=oriole\n").unwrap();
+        let zip = zip_with(&[("android-info.txt", b"require board=panther\n", false), ("boot.img", b"kernel", false)]);
+        fs::write(tmp.0.join("image-panther-x.zip"), zip).unwrap();
+        let report = inspect_fastboot_factory(&tmp.0, false);
+        assert!(!report.valid);
+        assert!(report.errors.iter().any(|e| e.contains("disagrees")), "{:?}", report.errors);
+        assert_eq!(report.android_info.board.as_deref(), Some("panther"));
+        assert_eq!(report.android_info.source.as_deref(), Some("image-panther-x.zip!/android-info.txt"));
     }
 
     #[test]
