@@ -194,6 +194,7 @@ def extract(iso_path: Path, dest: Path) -> dict[str, Any]:
             if depth > 32:
                 raise FileCopyError("ISO directory tree is deeper than 32 levels")
             seen: set[str] = set()
+            seen_exact: set[str] = set()
             for entry in _entries(iso, extent):
                 name = entry["name"]
                 # A name comes from the ISO, so it must be one plain path
@@ -210,15 +211,20 @@ def extract(iso_path: Path, dest: Path) -> dict[str, Any]:
                         f"the ISO contains an unsafe file name: {name!r}"
                     )
                 path = f"{rel}/{name}" if rel else name
-                if (
-                    entry["multi_extent"]
-                    or entry["name"].lower() in seen
-                    and not entry["dir"]
-                ):
+                if entry["multi_extent"] or (name in seen_exact and not entry["dir"]):
+                    # A file stored in several extents repeats its record.
                     raise FileCopyError(
                         f"{path} is 4 GiB or larger (stored in several ISO extents); FAT32 cannot hold it"
                     )
-                seen.add(entry["name"].lower())
+                if name.lower() in seen:
+                    # FAT32 (and Windows and default macOS volumes) treat these
+                    # as one name: merging them would lose files, so refuse
+                    # before anything inside is extracted.
+                    raise FileCopyError(
+                        f"{path} differs from another name in the same folder only by letter case; FAT32 cannot hold both"
+                    )
+                seen.add(name.lower())
+                seen_exact.add(name)
                 if entry["symlink"]:
                     skipped_links.append(path)
                     continue
