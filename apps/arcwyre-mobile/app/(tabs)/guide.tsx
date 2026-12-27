@@ -35,7 +35,7 @@ function GuideView({ guide, persisted }: { guide: any; persisted: boolean }) {
 
 export default function GuideScreen() {
   const params = useLocalSearchParams<{ families?: string }>();
-  const { pairing, request, guides, saveGuide, deleteGuide } = useLink();
+  const { pairing, request, guides, guidesError, saveGuide, deleteGuide } = useLink();
   const [catalog, setCatalog] = useState<CatalogEntry[] | null>(null);
   const [model, setModel] = useState('');
   const [arch, setArch] = useState('x86_64');
@@ -85,6 +85,7 @@ export default function GuideScreen() {
   return (
     <Screen eyebrow="TAKE IT TO THE BROKEN COMPUTER" title="Guides">
       {/* Errors (a failed deletion included) show whether or not the phone is paired. */}
+      {guidesError ? <Notice text={`Guides saved earlier on this phone could not be loaded: ${guidesError}. They are left untouched; new guides are kept only until the app closes.`} /> : null}
       {error ? <Notice text={error} /> : null}
       {guides.length > 0 ? (
         <Card>
