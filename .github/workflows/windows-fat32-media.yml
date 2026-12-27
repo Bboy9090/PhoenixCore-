@@ -2,7 +2,8 @@ name: Windows FAT32 Media Plan
 
 on:
   pull_request:
-    branches: ["main"]
+    # ARCWYRE Drive work lands as PRs stacked on feat/arcwyre-drive-* bases.
+    branches: ["main", "feat/arcwyre-drive-**"]
     paths:
       - "scripts/hardware/plan_fat32_windows_media.py"
       - "scripts/hardware/stage_windows_install_media.py"
