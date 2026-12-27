@@ -183,6 +183,11 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
           .filter((d) => d.verdict === "failing" || d.verdict === "attention")
           .map((d) => `${d.model ?? d.device}: ${d.verdict}${d.verdict_reasons?.length ? ` (${d.verdict_reasons.join(", ")})` : ""}`);
         const bootNote = outputField(result, "boot_note");
+        // Files a step produced are named in its detail and the run receipt,
+        // so they can be found without searching the app's storage folder.
+        const produced = (["output_wim", "image_path"] as const)
+          .map((key) => outputField(result, key))
+          .filter((v): v is string => typeof v === "string" && v.length > 0);
         const notes = [
           ...(typeof bootNote === "string" && bootNote ? [`boot instructions: ${bootNote}`] : []),
           ...(wipes_userdata ? ["this firmware set erases the phone's data"] : []),
@@ -191,7 +196,8 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
           ...(Array.isArray(tools_missing) ? tools_missing.map((t) => `not available: ${String(t)}`) : []),
           ...(Array.isArray(warnings) ? warnings.map(String) : []),
         ];
-        const detail = notes.length ? `done; warnings: ${notes.join("; ")}` : "done";
+        const saved = produced.length ? `; saved ${produced.join(", ")}` : "";
+        const detail = `done${saved}${notes.length ? `; warnings: ${notes.join("; ")}` : ""}`;
         done.push({ index: step.index, action: step.action, status: "ok", detail, result });
       } catch (e) {
         done.push({ index: step.index, action: step.action, status: "failed", detail: String(e) });
