@@ -20,6 +20,9 @@ on:
       - "scripts/hardware/capture_linux_drive_evidence.py"
       - "scripts/hardware/capture_macos_drive_evidence.py"
       - "tests/test_posix_sacrificial_writer.py"
+      - "scripts/hardware/verify_os_image.py"
+      - "tests/test_verify_os_image.py"
+      - "catalog/os_image_catalog.json"
       - ".github/workflows/phoenix-key-desktop.yml"
 
 permissions:
@@ -57,6 +60,8 @@ jobs:
           python-version: '3.12'
       - name: Writer contract tests
         run: python -m unittest tests.test_posix_sacrificial_writer -v
+      - name: OS image verification tests
+        run: python -m unittest tests.test_verify_os_image -v
       - name: Loop-device write/read-back and mounted-refusal tests (disposable loop device only)
         if: runner.os == 'Linux'
         run: sudo -E env "PATH=$PATH" python -m unittest tests.test_posix_sacrificial_writer.LoopDeviceTests -v

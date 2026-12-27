@@ -1,0 +1,282 @@
+[
+ {
+  "name": "ASUS Chromebook CM14 (CM1402C)",
+  "file": "chromeos_16700.71.0_corsola_recovery_ltc-channel_CorsolaMPKeys-v25.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16700.71.0_corsola_recovery_ltc-channel_CorsolaMPKeys-v25.bin.zip",
+  "channel": "LTC",
+  "version": "16700.71.0",
+  "sha1": "1ebed2446a88c0f9dc9f688ddd457dfd235c7013",
+  "zipfilesize": 2864254195,
+  "filesize": 5805241856
+ },
+ {
+  "name": "ADVAN Chromebook 116J",
+  "file": "chromeos_16700.71.0_dedede_recovery_ltc-channel_DededeMPKeys-v59.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16700.71.0_dedede_recovery_ltc-channel_DededeMPKeys-v59.bin.zip",
+  "channel": "LTC",
+  "version": "16700.71.0",
+  "sha1": "2f90af8826a3e8dbe67a09d4d4c87fc95e098492",
+  "zipfilesize": 2328181479,
+  "filesize": 4325726720
+ },
+ {
+  "name": "ASUS Chromebook Flip C436FA",
+  "file": "chromeos_16700.71.0_hatch_recovery_ltc-channel_HatchMPKeys-v14.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16700.71.0_hatch_recovery_ltc-channel_HatchMPKeys-v14.bin.zip",
+  "channel": "LTC",
+  "version": "16700.71.0",
+  "sha1": "fa36455f98c8a211ddc928e9a30f6cdb832a3dae",
+  "zipfilesize": 1922131634,
+  "filesize": 4963260928
+ },
+ {
+  "name": "Lenovo Chromebook (15\", 10)",
+  "file": "chromeos_16503.86.0_nissa_recovery_ltc-channel_NissaMPKeys-v70.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16503.86.0_nissa_recovery_ltc-channel_NissaMPKeys-v70.bin.zip",
+  "channel": "LTC",
+  "version": "16503.86.0",
+  "sha1": "82494f14b04f8b4fe1f74886aa86c7ca6d0ae999",
+  "zipfilesize": 5441321978,
+  "filesize": 7820313088
+ },
+ {
+  "name": "ASUS Chromebook CR11 (CR1104CTA) / ASUS Chromebook CR12 (CR1204CTA)",
+  "file": "chromeos_16700.71.0_nissa_recovery_ltc-channel_NissaMPKeys-v76.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16700.71.0_nissa_recovery_ltc-channel_NissaMPKeys-v76.bin.zip",
+  "channel": "LTC",
+  "version": "16700.71.0",
+  "sha1": "b2fda1d3e97d001908ed84b38e4c16338c15ef8a",
+  "zipfilesize": 4544235263,
+  "filesize": 6860931072
+ },
+ {
+  "name": "ASUS Chromebook CM14 (CM1402C)",
+  "file": "chromeos_16700.71.0_corsola_recovery_lts-channel_CorsolaMPKeys-v25.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16700.71.0_corsola_recovery_lts-channel_CorsolaMPKeys-v25.bin.zip",
+  "channel": "LTR",
+  "version": "16700.71.0",
+  "sha1": "96d87d5a0178b826a0a6a53070d8d0d1e890e104",
+  "zipfilesize": 2864248064,
+  "filesize": 5805241856
+ },
+ {
+  "name": "ADVAN Chromebook 116J",
+  "file": "chromeos_16700.71.0_dedede_recovery_lts-channel_DededeMPKeys-v59.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16700.71.0_dedede_recovery_lts-channel_DededeMPKeys-v59.bin.zip",
+  "channel": "LTR",
+  "version": "16700.71.0",
+  "sha1": "3eee6bced5f85f4523fe4233f5e0ec22f81194a0",
+  "zipfilesize": 2328174913,
+  "filesize": 4325726720
+ },
+ {
+  "name": "ASUS Chromebook Flip C436FA",
+  "file": "chromeos_16700.71.0_hatch_recovery_lts-channel_HatchMPKeys-v14.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16700.71.0_hatch_recovery_lts-channel_HatchMPKeys-v14.bin.zip",
+  "channel": "LTR",
+  "version": "16700.71.0",
+  "sha1": "b2a827e7792f54087c2c9a533ec1c1fd5824f687",
+  "zipfilesize": 1922132379,
+  "filesize": 4963260928
+ },
+ {
+  "name": "Lenovo Chromebook (15\", 10)",
+  "file": "chromeos_16503.97.0_nissa_recovery_lts-channel_NissaMPKeys-v70.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16503.97.0_nissa_recovery_lts-channel_NissaMPKeys-v70.bin.zip",
+  "channel": "LTR",
+  "version": "16503.97.0",
+  "sha1": "ac55f66791f0a8efadab9b02e7112bc418caa289",
+  "zipfilesize": 5444672119,
+  "filesize": 7820362240
+ },
+ {
+  "name": "ASUS Chromebook CR11 (CR1104CTA) / ASUS Chromebook CR12 (CR1204CTA)",
+  "file": "chromeos_16700.71.0_nissa_recovery_lts-channel_NissaMPKeys-v76.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16700.71.0_nissa_recovery_lts-channel_NissaMPKeys-v76.bin.zip",
+  "channel": "LTR",
+  "version": "16700.71.0",
+  "sha1": "bb3e3d6c8596a3d41a816c530cab8240b78ddb67",
+  "zipfilesize": 4544253050,
+  "filesize": 6860931072
+ },
+ {
+  "name": "HP Fortis Flip G1m 11 Chromebook / HP Fortis Flip G1m 11 Chromebook Enterprise",
+  "file": "chromeos_16883.10.0_corsola_recovery_beta-channel_CorsolaMPKeys-v25.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16883.10.0_corsola_recovery_beta-channel_CorsolaMPKeys-v25.bin.zip",
+  "channel": "BETA",
+  "version": "16883.10.0",
+  "sha1": "a9a3b410d80927bfa313ca186566e5145b597c97",
+  "zipfilesize": 2893054785,
+  "filesize": 5805241856
+ },
+ {
+  "name": "ASUS Chromebook CM14 (CM1402C)",
+  "file": "chromeos_16905.17.0_corsola_recovery_beta-channel_CorsolaMPKeys-v25.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16905.17.0_corsola_recovery_beta-channel_CorsolaMPKeys-v25.bin.zip",
+  "channel": "BETA",
+  "version": "16905.17.0",
+  "sha1": "627db3c1e6a9c50081d9c6481cdd6b9d94ec44b5",
+  "zipfilesize": 2886090448,
+  "filesize": 5805606912
+ },
+ {
+  "name": "ADVAN Chromebook 116J",
+  "file": "chromeos_16905.17.0_dedede_recovery_beta-channel_DededeMPKeys-v59.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16905.17.0_dedede_recovery_beta-channel_DededeMPKeys-v59.bin.zip",
+  "channel": "BETA",
+  "version": "16905.17.0",
+  "sha1": "c81f0acffb7df4cc4b0f84dfaa43a34de1816a84",
+  "zipfilesize": 2486391090,
+  "filesize": 4325726720
+ },
+ {
+  "name": "ASUS Chromebook Flip C436FA",
+  "file": "chromeos_16905.17.0_hatch_recovery_beta-channel_HatchMPKeys-v14.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16905.17.0_hatch_recovery_beta-channel_HatchMPKeys-v14.bin.zip",
+  "channel": "BETA",
+  "version": "16905.17.0",
+  "sha1": "45ff658813136c3c73d9cf9b532ef7cb2109609e",
+  "zipfilesize": 1930300233,
+  "filesize": 4963260928
+ },
+ {
+  "name": "ASUS Chromebook CR11 (CR1104CTA) / ASUS Chromebook CR12 (CR1204CTA)",
+  "file": "chromeos_16905.17.0_nissa_recovery_beta-channel_NissaMPKeys-v76.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16905.17.0_nissa_recovery_beta-channel_NissaMPKeys-v76.bin.zip",
+  "channel": "BETA",
+  "version": "16905.17.0",
+  "sha1": "dae424d375f0f40e7ced9d16ed4131caddede0e9",
+  "zipfilesize": 4590592156,
+  "filesize": 6930267648
+ },
+ {
+  "name": "HP Fortis Flip G1m 11 Chromebook / HP Fortis Flip G1m 11 Chromebook Enterprise",
+  "file": "chromeos_16868.24.0_corsola_recovery_stable-channel_CorsolaMPKeys-v25.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16868.24.0_corsola_recovery_stable-channel_CorsolaMPKeys-v25.bin.zip",
+  "channel": "STABLE",
+  "version": "16868.24.0",
+  "sha1": "c9d29bacb5f3761d2a8d99f326025c6993bc6a6e",
+  "zipfilesize": 2883390347,
+  "filesize": 5805241856
+ },
+ {
+  "name": "ASUS Chromebook CM14 (CM1402C)",
+  "file": "chromeos_16868.39.0_corsola_recovery_stable-channel_CorsolaMPKeys-v25.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16868.39.0_corsola_recovery_stable-channel_CorsolaMPKeys-v25.bin.zip",
+  "channel": "STABLE",
+  "version": "16868.39.0",
+  "sha1": "1ea5bc37a87c7438e32366500c8a0a9dbfc7a29d",
+  "zipfilesize": 2883731373,
+  "filesize": 5805241856
+ },
+ {
+  "name": "ADVAN Chromebook 116J",
+  "file": "chromeos_16868.39.0_dedede_recovery_stable-channel_DededeMPKeys-v59.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16868.39.0_dedede_recovery_stable-channel_DededeMPKeys-v59.bin.zip",
+  "channel": "STABLE",
+  "version": "16868.39.0",
+  "sha1": "2958d67578727480c9a7737cd20bff1eb781e996",
+  "zipfilesize": 2493519304,
+  "filesize": 4325726720
+ },
+ {
+  "name": "ASUS Chromebook Flip C436FA",
+  "file": "chromeos_16868.39.0_hatch_recovery_stable-channel_HatchMPKeys-v14.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16868.39.0_hatch_recovery_stable-channel_HatchMPKeys-v14.bin.zip",
+  "channel": "STABLE",
+  "version": "16868.39.0",
+  "sha1": "3a4d4391b52ae1b76ae3a272df6721e7d9d9022f",
+  "zipfilesize": 1941220145,
+  "filesize": 4963260928
+ },
+ {
+  "name": "Acer Chromebook 511(C737/C737T/C737L/C737LT/C737-TCO/C737T-TCO/C737L-TCO/C737LT-TCO)",
+  "file": "chromeos_16868.37.0_nissa_recovery_stable-channel_NissaMPKeys-v76.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16868.37.0_nissa_recovery_stable-channel_NissaMPKeys-v76.bin.zip",
+  "channel": "STABLE",
+  "version": "16868.37.0",
+  "sha1": "a91e3d1218c6afe1bc9f6f6095b887128618e9af",
+  "zipfilesize": 4611876850,
+  "filesize": 6929555968
+ },
+ {
+  "name": "ASUS Chromebook CR11 (CR1104CTA) / ASUS Chromebook CR12 (CR1204CTA)",
+  "file": "chromeos_16868.39.0_nissa_recovery_stable-channel_NissaMPKeys-v76.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16868.39.0_nissa_recovery_stable-channel_NissaMPKeys-v76.bin.zip",
+  "channel": "STABLE",
+  "version": "16868.39.0",
+  "sha1": "b5cadc55b8cc88c5695afaf5e47669748c037876",
+  "zipfilesize": 4619954868,
+  "filesize": 6929564672
+ },
+ {
+  "name": "EP20TN1C",
+  "file": "chromeos_16868.42.0_nissa_recovery_stable-channel_NissaMPKeys-v76.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16868.42.0_nissa_recovery_stable-channel_NissaMPKeys-v76.bin.zip",
+  "channel": "STABLE",
+  "version": "16868.42.0",
+  "sha1": "1e90bec786546fca7b439d15708ce843b0a98665",
+  "zipfilesize": 4611835718,
+  "filesize": 6929429504
+ },
+ {
+  "name": "ChromeOS Flex",
+  "file": "chromeos_16700.71.0_reven_recovery_ltc-channel_RevenMPKeys-v11.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16700.71.0_reven_recovery_ltc-channel_RevenMPKeys-v11.bin.zip",
+  "channel": "LTC",
+  "version": "16700.71.0",
+  "sha1": "aa107a9ed1ffd24d7b31108fc78c6e655ac38caa",
+  "zipfilesize": 1327208109,
+  "filesize": 9523261952
+ },
+ {
+  "name": "ChromeOS Flex",
+  "file": "chromeos_16700.71.0_reven_recovery_lts-channel_RevenMPKeys-v11.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16700.71.0_reven_recovery_lts-channel_RevenMPKeys-v11.bin.zip",
+  "channel": "LTR",
+  "version": "16700.71.0",
+  "sha1": "773c559c6fa9f91caef49927456f81e929cbff4d",
+  "zipfilesize": 1327208674,
+  "filesize": 9523261952
+ },
+ {
+  "name": "ChromeOS Flex",
+  "file": "chromeos_16916.0.0_reven_recovery_dev-channel_RevenMPKeys-v11.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16916.0.0_reven_recovery_dev-channel_RevenMPKeys-v11.bin.zip",
+  "channel": "DEV",
+  "version": "16916.0.0",
+  "sha1": "02616f2703ccf15bdf0a3c5bdd7c8ef97a051cd9",
+  "zipfilesize": 1342292726,
+  "filesize": 9523261952
+ },
+ {
+  "name": "ChromeOS Flex",
+  "file": "chromeos_16905.17.0_reven_recovery_beta-channel_RevenMPKeys-v11.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16905.17.0_reven_recovery_beta-channel_RevenMPKeys-v11.bin.zip",
+  "channel": "BETA",
+  "version": "16905.17.0",
+  "sha1": "0a5bddfd7eff8bd0fc7e1c41576b5a86689c7ead",
+  "zipfilesize": 1347982104,
+  "filesize": 9523261952
+ },
+ {
+  "name": "ChromeOS Flex",
+  "file": "chromeos_16868.39.0_reven_recovery_stable-channel_RevenMPKeys-v11.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16868.39.0_reven_recovery_stable-channel_RevenMPKeys-v11.bin.zip",
+  "channel": "STABLE",
+  "version": "16868.39.0",
+  "sha1": "d01e6af20189455a1667f12ee0dc1295547368cc",
+  "zipfilesize": 1357594618,
+  "filesize": 9523261952
+ },
+ {
+  "name": "Galaxy Chromebook Go",
+  "file": "chromeos_16700.71.0_dedede_recovery_ltc-channel_DededeMPKeys-v59.bin",
+  "url": "https://dl.google.com/dl/edgedl/chromeos/recovery/chromeos_16700.71.0_dedede_recovery_ltc-channel_DededeMPKeys-v59.bin.zip",
+  "channel": "LTC",
+  "version": "16700.71.0",
+  "sha1": "2f90af8826a3e8dbe67a09d4d4c87fc95e098492",
+  "zipfilesize": 2328181479,
+  "filesize": 4325726720
+ }
+]
