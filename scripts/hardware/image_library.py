@@ -248,10 +248,6 @@ def fetch_small_bytes(url: str, limit: int = MAX_MANIFEST_BYTES) -> bytes:
     return data
 
 
-def fetch_small(url: str, limit: int = MAX_MANIFEST_BYTES) -> str:
-    return fetch_small_bytes(url, limit).decode("utf-8", errors="replace")
-
-
 def trusted_keys(lib: "Library") -> list[dict[str, Any]]:
     index = lib.root / "publisher-keys" / "index.json"
     if not index.exists():
@@ -398,7 +394,7 @@ def _verify_item(
     item: dict[str, Any],
     entry: dict[str, Any],
     sha256: str | None,
-    manifest_text: str | None,
+    manifest_text: str | bytes | None,
     board: str | None,
     signature: bytes | None = None,
 ) -> dict[str, Any]:
@@ -414,7 +410,8 @@ def _verify_item(
             manifest_signature=signature,
             trusted_keys=trusted_keys(lib),
         )
-    except verify_os_image.VerificationError as error:
+    except (verify_os_image.VerificationError, OSError, ValueError) as error:
+        # OSError covers an unreachable checksum or recovery feed.
         item["status"] = "failed"
         item["verification"] = {
             "verified": False,
@@ -480,7 +477,8 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
     signature = None
     signature_rel = None
     if args.manifest_url:
-        manifest_text = fetch_small(args.manifest_url)
+        # Bytes, exactly as published: a detached signature covers them.
+        manifest_text = fetch_small_bytes(args.manifest_url)
     if args.signature_url:
         if not args.manifest_url:
             raise LibraryError(
@@ -507,7 +505,7 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
         meta_path.unlink(missing_ok=True)
         if manifest_text is not None:
             manifest_path = lib.manifests / f"{item_id}.txt"
-            manifest_path.write_text(manifest_text, encoding="utf-8")
+            manifest_path.write_bytes(manifest_text)
             manifest_rel = str(manifest_path.relative_to(lib.root))
         if signature is not None:
             signature_path = lib.manifests / f"{item_id}.sig"
@@ -530,14 +528,19 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
             "signature_url": args.signature_url,
             "signature_path": signature_rel,
             "downloaded_at": now_iso(),
+            # Kept so "Verify again" can check a ChromeOS image for the same board.
+            "board": args.board,
             "status": "unverified",
         }
+        # Record the finished download before verifying it: if verification is
+        # interrupted or its feed is unreachable, the image is still listed.
+        data["items"] = [i for i in data["items"] if i.get("id") != item_id] + [item]
+        lib.save(data)
         if not args.no_verify:
             _verify_item(
                 lib, item, entry, args.sha256, manifest_text, args.board, signature
             )
-        data["items"] = [i for i in data["items"] if i.get("id") != item_id] + [item]
-        lib.save(data)
+            lib.save(data)
     progress.update(force=True, state="done", status=item["status"], item_id=item_id)
     return {"ok": True, "item": item}
 
@@ -624,23 +627,20 @@ def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
         entry = verify_os_image.load_entry(args.catalog, item["catalog_entry_id"])
         manifest_text = None
         if args.manifest:
-            manifest_text = Path(args.manifest).read_text(
-                encoding="utf-8", errors="replace"
-            )
+            manifest_text = Path(args.manifest).read_bytes()
         elif item.get("manifest_path") and not args.sha256:
             # An explicitly supplied SHA-256 replaces the cached checksum list
             # (verify_publisher accepts exactly one of the two).
-            manifest_text = lib.contained(lib.root / item["manifest_path"]).read_text(
-                encoding="utf-8", errors="replace"
-            )
+            manifest_text = lib.contained(lib.root / item["manifest_path"]).read_bytes()
         signature = None
         if args.signature:
             signature = Path(args.signature).read_bytes()
         elif item.get("signature_path") and not args.manifest:
             signature = lib.contained(lib.root / item["signature_path"]).read_bytes()
-        _verify_item(
-            lib, item, entry, args.sha256, manifest_text, args.board, signature
-        )
+        board = args.board or item.get("board")
+        if args.board:
+            item["board"] = args.board
+        _verify_item(lib, item, entry, args.sha256, manifest_text, board, signature)
         # A re-identified item replaces any older record of the same contents.
         data["items"] = [
             i for i in data["items"] if i is item or i.get("id") != item["id"]
