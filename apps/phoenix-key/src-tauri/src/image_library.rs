@@ -33,6 +33,10 @@ struct DownloadJob {
 }
 
 static JOB: Mutex<Option<DownloadJob>> = Mutex::new(None);
+/// The last finished download's status, kept until the next download starts
+/// so every view polling it (Image Library, a running recipe) sees the same
+/// outcome; reading it never consumes it.
+static LAST_FINISHED: Mutex<Option<Value>> = Mutex::new(None);
 
 /// Per-user data folder, following each platform's convention.
 pub fn library_root() -> Result<PathBuf, String> {
@@ -204,6 +208,10 @@ pub fn start_download(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot start the download: {e}"))?;
+    if let Ok(mut last) = LAST_FINISHED.lock() {
+        *last = None;
+    }
+    let job_id = lock_token.clone();
     *slot = Some(DownloadJob {
         child,
         lock_token,
@@ -212,13 +220,14 @@ pub fn start_download(
         catalog_entry_id: catalog_entry_id.trim().to_string(),
         url: url.trim().to_string(),
     });
-    Ok(json!({ "started": true }))
+    Ok(json!({ "started": true, "job_id": job_id }))
 }
 
 pub fn download_status() -> Result<Value, String> {
     let mut slot = JOB.lock().map_err(|_| "download state unavailable".to_string())?;
     let Some(job) = slot.as_mut() else {
-        return Ok(json!({ "active": false }));
+        let last = LAST_FINISHED.lock().ok().and_then(|l| l.clone());
+        return Ok(last.unwrap_or_else(|| json!({ "active": false })));
     };
     let progress: Value = fs::read_to_string(&job.progress)
         .ok()
@@ -226,18 +235,21 @@ pub fn download_status() -> Result<Value, String> {
         .unwrap_or(Value::Null);
     let finished = job.child.try_wait().map_err(|e| e.to_string())?;
     if finished.is_none() {
-        return Ok(json!({ "active": true, "catalog_entry_id": job.catalog_entry_id, "url": job.url, "progress": progress }));
+        return Ok(json!({ "active": true, "job_id": job.lock_token, "catalog_entry_id": job.catalog_entry_id, "url": job.url, "progress": progress }));
     }
     let mut stdout = String::new();
     if let Some(mut out) = job.child.stdout.take() {
         let _ = out.read_to_string(&mut stdout);
     }
     let result = last_json_line(&stdout).unwrap_or_else(|e| json!({ "ok": false, "detail": e }));
-    let finished_job = slot.take();
-    if let Some(done) = finished_job {
+    let status = json!({ "active": false, "finished": true, "job_id": job.lock_token, "progress": progress, "result": result });
+    if let Some(done) = slot.take() {
         let _ = fs::remove_dir_all(&done.staging);
     }
-    Ok(json!({ "active": false, "finished": true, "progress": progress, "result": result }))
+    if let Ok(mut last) = LAST_FINISHED.lock() {
+        *last = Some(status.clone());
+    }
+    Ok(status)
 }
 
 pub fn cancel_download() -> Result<Value, String> {

@@ -144,6 +144,16 @@ class FileCopyTests(unittest.TestCase):
         fc.extract(iso, dest)
         self.assertTrue((dest / name).is_file())
 
+    def test_folders_differing_only_by_case_are_refused(self):
+        (self.tree / "Docs").mkdir()
+        (self.tree / "Docs" / "a.txt").write_text("upper")
+        (self.tree / "docs").mkdir()
+        (self.tree / "docs" / "a.txt").write_text("lower")
+        iso = self.tmp / "case.iso"
+        make_iso(self.tree, iso)
+        with self.assertRaisesRegex(fc.FileCopyError, "only by letter case"):
+            fc.extract(iso, self.tmp / "staged")
+
     def test_names_that_leave_the_staging_folder_are_refused(self):
         from unittest import mock
 
