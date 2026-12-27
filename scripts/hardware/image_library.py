@@ -421,6 +421,10 @@ def _verify_item(
         return item
     item["status"] = "verified" if receipt.get("verified") else "failed"
     item["verification"] = receipt
+    if receipt.get("verified") and receipt.get("method") == "operator_supplied_sha256":
+        # Kept apart from the receipt (which a later failure replaces) so
+        # "Verify again" can re-check against the same published checksum.
+        item["operator_sha256"] = receipt.get("expected_sha256")
     after = image.stat()
     unchanged = (before.st_size, before.st_mtime_ns) == (
         after.st_size,
@@ -665,15 +669,37 @@ def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
             signature = Path(args.signature).read_bytes()
         elif item.get("signature_path") and not args.manifest:
             signature = lib.contained(lib.root / item["signature_path"]).read_bytes()
+        sha256 = args.sha256
+        if not sha256 and manifest_text is None:
+            # Re-check against the checksum this image was verified with.
+            previous = item.get("verification") or {}
+            sha256 = item.get("operator_sha256") or (
+                previous.get("expected_sha256")
+                if previous.get("method") == "operator_supplied_sha256"
+                else None
+            )
         board = args.board or item.get("board")
         if args.board:
             item["board"] = args.board
-        _verify_item(lib, item, entry, args.sha256, manifest_text, board, signature)
-        # A re-identified item replaces any older record of the same contents.
+        _verify_item(lib, item, entry, sha256, manifest_text, board, signature)
+        # A re-identified item replaces any older record of the same contents;
+        # files only the replaced records pointed at are removed with them.
+        replaced = [
+            i for i in data["items"] if i is not item and i.get("id") == item["id"]
+        ]
         data["items"] = [
-            i for i in data["items"] if i is item or i.get("id") != item["id"]
+            i for i in data["items"] if not any(i is old for old in replaced)
         ]
         lib.save(data)
+        keys = ("path", "manifest_path", "signature_path")
+        in_use = {i.get(key) for i in data["items"] for key in keys}
+        for old in replaced:
+            for key in keys:
+                if old.get(key) and old[key] not in in_use:
+                    try:
+                        lib.contained(lib.root / old[key]).unlink(missing_ok=True)
+                    except LibraryError:
+                        pass
     return {"ok": True, "item": item}
 
 
@@ -735,9 +761,9 @@ def cmd_remove(args: argparse.Namespace) -> dict[str, Any]:
             i.get(key)
             for i in data["items"]
             if i.get("id") != args.item
-            for key in ("path", "manifest_path")
+            for key in ("path", "manifest_path", "signature_path")
         }
-        for key in ("path", "manifest_path"):
+        for key in ("path", "manifest_path", "signature_path"):
             if item.get(key) and item[key] not in in_use:
                 lib.contained(lib.root / item[key]).unlink(missing_ok=True)
         data["items"] = [i for i in data["items"] if i.get("id") != args.item]

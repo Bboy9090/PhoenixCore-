@@ -18,7 +18,7 @@
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
@@ -277,10 +277,14 @@ pub fn inspect(text: &str, built_in: bool, trusted: &[TrustedKey]) -> RecipeRepo
     if let Some(list) = doc.get("inputs") {
         match list.as_array() {
             Some(items) if items.len() <= MAX_INPUTS => {
+                let mut normalized = Vec::new();
                 for (i, item) in items.iter().enumerate() {
                     let name = item.get("name").and_then(Value::as_str).unwrap_or("");
                     let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
-                    if name.is_empty() || name.len() > 32 || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+                    let label = item.get("label");
+                    if label.map(|l| !l.as_str().map(|t| !t.is_empty() && t.len() <= 80).unwrap_or(false)).unwrap_or(false) {
+                        report.errors.push(format!("inputs[{i}]: label must be text of at most 80 characters"));
+                    } else if name.is_empty() || name.len() > 32 || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
                         report.errors.push(format!("inputs[{i}]: name must be lowercase letters or '_'"));
                     } else if !INPUT_KINDS.contains(&kind) {
                         report.errors.push(format!("inputs[{i}]: kind must be one of {}", INPUT_KINDS.join(", ")));
@@ -288,9 +292,16 @@ pub fn inspect(text: &str, built_in: bool, trusted: &[TrustedKey]) -> RecipeRepo
                         report.errors.push(format!("inputs[{i}]: duplicate name '{name}'"));
                     } else {
                         inputs.push((name.to_string(), kind.to_string()));
+                        // Only validated definitions reach the report, so the
+                        // preview of a refused recipe can always be drawn.
+                        let mut def = json!({ "name": name, "kind": kind });
+                        if let Some(text) = label.and_then(Value::as_str) {
+                            def["label"] = json!(text);
+                        }
+                        normalized.push(def);
                     }
                 }
-                report.inputs = items.clone();
+                report.inputs = normalized;
             }
             _ => report.errors.push(format!("inputs must be a list of at most {MAX_INPUTS}")),
         }
@@ -385,6 +396,20 @@ pub const BUILT_IN: &[(&str, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn malformed_inputs_never_reach_the_report() {
+        let text = serde_json::json!({
+            "schema": "arcwyre-drive.recipe.v1", "id": "bad-inputs", "version": "1.0.0", "title": "Bad inputs",
+            "capabilities": ["read"],
+            "inputs": [null, {"name": "image", "kind": "string", "label": {"x": 1}}, {"name": "ok", "kind": "string", "label": "Fine"}],
+            "steps": [{"action": "library.list", "params": {}}]
+        }).to_string();
+        let report = inspect(&text, false, &[]);
+        assert!(!report.valid);
+        assert_eq!(report.inputs, vec![serde_json::json!({"name": "ok", "kind": "string", "label": "Fine"})]);
+        assert!(report.errors.iter().any(|e| e.contains("label")), "{:?}", report.errors);
+    }
+
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
 
