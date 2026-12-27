@@ -16,6 +16,8 @@ const deps: ClientDeps = { fetch: (...args) => fetch(...args), nowUnix, randomBy
 export interface SavedGuide {
   saved_at_unix: number;
   guide: any;
+  /** In memory only: false when this guide could not be written to storage. */
+  persisted?: boolean;
 }
 
 interface LinkState {
@@ -51,7 +53,7 @@ function writeGuides(guides: SavedGuide[]): boolean {
   try {
     const file = guidesFile();
     if (!file.exists) file.create();
-    file.write(JSON.stringify(guides));
+    file.write(JSON.stringify(guides.map(({ saved_at_unix, guide }) => ({ saved_at_unix, guide }))));
     return true;
   } catch {
     return false;
@@ -111,14 +113,17 @@ export function LinkProvider({ children }: { children: ReactNode }) {
   const saveGuide = useCallback(async (guide: any) => {
     const next = [{ saved_at_unix: nowUnix(), guide }, ...guides.filter((g) => g.guide?.guide_sha256 !== guide?.guide_sha256)].slice(0, 20);
     const persisted = writeGuides(next);
-    setGuides(next);
+    // A successful write stores the whole list; a failed one leaves only the
+    // new guide unsaved (the earlier file still holds the others).
+    const marked = next.map((g, i) => (persisted ? { ...g, persisted: true } : i === 0 ? { ...g, persisted: false } : g));
+    setGuides(marked);
     return persisted;
   }, [guides]);
 
   const deleteGuide = useCallback(async (index: number) => {
     const next = guides.filter((_, i) => i !== index);
-    writeGuides(next);
-    setGuides(next);
+    const persisted = writeGuides(next);
+    setGuides(persisted ? next.map((g) => ({ ...g, persisted: true })) : next);
   }, [guides]);
 
   const value = useMemo<LinkState>(() => ({
