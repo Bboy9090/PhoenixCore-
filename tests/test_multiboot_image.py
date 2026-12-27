@@ -630,5 +630,16 @@ class SecureBootProbeTest(unittest.TestCase):
             self.assertNotIn("ARCWYRE_PROBE_OK", refused)
 
 
+class GrubModuleTests(unittest.TestCase):
+    def test_every_menu_command_is_built_into_both_core_images(self):
+        # External modules are not copied onto the image, so a command the
+        # menu uses must be inside the core image itself.
+        menu = mb.render_menu([], "ABCD-1234", probe=False)
+        for command, module in (("reboot", "reboot"), ("halt", "halt")):
+            self.assertIn(f"{{ {command} }}", menu)
+            self.assertIn(module, mb.GRUB_MODULES.split())
+            self.assertIn(module, mb.GRUB_PC_MODULES.split())
+
+
 if __name__ == "__main__":
     unittest.main()
