@@ -53,6 +53,7 @@ export async function linkRequest<T>(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? 8000);
     let response: Response;
+    let raw: Uint8Array;
     try {
       response = await deps.fetch(`${base}${path}`, {
         method,
@@ -60,13 +61,15 @@ export async function linkRequest<T>(
         body: method === 'POST' ? bodyText : undefined,
         signal: controller.signal,
       });
+      // The timeout covers the body too: a link that stalls after the
+      // headers must still fail within the configured time.
+      raw = new Uint8Array(await response.arrayBuffer());
     } catch (error) {
       lastNetworkError = error;
       continue;
     } finally {
       clearTimeout(timer);
     }
-    const raw = new Uint8Array(await response.arrayBuffer());
     const signature = response.headers.get('x-arcwyre-response-signature');
     let parsed: any = null;
     try {
