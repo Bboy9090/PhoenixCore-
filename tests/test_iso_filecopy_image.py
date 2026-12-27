@@ -154,6 +154,18 @@ class FileCopyTests(unittest.TestCase):
         with self.assertRaisesRegex(fc.FileCopyError, "only by letter case"):
             fc.extract(iso, self.tmp / "staged")
 
+    def test_names_windows_would_rewrite_are_refused(self):
+        for bad in ("payload.", "payload ", "con.txt", "what?.txt"):
+            with self.subTest(name=bad):
+                tree = self.tmp / f"tree-{len(bad)}-{ord(bad[-1])}"
+                shutil.copytree(self.tree, tree, symlinks=True)
+                (tree / "payload").write_text("one")
+                (tree / bad).write_text("two")
+                iso = self.tmp / f"win-{len(bad)}-{ord(bad[-1])}.iso"
+                make_iso(tree, iso)
+                with self.assertRaisesRegex(fc.FileCopyError, "FAT32 and Windows"):
+                    fc.extract(iso, self.tmp / f"staged-{len(bad)}-{ord(bad[-1])}")
+
     def test_names_that_leave_the_staging_folder_are_refused(self):
         from unittest import mock
 
