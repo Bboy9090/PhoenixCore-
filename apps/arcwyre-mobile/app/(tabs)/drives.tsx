@@ -33,6 +33,7 @@ export default function DrivesScreen() {
   const { pairing, request } = useLink();
   const [targets, setTargets] = useState<MediaTarget[] | null>(null);
   const [peripherals, setPeripherals] = useState<Peripheral[] | null>(null);
+  const [peripheralError, setPeripheralError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -44,6 +45,7 @@ export default function DrivesScreen() {
     sessionRef.current = session;
     setTargets(null);
     setPeripherals(null);
+    setPeripheralError(null);
     setError(null);
   }, [session]);
 
@@ -53,6 +55,7 @@ export default function DrivesScreen() {
     const current = () => sessionRef.current === asked;
     setBusy(true);
     setError(null);
+    setPeripheralError(null);
     try {
       const media = await request<{ devices: MediaTarget[] }>('GET', '/v1/media-targets');
       if (!current()) return;
@@ -60,8 +63,13 @@ export default function DrivesScreen() {
       try {
         const found = await request<Peripheral[]>('GET', '/v1/peripherals');
         if (current()) setPeripherals(found);
-      } catch {
-        if (current()) setPeripherals(null);
+      } catch (e) {
+        // Storage results stay; a failed device scan is reported, never shown
+        // as "no devices connected".
+        if (current()) {
+          setPeripherals(null);
+          setPeripheralError(errorText(e));
+        }
       }
     } catch (e) {
       if (current()) {
@@ -107,6 +115,12 @@ export default function DrivesScreen() {
           ) : null}
         </Card>
       ))}
+      {peripheralError ? (
+        <Card>
+          <H>Connected service devices</H>
+          <Notice text={`The computer could not check for phones, tablets or Macs in recovery modes, so none are listed: ${peripheralError}`} />
+        </Card>
+      ) : null}
       {peripherals && peripherals.length > 0 ? (
         <Card>
           <H>Connected service devices</H>
