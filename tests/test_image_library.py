@@ -209,6 +209,41 @@ class ImageLibraryTests(unittest.TestCase):
         self.assertTrue(kept.exists())
         self.assertEqual(hashlib.sha256(kept.read_bytes()).hexdigest(), new_sha)
 
+    def test_verify_again_reuses_the_published_checksum(self):
+        code, first = self.download("--sha256", PAYLOAD_SHA)
+        self.assertEqual(first["item"]["status"], "verified")
+        code, again = self.run_cli(
+            "verify", "--library", str(self.library), "--item", first["item"]["id"]
+        )
+        self.assertEqual(code, 0, again)
+        self.assertEqual(again["item"]["status"], "verified")
+
+    def test_a_record_replaced_by_verification_does_not_strand_its_file(self):
+        code, first = self.download("--sha256", PAYLOAD_SHA)
+        new = PAYLOAD + b"v2"
+        new_sha = hashlib.sha256(new).hexdigest()
+        State.payload = new
+        State.etag = '"v2"'
+        code, second = self.download("--sha256", new_sha)
+        second_file = self.library / second["item"]["path"]
+        self.assertTrue(second_file.exists())
+        # The first file is changed to the second version and verified again.
+        (self.library / first["item"]["path"]).write_bytes(new)
+        code, again = self.run_cli(
+            "verify",
+            "--library",
+            str(self.library),
+            "--item",
+            first["item"]["id"],
+            "--sha256",
+            new_sha,
+        )
+        self.assertEqual(again["item"]["id"], second["item"]["id"])
+        code, listed = self.run_cli("list", "--library", str(self.library))
+        self.assertEqual(len(listed["items"]), 1)
+        self.assertFalse(second_file.exists())
+        self.assertTrue((self.library / listed["items"][0]["path"]).exists())
+
     def test_reverified_new_contents_stay_verified_in_the_listing(self):
         code, result = self.download("--sha256", PAYLOAD_SHA)
         self.assertEqual(result["item"]["status"], "verified")

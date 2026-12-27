@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -735,12 +735,24 @@ pub fn inactive_status() -> BridgeStatus {
     }
 }
 
+/// Requests the bridge handles at once; more are refused with 503.
+const MAX_WORKERS: usize = 4;
+
+struct WorkerSlot(Arc<AtomicUsize>);
+
+impl Drop for WorkerSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 fn serve(
     listener: TcpListener,
     session: Arc<Mutex<Session>>,
     stop: Arc<AtomicBool>,
     providers: BridgeProviders,
 ) {
+    let active = Arc::new(AtomicUsize::new(0));
     loop {
         if stop.load(Ordering::SeqCst) {
             break;
@@ -754,7 +766,28 @@ fn serve(
             break;
         }
         match listener.accept() {
-            Ok((stream, _)) => handle_connection(stream, &session, &providers),
+            Ok((stream, _)) => {
+                // Each request runs on its own worker so a slow provider (a
+                // diagnostics scan can take minutes) never stops the bridge
+                // from answering the phone's other requests. Workers are
+                // bounded; past the bound the phone is told to retry.
+                if active.fetch_add(1, Ordering::SeqCst) >= MAX_WORKERS {
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                    let busy = HttpResponse { status: 503, body: error_body("busy", "the desktop is answering other requests; try again"), signature: None };
+                    let _ = write_response(&stream, &busy);
+                    continue;
+                }
+                // The guard moves into the worker; if the thread cannot start,
+                // dropping the unrun closure still releases the slot.
+                let slot = WorkerSlot(Arc::clone(&active));
+                let (session, providers) = (Arc::clone(&session), providers.clone());
+                let _ = thread::Builder::new().name("arcwyre-bridge-request".into()).spawn(move || {
+                    let _slot = slot;
+                    handle_connection(stream, &session, &providers);
+                });
+            }
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(100));
             }
