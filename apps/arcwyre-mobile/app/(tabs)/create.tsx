@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TextInput } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Button, Card, Choice, H, Notice, P, Pill, Screen } from '../../components/ui';
@@ -35,16 +35,37 @@ export default function CreateScreen() {
   const [sent, setSent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Catalog, drives and choices belong to one desktop session. Start over when
+  // the pairing changes and ignore answers that belong to an older session, so a
+  // drive from one computer can never be sent to another.
+  const session = pairing?.sessionId ?? null;
+  const sessionRef = useRef(session);
+  useEffect(() => {
+    if (sessionRef.current === session) return;
+    sessionRef.current = session;
+    setCatalog(null);
+    setTargets(null);
+    setFamily(null);
+    setEntryId(null);
+    setDrive(null);
+    setSent(null);
+    setError(null);
+  }, [session]);
+
   const load = useCallback(async () => {
     if (!pairing) return;
+    const asked = pairing.sessionId;
+    const current = () => sessionRef.current === asked;
     setError(null);
     try {
       const data = await request<{ entries: CatalogEntry[] }>('GET', '/v1/catalog');
+      if (!current()) return;
       setCatalog(data.entries);
       const media = await request<{ devices: MediaTarget[] }>('GET', '/v1/media-targets');
+      if (!current()) return;
       setTargets((media.devices ?? []).filter((d) => d.is_eligible));
     } catch (e) {
-      setError(errorText(e));
+      if (current()) setError(errorText(e));
     }
   }, [pairing, request]);
 
@@ -60,6 +81,13 @@ export default function CreateScreen() {
   const entry = catalog?.find((e) => e.id === entryId) ?? null;
 
   async function send() {
+    // Only a drive this desktop just listed as eligible can be proposed.
+    if (drive && !(targets ?? []).some((t) => t.drive_path === drive)) {
+      setDrive(null);
+      setError('That drive is not in this computer\'s list. Choose a drive again.');
+      return;
+    }
+    const asked = sessionRef.current;
     setBusy(true);
     setError(null);
     try {
@@ -69,7 +97,7 @@ export default function CreateScreen() {
         target_drive_path: drive,
         note: note.trim() || null,
       });
-      setSent(`${entry?.name ?? entryId}${drive ? ` → ${drive}` : ''}`);
+      if (sessionRef.current === asked) setSent(`${entry?.name ?? entryId}${drive ? ` → ${drive}` : ''}`);
     } catch (e) {
       setError(errorText(e));
     } finally {
