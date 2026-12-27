@@ -67,6 +67,15 @@ class FileCopyError(RuntimeError):
     pass
 
 
+def _directory_size(iso: Iso, lba: int) -> int:
+    """Extent size of the directory at `lba`, from its own "." record."""
+    iso.f.seek(lba * 2048)
+    rec = iso.f.read(34)
+    if len(rec) != 34 or rec[0] < 34 or rec[32] != 1 or rec[33] != 0:
+        raise FileCopyError("an ISO Rock Ridge relocated directory is damaged")
+    return struct.unpack_from("<I", rec, 10)[0]
+
+
 def _entries(iso: Iso, extent: tuple[int, int]) -> list[dict[str, Any]]:
     """Directory records with Rock Ridge names, symlink flag and multi-extent detection."""
     lba, length = extent
@@ -93,7 +102,9 @@ def _entries(iso: Iso, extent: tuple[int, int]) -> list[dict[str, Any]]:
             name = raw.decode("ascii", errors="ignore").split(";")[0].rstrip(".")
             su = rec[33 + name_len + (1 - name_len % 2) :]
             rr_name, symlink = None, False
-            parts: list[str] = []
+            parts: list[bytes] = []
+            child_link: int | None = None
+            relocated = False
             # SUSP entries can continue in a separate area (CE); follow those
             # so long Rock Ridge names are never cut short.
             areas, followed = [su], 0
@@ -105,9 +116,17 @@ def _entries(iso: Iso, extent: tuple[int, int]) -> list[dict[str, Any]]:
                     if ln < 4 or j + ln > len(area):
                         break
                     if sig == b"NM" and ln >= 5:
-                        parts.append(
-                            area[j + 5 : j + ln].decode("utf-8", errors="ignore")
-                        )
+                        # Keep raw bytes: one UTF-8 character can be split
+                        # across two NM fragments.
+                        parts.append(area[j + 5 : j + ln])
+                    elif sig == b"CL" and ln >= 12:
+                        # Rock Ridge deep-directory relocation: this entry is a
+                        # placeholder for a directory stored elsewhere.
+                        child_link = struct.unpack_from("<I", area, j + 4)[0]
+                    elif sig == b"RE":
+                        # The relocated directory itself; it is reached through
+                        # its CL placeholder, not where it is stored.
+                        relocated = True
                     elif sig == b"SL":
                         symlink = True
                     elif sig == b"CE" and ln >= 28:
@@ -133,15 +152,28 @@ def _entries(iso: Iso, extent: tuple[int, int]) -> list[dict[str, Any]]:
                     elif sig == b"ST":
                         break
                     j += ln
-            rr_name = "".join(parts) or None
+            try:
+                rr_name = b"".join(parts).decode("utf-8") or None
+            except UnicodeDecodeError as error:
+                raise FileCopyError(
+                    "an ISO Rock Ridge file name is not valid UTF-8"
+                ) from error
+            if relocated:
+                i += size
+                continue
+            is_dir = bool(rec[25] & 0x02)
+            lba = struct.unpack_from("<I", rec, 2)[0]
+            length = struct.unpack_from("<I", rec, 10)[0]
+            if child_link is not None:
+                is_dir, lba, length = True, child_link, _directory_size(iso, child_link)
             out.append(
                 {
                     "name": rr_name or name.lower(),
-                    "dir": bool(rec[25] & 0x02),
+                    "dir": is_dir,
                     "multi_extent": bool(rec[25] & 0x80),
                     "symlink": symlink,
-                    "lba": struct.unpack_from("<I", rec, 2)[0],
-                    "size": struct.unpack_from("<I", rec, 10)[0],
+                    "lba": lba,
+                    "size": length,
                 }
             )
         i += size
