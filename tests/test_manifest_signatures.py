@@ -222,6 +222,20 @@ class ManifestSignatureTests(unittest.TestCase):
         )
         self.assertEqual(plain["manifest_signature_status"], "not-signed")
 
+    def test_crlf_manifest_verifies_from_its_original_bytes(self):
+        crlf = self.manifest.with_name("SHA256SUMS.crlf")
+        crlf.write_bytes(self.manifest.read_bytes().replace(b"\n", b"\r\n"))
+        sig = self.publisher.detached(crlf)
+        ok = verify_os_image.verify(
+            entry=ENTRY,
+            image=self.image,
+            manifest_text=crlf.read_bytes(),
+            manifest_signature=sig,
+            trusted_keys=self.trusted,
+        )
+        self.assertTrue(ok["manifest_signature_verified"])
+        self.assertTrue(ok["verified"])
+
     def test_library_trust_list_verify_remove(self):
         lib = self.work / "library"
         catalog = self.work / "catalog.json"

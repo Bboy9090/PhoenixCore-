@@ -220,6 +220,21 @@ class InjectionSequenceTests(unittest.TestCase):
                     list(self.tmp.glob("arcwyre-wim-*")), [], "mount folder cleaned up"
                 )
 
+    def test_a_failed_discard_keeps_the_mount_and_backing_file(self):
+        class DiscardFails(FakeDism):
+            def __call__(self, args):
+                if "/Discard" in args:
+                    self.calls.append(args)
+                    return subprocess.CompletedProcess(args, 1, "Error: 0xc1420117", "")
+                return super().__call__(args)
+
+        dism = DiscardFails(fail_on="/Add-Driver")
+        with self.assertRaisesRegex(inj.DriverError, "could not discard"):
+            self.go(dism, output="kept.wim")
+        self.assertTrue((self.tmp / "kept.wim.part").exists())
+        self.assertNotEqual(list(self.tmp.glob("arcwyre-wim-*")), [])
+        self.assertFalse((self.tmp / "kept.wim").exists())
+
     def test_refusals(self):
         with self.assertRaisesRegex(inj.DriverError, "needs Windows"):
             inj.inject(

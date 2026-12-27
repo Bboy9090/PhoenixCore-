@@ -90,6 +90,17 @@ class FileCopyTests(unittest.TestCase):
             )
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 
+    def test_long_rock_ridge_names_in_continuation_areas_are_kept_whole(self):
+        # A name this long does not fit in the directory record, so xorriso
+        # stores the rest of it in a SUSP continuation area (CE).
+        long_name = "n" * 120 + "-" + "m" * 80 + ".txt"
+        (self.tree / long_name).write_text("long")
+        iso = self.tmp / "long.iso"
+        make_iso(self.tree, iso)
+        dest = self.tmp / "staged"
+        fc.extract(iso, dest)
+        self.assertTrue((dest / long_name).is_file())
+
     def test_refuses_iso_without_uefi_loader_and_existing_output(self):
         plain = self.tmp / "plain"
         (plain / "isolinux").mkdir(parents=True)
