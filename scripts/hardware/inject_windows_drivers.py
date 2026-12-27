@@ -75,16 +75,75 @@ def inf_catalogs(path: Path) -> list[str]:
 
 CATALOG_MEMBERS_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1')
-$r = Test-FileCatalog -CatalogFilePath $env:ARCWYRE_CATALOG -Path $env:ARCWYRE_PACKAGE -Detailed
-[pscustomobject]@{ Catalog = $r.CatalogItems; Path = $r.PathItems } | ConvertTo-Json -Compress -Depth 3
+# Windows' own catalog API (wintrust.dll), as driver installation uses it.
+# Members are matched by hash tag, so the attribute a catalog stores file
+# names under (File for driver catalogs, FilePath for PowerShell ones) does
+# not matter. PE files get their Authenticode hash, other files a flat hash,
+# exactly as catalogs tag them.
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class ArcwyreCatalog {
+  [DllImport("wintrust.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern IntPtr CryptCATOpen(string path, uint openFlags, IntPtr prov, uint publicVersion, uint encodingType);
+  [DllImport("wintrust.dll")] static extern bool CryptCATClose(IntPtr cat);
+  [DllImport("wintrust.dll")] static extern IntPtr CryptCATEnumerateMember(IntPtr cat, IntPtr previous);
+  [DllImport("wintrust.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool CryptCATAdminAcquireContext2(out IntPtr admin, IntPtr subsystem, string hashAlgorithm, IntPtr policy, uint flags);
+  [DllImport("wintrust.dll")] static extern bool CryptCATAdminReleaseContext(IntPtr admin, uint flags);
+  [DllImport("wintrust.dll", SetLastError = true)]
+  static extern bool CryptCATAdminCalcHashFromFileHandle2(IntPtr admin, SafeFileHandle file, ref uint size, byte[] hash, uint flags);
+
+  public static List<string> Tags(string catalog) {
+    // CRYPTCAT_OPEN_EXISTING, PKCS_7_ASN_ENCODING | X509_ASN_ENCODING
+    IntPtr cat = CryptCATOpen(catalog, 2, IntPtr.Zero, 0, 0x10001);
+    if (cat == IntPtr.Zero || cat == new IntPtr(-1)) throw new IOException("cannot open catalog (error " + Marshal.GetLastWin32Error() + ")");
+    var tags = new List<string>();
+    try {
+      IntPtr member = IntPtr.Zero;
+      while ((member = CryptCATEnumerateMember(cat, member)) != IntPtr.Zero) {
+        // CRYPTCATMEMBER: DWORD cbStruct, then LPWSTR pwszReferenceTag.
+        IntPtr tag = Marshal.ReadIntPtr(member, IntPtr.Size);
+        if (tag != IntPtr.Zero) tags.Add(Marshal.PtrToStringUni(tag).ToUpperInvariant());
+      }
+    } finally { CryptCATClose(cat); }
+    return tags;
+  }
+
+  public static string Tag(string path, string algorithm) {
+    IntPtr admin;
+    if (!CryptCATAdminAcquireContext2(out admin, IntPtr.Zero, algorithm, IntPtr.Zero, 0)) throw new IOException("no " + algorithm + " catalog context");
+    try {
+      using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+        uint size = 0;
+        CryptCATAdminCalcHashFromFileHandle2(admin, stream.SafeFileHandle, ref size, null, 0);
+        if (size == 0) throw new IOException("cannot hash " + path);
+        var hash = new byte[size];
+        stream.Position = 0;
+        if (!CryptCATAdminCalcHashFromFileHandle2(admin, stream.SafeFileHandle, ref size, hash, 0)) throw new IOException("cannot hash " + path);
+        return BitConverter.ToString(hash, 0, (int)size).Replace("-", "");
+      }
+    } finally { CryptCATAdminReleaseContext(admin, 0); }
+  }
+}
+'@
+$package = (Resolve-Path -LiteralPath $env:ARCWYRE_PACKAGE).Path.TrimEnd('\') + '\'
+$files = @{}
+Get-ChildItem -LiteralPath $package -Recurse -File | Where-Object { $_.Extension -ne '.cat' } | ForEach-Object {
+  $rel = $_.FullName.Substring($package.Length).Replace('\', '/').ToLowerInvariant()
+  $files[$rel] = @([ArcwyreCatalog]::Tag($_.FullName, 'SHA1'), [ArcwyreCatalog]::Tag($_.FullName, 'SHA256'))
+}
+[pscustomobject]@{ Tags = @([ArcwyreCatalog]::Tags($env:ARCWYRE_CATALOG)); Files = $files } | ConvertTo-Json -Compress -Depth 4
 """
 
 
 def catalog_member_hashes(cat: Path, package: Path) -> dict[str, Any]:
-    """The hashes a signed catalog lists and the hashes of the package's files,
-    from Windows' own Test-FileCatalog. checked is False off Windows or when
-    the catalog cannot be read."""
+    """The hash tags a signed catalog lists and the catalog hashes of the
+    package's files, from Windows' own catalog API. checked is False off
+    Windows or when the catalog cannot be read."""
     if sys.platform != "win32":
         return {"checked": False}
     environment = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
@@ -112,15 +171,20 @@ def catalog_member_hashes(cat: Path, package: Path) -> dict[str, Any]:
         data = json.loads(proc.stdout) if proc.returncode == 0 else None
     except ValueError:
         data = None
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not isinstance(data.get("Tags"), list):
         return {"checked": False, "error": (proc.stderr or proc.stdout)[-300:].strip()}
-    lower = lambda d: {  # noqa: E731
-        str(k).replace("\\", "/").lower(): str(v).lower() for k, v in (d or {}).items()
-    }
+    files = data.get("Files") or {}
     return {
         "checked": True,
-        "catalog": lower(data.get("Catalog")),
-        "files": lower(data.get("Path")),
+        "tags": sorted({str(t).upper() for t in data["Tags"]}),
+        "files": {
+            str(name)
+            .replace("\\", "/")
+            .lower(): [
+                str(t).upper() for t in (tags if isinstance(tags, list) else [tags])
+            ]
+            for name, tags in files.items()
+        },
     }
 
 
@@ -131,15 +195,20 @@ def catalog_problems(members: dict[str, Any], inf_name: str, cat_rel: str) -> li
     if not members.get("checked"):
         detail = f": {members['error']}" if members.get("error") else ""
         return [f"{cat_rel}: package files not checked against the catalog{detail}"]
-    listed, actual = members["catalog"], members["files"]
+    listed = set(members["tags"])
+    present = {tag for tags in members["files"].values() for tag in tags}
     problems = []
-    if inf_name.lower() not in listed:
-        problems.append(f"{cat_rel}: does not list {inf_name}")
-    for name, digest in sorted(listed.items()):
-        if actual.get(name) != digest:
-            problems.append(
-                f"{cat_rel}: {name} is missing or differs from the signed catalog"
-            )
+    if not listed:
+        problems.append(f"{cat_rel}: lists no files")
+    if not listed.intersection(members["files"].get(inf_name.lower(), [])):
+        problems.append(
+            f"{cat_rel}: {inf_name} is missing from or differs from the signed catalog"
+        )
+    unmatched = len(listed - present)
+    if unmatched:
+        problems.append(
+            f"{cat_rel}: {unmatched} file(s) it lists are missing or differ from the signed catalog"
+        )
     return problems
 
 
