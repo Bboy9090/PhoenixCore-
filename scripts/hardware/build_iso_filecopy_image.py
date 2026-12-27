@@ -60,7 +60,7 @@ LABEL_PATTERNS = [
 ]
 MAX_FILES = 200_000
 BIOS_GRUB_CONFIGS = ("boot/grub/grub.cfg", "boot/grub2/grub.cfg")
-MARKER_NAME = "arcwyre-usb.id"
+MARKER_PREFIX = "arcwyre-usb-"  # + a fresh UUID + ".id", unique to each image
 
 
 class FileCopyError(RuntimeError):
@@ -70,8 +70,15 @@ class FileCopyError(RuntimeError):
 def _entries(iso: Iso, extent: tuple[int, int]) -> list[dict[str, Any]]:
     """Directory records with Rock Ridge names, symlink flag and multi-extent detection."""
     lba, length = extent
+    if length > 16 * 1024 * 1024:
+        # Never read part of a directory and carry on with the rest missing.
+        raise FileCopyError(
+            "an ISO directory is larger than 16 MiB; it is not supported"
+        )
     iso.f.seek(lba * 2048)
-    data = iso.f.read(min(length, 16 * 1024 * 1024))
+    data = iso.f.read(length)
+    if len(data) != length:
+        raise FileCopyError("an ISO directory is truncated")
     out: list[dict[str, Any]] = []
     i = 0
     while i < len(data):
@@ -156,7 +163,21 @@ def extract(iso_path: Path, dest: Path) -> dict[str, Any]:
                 raise FileCopyError("ISO directory tree is deeper than 32 levels")
             seen: set[str] = set()
             for entry in _entries(iso, extent):
-                path = f"{rel}/{entry['name']}" if rel else entry["name"]
+                name = entry["name"]
+                # A name comes from the ISO, so it must be one plain path
+                # component: nothing it says may reach outside the staging folder.
+                if (
+                    not name
+                    or name in (".", "..")
+                    or "/" in name
+                    or "\\" in name
+                    or "\x00" in name
+                    or (len(name) > 1 and name[1] == ":")
+                ):
+                    raise FileCopyError(
+                        f"the ISO contains an unsafe file name: {name!r}"
+                    )
+                path = f"{rel}/{name}" if rel else name
                 if (
                     entry["multi_extent"]
                     or entry["name"].lower() in seen
@@ -170,6 +191,10 @@ def extract(iso_path: Path, dest: Path) -> dict[str, Any]:
                     skipped_links.append(path)
                     continue
                 target = dest / path
+                if not target.resolve().is_relative_to(dest.resolve()):
+                    raise FileCopyError(
+                        f"{path} would be written outside the staging folder"
+                    )
                 if entry["dir"]:
                     target.mkdir(parents=True, exist_ok=True)
                     walk((entry["lba"], entry["size"]), path, depth + 1)
@@ -223,11 +248,13 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def bios_stub(config: str) -> str:
-    # The prefix points at a folder that does not exist, so `insmod` in the ISO's
-    # configuration uses only the modules built into this core (or fails harmlessly).
+def bios_stub(config: str, marker_name: str) -> str:
+    # The marker's name is unique to this image, so with several ARCWYRE USB
+    # drives attached GRUB still finds its own. The prefix points at a folder
+    # that does not exist, so `insmod` in the ISO's configuration uses only the
+    # modules built into this core (or fails harmlessly).
     return (
-        f"search --no-floppy --file --set=root /{MARKER_NAME}\n"
+        f"search --no-floppy --file --set=root /{marker_name}\n"
         "set prefix=($root)/arcwyre-builtin-modules-only\n"
         f"configfile ($root)/{config}\n"
     )
@@ -277,18 +304,19 @@ def build(
                 raise FileCopyError(
                     "this ISO has no GRUB configuration (/boot/grub/grub.cfg or /boot/grub2/grub.cfg) for legacy BIOS boot; build it for UEFI only"
                 )
-            if any(f.lower() == MARKER_NAME for f in tree["files"]):
-                raise FileCopyError(f"the ISO already contains /{MARKER_NAME}")
             marker = str(uuid.uuid4())
-            (staged / MARKER_NAME).write_text(marker + "\n", encoding="ascii")
+            marker_name = f"{MARKER_PREFIX}{marker}.id"
+            if marker_name.lower() in lowered:
+                raise FileCopyError(f"the ISO already contains /{marker_name}")
+            (staged / marker_name).write_text(marker + "\n", encoding="ascii")
             core = Path(raw) / "core.img"
             try:
-                core_sha = mb.build_grub_bios(core, bios_stub(config))
+                core_sha = mb.build_grub_bios(core, bios_stub(config, marker_name))
             except MultibootError as error:
                 raise FileCopyError(str(error)) from error
             bios = {
                 "iso_grub_config": "/" + config,
-                "marker_file": "/" + MARKER_NAME,
+                "marker_file": "/" + marker_name,
                 "marker": marker,
                 "grub_core_sha256": core_sha,
             }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TextInput } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Button, Card, Choice, H, Notice, P, Pill, Screen } from '../../components/ui';
 import { errorText, useLink } from '../../lib/link';
 import { C, R } from '../../lib/theme';
@@ -69,8 +69,27 @@ export default function CreateScreen() {
     }
   }, [pairing, request]);
 
+  // Drives come and go: list them again whenever this tab is shown or handed a
+  // drive from the Drives tab, so a newly plugged-in drive can be chosen.
+  const loadTargets = useCallback(async () => {
+    if (!pairing) return;
+    const asked = pairing.sessionId;
+    try {
+      const media = await request<{ devices: MediaTarget[] }>('GET', '/v1/media-targets');
+      if (sessionRef.current === asked) setTargets((media.devices ?? []).filter((d) => d.is_eligible));
+    } catch (e) {
+      if (sessionRef.current === asked) setError(errorText(e));
+    }
+  }, [pairing, request]);
+
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (params.drive) setDrive(params.drive); }, [params.drive]);
+  useFocusEffect(useCallback(() => { if (catalog) loadTargets(); }, [catalog, loadTargets]));
+  useEffect(() => {
+    if (params.drive) {
+      setDrive(params.drive);
+      loadTargets();
+    }
+  }, [params.drive, loadTargets]);
 
   const suggested = useMemo(() => (params.families ?? '').split(',').filter(Boolean), [params.families]);
   const families = useMemo(() => {
@@ -166,6 +185,7 @@ export default function CreateScreen() {
           {targets?.map((t) => (
             <Choice key={t.drive_path} label={t.display_name} detail={`${t.drive_path} · ${t.size_human}`} selected={drive === t.drive_path} onPress={() => setDrive(drive === t.drive_path ? null : t.drive_path)} />
           ))}
+          <Button label="Refresh drives" kind="quiet" onPress={loadTargets} />
           {entry.known_limitations.slice(0, 3).map((l) => <P key={l} small muted>• {l}</P>)}
           <TextInput
             value={note}

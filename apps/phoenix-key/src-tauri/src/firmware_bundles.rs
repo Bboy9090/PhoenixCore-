@@ -396,6 +396,9 @@ pub fn inspect_samsung_bundle(paths: &[PathBuf], verify_md5: bool) -> SamsungBun
                 if pkg.entries.is_empty() {
                     errors.push(format!("'{}' contains no files", pkg.file_name));
                 }
+                for entry in pkg.entries.iter().filter(|e| e.size_bytes == 0) {
+                    errors.push(format!("'{}' in '{}' is empty; download the firmware again", entry.name, pkg.file_name));
+                }
                 let (model, build) = naming_hints(&pkg.file_name);
                 if let Some(model) = model {
                     match &model_hint {
@@ -1091,6 +1094,16 @@ mod tests {
         out.extend_from_slice(&cd_offset.to_le_bytes());
         out.extend_from_slice(&[0, 0]);
         out
+    }
+
+    #[test]
+    fn empty_samsung_payloads_are_problems() {
+        let tmp = TempDir::new("samsung-empty");
+        tar_md5(&tmp.0, "AP_S918U1UEU2BWK4_x.tar.md5", &[("boot.img.lz4", b""), ("super.img.lz4", LZ4)], Some("valid"));
+        let files = expand_paths(&[tmp.0.to_string_lossy().to_string()]).unwrap();
+        let report = inspect_samsung_bundle(&files, true);
+        assert!(!report.valid);
+        assert!(report.errors.iter().any(|e| e.contains("boot.img.lz4") && e.contains("empty")), "{:?}", report.errors);
     }
 
     #[test]

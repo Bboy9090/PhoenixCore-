@@ -346,7 +346,10 @@ pub fn build_media_image(staging_directory: &str, prepared_manifest_json: &str, 
             if *python == "py" {
                 bios.arg("-3");
             }
-            let run = bios.arg(staging.join("add_windows_bios_boot.py")).arg("--image").arg(&output).output()
+            let media_receipt = staging.join("media-receipt.json");
+            fs::write(&media_receipt, serde_json::to_vec(&receipt).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let run = bios.arg(staging.join("add_windows_bios_boot.py")).arg("--image").arg(&output)
+                .arg("--media-receipt").arg(&media_receipt).output()
                 .map_err(|e| format!("cannot run the BIOS boot step: {e}"))?;
             let bios_value = last_json_line(&String::from_utf8_lossy(&run.stdout))
                 .map_err(|e| format!("{e} {}", String::from_utf8_lossy(&run.stderr).trim()))?;
@@ -355,10 +358,13 @@ pub fn build_media_image(staging_directory: &str, prepared_manifest_json: &str, 
                 return Err(format!("legacy BIOS boot could not be added, so the image was deleted: {}",
                     bios_value.get("error").and_then(Value::as_str).unwrap_or("unknown error")));
             }
-            let bios_receipt = bios_value["receipt"].clone();
-            receipt["fat32_image_sha256"] = receipt["image_sha256"].clone();
-            receipt["image_sha256"] = bios_receipt["image_sha256"].clone();
-            receipt["legacy_bios_boot"] = bios_receipt;
+            // The helper returns the media receipt with the BIOS step added and
+            // receipt_sha256 recomputed over all of it.
+            if !bios_value["media_receipt"].is_object() {
+                let _ = fs::remove_file(&output);
+                return Err("the BIOS boot step returned no combined receipt, so the image was deleted".to_string());
+            }
+            receipt = bios_value["media_receipt"].clone();
         }
         Ok(receipt)
     })();

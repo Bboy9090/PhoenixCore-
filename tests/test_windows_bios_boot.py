@@ -80,6 +80,38 @@ class WindowsBiosBootTests(unittest.TestCase):
             ):
                 wb.add(image)
 
+    def test_cli_returns_a_rehashed_media_receipt(self):
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            image = base / "win.img"
+            built = fat.build_image(windows_tree(base), image, "ARCWYRE")
+            media = base / "media.json"
+            media.write_text(json.dumps(built))
+            run = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "hardware" / "add_windows_bios_boot.py"),
+                    "--image",
+                    str(image),
+                    "--media-receipt",
+                    str(media),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            combined = json.loads(run.stdout.strip().splitlines()[-1])["media_receipt"]
+            self.assertEqual(combined["image_sha256"], fat.sha256_file(image))
+            self.assertEqual(combined["fat32_image_sha256"], built["image_sha256"])
+            self.assertEqual(combined["fat32_receipt_sha256"], built["receipt_sha256"])
+            body = {k: v for k, v in combined.items() if k != "receipt_sha256"}
+            self.assertEqual(
+                combined["receipt_sha256"],
+                hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest(),
+            )
+
     def test_refuses_media_without_bootmgr_and_leaves_it_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
