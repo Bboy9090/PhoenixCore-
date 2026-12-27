@@ -89,7 +89,7 @@ export default function GuideScreen() {
           <H>Saved on this phone</H>
           {guides.map((saved, index) => (
             <View key={`${saved.guide?.guide_sha256}-${index}`} style={{ gap: 4 }}>
-              <Choice label={`${saved.guide?.os_name} · ${saved.guide?.target_model}`} detail={new Date(saved.saved_at_unix * 1000).toLocaleString()} onPress={() => setOpen({ guide: saved.guide, persisted: true })} />
+              <Choice label={`${saved.guide?.os_name} · ${saved.guide?.target_model}`} detail={new Date(saved.saved_at_unix * 1000).toLocaleString()} onPress={() => setOpen({ guide: saved.guide, persisted: saved.persisted !== false })} />
               <Button label="Delete" kind="quiet" onPress={() => deleteGuide(index)} />
             </View>
           ))}
