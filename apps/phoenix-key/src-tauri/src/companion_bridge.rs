@@ -516,31 +516,52 @@ fn handle_request(
         }
     };
 
-    let result: Result<(u16, Value), (u16, String, String)> = match path {
-        "/v1/status" => {
-            let mut status = (providers.status)();
-            if let Value::Object(map) = &mut status {
-                map.insert("pairing_expires_at_unix".to_string(), json!(session.expires_at_unix));
-                map.insert("desktop_write_confirmation_mandatory".to_string(), json!(true));
-            }
-            Ok((200, status))
-        }
-        "/v1/media-targets" => (providers.media_targets)()
-            .map(|v| (200, v))
-            .map_err(|e| (500, "provider_failed".to_string(), e)),
-        "/v1/peripherals" => (providers.peripherals)()
-            .map(|v| (200, v))
-            .map_err(|e| (500, "provider_failed".to_string(), e)),
-        "/v1/diagnostics" => (providers.diagnostics)()
-            .map(|v| (200, v))
-            .map_err(|e| (500, "provider_failed".to_string(), e)),
-        "/v1/catalog" => (providers.catalog)()
-            .map(|v| (200, v))
-            .map_err(|e| (500, "provider_failed".to_string(), e)),
-        "/v1/guide" => (providers.guide)(&body_json)
-            .map(|v| (200, v))
-            .map_err(|e| (400, "guide_failed".to_string(), e)),
-        "/v1/proposals" => match build_proposal(&body_json, &sha256_hex(&request.body)) {
+    // Hardware and catalog providers can be slow (they run helpers). They run
+    // without the session lock, so a slow scan from the phone never blocks the
+    // desktop's own status polling; the lock is taken again to record and sign.
+    let expires_at_unix = session.expires_at_unix;
+    let provided: Option<Result<(u16, Value), (u16, String, String)>> =
+        if matches!(path, "/v1/status" | "/v1/media-targets" | "/v1/peripherals" | "/v1/diagnostics" | "/v1/catalog" | "/v1/guide") {
+            drop(session);
+            let outcome = match path {
+                "/v1/status" => {
+                    let mut status = (providers.status)();
+                    if let Value::Object(map) = &mut status {
+                        map.insert("pairing_expires_at_unix".to_string(), json!(expires_at_unix));
+                        map.insert("desktop_write_confirmation_mandatory".to_string(), json!(true));
+                    }
+                    Ok((200, status))
+                }
+                "/v1/media-targets" => (providers.media_targets)()
+                    .map(|v| (200, v))
+                    .map_err(|e| (500, "provider_failed".to_string(), e)),
+                "/v1/peripherals" => (providers.peripherals)()
+                    .map(|v| (200, v))
+                    .map_err(|e| (500, "provider_failed".to_string(), e)),
+                "/v1/diagnostics" => (providers.diagnostics)()
+                    .map(|v| (200, v))
+                    .map_err(|e| (500, "provider_failed".to_string(), e)),
+                "/v1/catalog" => (providers.catalog)()
+                    .map(|v| (200, v))
+                    .map_err(|e| (500, "provider_failed".to_string(), e)),
+                _ => (providers.guide)(&body_json)
+                    .map(|v| (200, v))
+                    .map_err(|e| (400, "guide_failed".to_string(), e)),
+            };
+            session = match session_lock.lock() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    return HttpResponse { status: 500, body: error_body("internal", "bridge state unavailable"), signature: None }
+                }
+            };
+            Some(outcome)
+        } else {
+            None
+        };
+
+    let result: Result<(u16, Value), (u16, String, String)> = match (provided, path) {
+        (Some(outcome), _) => outcome,
+        (None, "/v1/proposals") => match build_proposal(&body_json, &sha256_hex(&request.body)) {
             Ok(proposal) => {
                 if session.proposals.len() >= MAX_PROPOSALS {
                     Err((429, "inbox_full".to_string(), "The desktop inbox is full for this pairing.".to_string()))
@@ -558,7 +579,7 @@ fn handle_request(
             }
             Err(detail) => Err((400, "proposal_rejected".to_string(), detail)),
         },
-        _ => Err((404, "not_found".to_string(), "Unknown endpoint.".to_string())),
+        (None, _) => Err((404, "not_found".to_string(), "Unknown endpoint.".to_string())),
     };
 
     let (status, body) = match result {
