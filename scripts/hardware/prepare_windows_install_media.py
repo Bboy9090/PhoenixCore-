@@ -179,15 +179,18 @@ def prepare_media(
             raise staging.StagingError("Prepared media remains blocked")
         prepared = media.capture_media_manifest(workspace, cancelled)
         prepared_files = {f["path"]: f for f in prepared["files"]}
+        # The media's Sources directory may be spelled "sources" or "Sources",
+        # and on Windows the path returned by plan_media can differ in case from
+        # the name on disk that the manifest records. Match the manifest entry
+        # case-insensitively, then require the recorded file to be exactly the
+        # verified split output. Comparing manifest-relative paths (not absolute
+        # ones) also avoids POSIX aliases such as /tmp -> /private/tmp.
+        prepared_by_lower = {path.lower(): record for path, record in prepared_files.items()}
         for segment in segments:
-            # The segment is moved into the fixed `sources` directory above.
-            # Build the manifest-relative path from that contract instead of
-            # comparing absolute paths, which may differ only because POSIX
-            # system aliases such as /tmp resolve to /private/tmp.
-            relative = (Path("sources") / segment.name).as_posix()
-            if prepared_files.get(relative) != {
+            record = prepared_by_lower.get(f"sources/{segment.name}".lower())
+            if record is None or record != {
                 **split_hashes[segment.name],
-                "path": relative,
+                "path": record["path"],
             }:
                 raise staging.StagingError(
                     "Split output changed during final preparation"
