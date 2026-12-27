@@ -2877,9 +2877,26 @@ fn record_recipe_run(recipe_sha256: String, recipe_id: String, version: String, 
     });
     let dir = recipe_dir()?.join("runs");
     fs::create_dir_all(&dir).map_err(|e| format!("cannot create the runs folder: {e}"))?;
-    let path = dir.join(format!("{safe_id}-{now}.json"));
-    fs::write(&path, serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())?).map_err(|e| format!("cannot save the run receipt: {e}"))?;
-    Ok(path.to_string_lossy().to_string())
+    // Each run keeps its own receipt: a random run id plus exclusive creation,
+    // so runs finishing in the same second never overwrite one another.
+    let text = serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())?;
+    for _ in 0..8 {
+        let mut id = [0u8; 6];
+        getrandom::getrandom(&mut id).map_err(|e| format!("secure random source unavailable: {e}"))?;
+        let run_id: String = id.iter().map(|b| format!("{b:02x}")).collect();
+        let path = dir.join(format!("{safe_id}-{now}-{run_id}.json"));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                use std::io::Write as _;
+                file.write_all(text.as_bytes()).map_err(|e| format!("cannot save the run receipt: {e}"))?;
+                file.sync_all().map_err(|e| format!("cannot save the run receipt: {e}"))?;
+                return Ok(path.to_string_lossy().to_string());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("cannot save the run receipt: {e}")),
+        }
+    }
+    Err("cannot save the run receipt: no unused file name".to_string())
 }
 
 // ARCWYRE Drive image library (download, cache, verify). Not in store-safe builds.
