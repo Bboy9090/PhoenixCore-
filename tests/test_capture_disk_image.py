@@ -609,6 +609,14 @@ class PartitionListingTests(unittest.TestCase):
                 platform="darwin",
             )
 
+    def test_failed_macos_partition_query_is_an_error_not_an_empty_list(self):
+        failed = self.Proc(b"", returncode=1)
+        failed.stderr = b"Could not find disk: /dev/disk4"
+        with self.assertRaisesRegex(cap.CaptureError, "cannot list the partitions"):
+            cap.list_partitions(
+                "/dev/disk4", run=lambda args, **kw: failed, platform="darwin"
+            )
+
     def test_windows_get_partition_listing(self):
         rows = [
             {
