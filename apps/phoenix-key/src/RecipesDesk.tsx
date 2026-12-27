@@ -52,6 +52,13 @@ function resolve(value: unknown, inputs: Record<string, string>, results: StepRe
   return found;
 }
 
+// A field a step returned, at the top level or inside its receipt.
+function outputField(result: unknown, field: string): unknown {
+  const data = result as Record<string, unknown> | undefined;
+  if (!data || typeof data !== "object") return undefined;
+  return data[field] ?? (data.receipt as Record<string, unknown> | undefined)?.[field];
+}
+
 export default function RecipesDesk({ manifest, onProposeImage }: { manifest: CommandManifest; onProposeImage: (path: string, note: string) => void }) {
   const [catalog, setCatalog] = useState<RecipeReport[]>([]);
   const [selected, setSelected] = useState<RecipeReport | null>(null);
@@ -112,7 +119,7 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
         await invoke("library_start_download", { catalogEntryId: p.catalog_entry_id, url: p.url, manifestUrl: p.manifest_url ?? null, signatureUrl: p.signature_url ?? null, sha256: p.sha256 ?? null, board: p.board ?? null });
         for (;;) {
           await new Promise((r) => setTimeout(r, 1500));
-          const status = await invoke<{ active: boolean; finished?: boolean; result?: { ok?: boolean; error?: string; detail?: string; item?: { status?: string; verification?: { error?: string } } } }>("library_download_status");
+          const status = await invoke<{ active: boolean; finished?: boolean; result?: { ok?: boolean; error?: string; detail?: string; item?: { id?: string; status?: string; verification?: { error?: string } } } }>("library_download_status");
           if (!status.active) {
             // The outcome is inside the result envelope; an inactive job without
             // one was cancelled or lost, which is not a finished download.
@@ -121,7 +128,9 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
             // A finished download that did not verify is not usable.
             const item = status.result.item;
             if (item?.status !== "verified") throw new Error(`the download did not verify (status: ${item?.status ?? "unknown"}${item?.verification?.error ? `: ${item.verification.error}` : ""})`);
-            return status;
+            if (!item.id) throw new Error("the download finished without a library item id");
+            // Later steps refer to the new image as ${steps.N.item_id} (or .id).
+            return { item_id: item.id, id: item.id, item, status: item.status };
           }
         }
       }
@@ -140,8 +149,13 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
       case "drivers.inject": return invoke("inject_windows_drivers", { wimPath: p.wim, index: num(p.index), driversFolder: p.folder, manifestPath: null });
       case "media.propose_write": {
         const path = String(p.image_from_step);
-        onProposeImage(path, `Recipe "${selected?.title}" prepared ${path}. Scan media targets, pick the drive and authorize the write yourself.`);
-        return { proposed_image: path };
+        // Boot instructions from the step that built this image travel with it,
+        // so a persistent image is never booted without its boot option.
+        const source = done.find((d) => outputField(d.result, "image_path") === path);
+        const bootNote = source ? outputField(source.result, "boot_note") : undefined;
+        const bootText = typeof bootNote === "string" && bootNote ? ` ${bootNote}` : "";
+        onProposeImage(path, `Recipe "${selected?.title}" prepared ${path}.${bootText} Scan media targets, pick the drive and authorize the write yourself.`);
+        return { proposed_image: path, boot_note: typeof bootNote === "string" ? bootNote : null };
       }
       default: throw new Error(`unknown action ${step.action}`);
     }
@@ -168,7 +182,9 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
         const diskNotes = (Array.isArray(disks) ? disks : [])
           .filter((d) => d.verdict === "failing" || d.verdict === "attention")
           .map((d) => `${d.model ?? d.device}: ${d.verdict}${d.verdict_reasons?.length ? ` (${d.verdict_reasons.join(", ")})` : ""}`);
+        const bootNote = outputField(result, "boot_note");
         const notes = [
+          ...(typeof bootNote === "string" && bootNote ? [`boot instructions: ${bootNote}`] : []),
           ...(wipes_userdata ? ["this firmware set erases the phone's data"] : []),
           ...(drive_scan_error ? [`drive list could not be read (${drive_scan_error}); drive health was not checked`] : []),
           ...diskNotes,
