@@ -391,6 +391,9 @@ function App() {
             setPhoneProposal(proposal);
             const match = media.findIndex((item) => item.drive_path === proposal.target_drive_path);
             setSelectedMedia(match >= 0 ? match : null);
+            // Evidence from inspecting another drive must never sit under the
+            // proposed target.
+            setDriveEvidence(null);
             setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null);
             setView("media");
           }} />
