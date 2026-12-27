@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/tauri";
 import { open } from "@tauri-apps/api/dialog";
 
@@ -49,34 +49,55 @@ export default function FirmwareInspector() {
   const [samsung, setSamsung] = useState<SamsungReport | null>(null);
   const [fastboot, setFastboot] = useState<FastbootReport | null>(null);
   const [busy, setBusy] = useState(false);
+  // Each inspection gets a number; a reply for an older request, or for a folder
+  // or type that has since changed, is dropped rather than shown under the new one.
+  const request = useRef(0);
+  const [inspected, setInspected] = useState("");
   const [message, setMessage] = useState("Check a phone firmware download before using it: Samsung Odin files (BL, AP, CP, CSC) or a Google Fastboot factory image. Nothing is sent to a phone.");
+
+  function clearResults() {
+    request.current += 1;
+    setSamsung(null);
+    setFastboot(null);
+    setInspected("");
+  }
+
+  function changeFolder(next: string) {
+    if (next !== folder) clearResults();
+    setFolder(next);
+  }
 
   async function choose() {
     try {
       const selected = await open({ directory: true, multiple: false, title: "Choose the extracted firmware folder" });
-      if (typeof selected === "string") setFolder(selected);
+      if (typeof selected === "string") changeFolder(selected);
     } catch (error) {
       setMessage(`Folder picker could not open: ${String(error)}`);
     }
   }
 
   async function inspect() {
+    clearResults();
+    const id = request.current;
+    const target = folder;
     setBusy(true);
-    setSamsung(null);
-    setFastboot(null);
     setMessage(checkHashes ? "Reading and checksumming the firmware. Large files take a few minutes." : "Reading the firmware.");
     try {
       if (kind === "samsung") {
-        const report = await invoke<SamsungReport>("inspect_samsung_firmware", { paths: [folder], verifyMd5: checkHashes });
+        const report = await invoke<SamsungReport>("inspect_samsung_firmware", { paths: [target], verifyMd5: checkHashes });
+        if (id !== request.current) return;
         setSamsung(report);
-        setMessage(report.valid ? "The firmware set looks complete and consistent." : "Problems found. Read them before using this firmware.");
+        setInspected(target);
+        setMessage(report.valid ? "No blocking problems found. Read any warnings below: this checks the files, not whether the set is complete for your phone." : "Problems found. Read them before using this firmware.");
       } else {
-        const report = await invoke<FastbootReport>("inspect_fastboot_factory", { folder, computeHashes: checkHashes });
+        const report = await invoke<FastbootReport>("inspect_fastboot_factory", { folder: target, computeHashes: checkHashes });
+        if (id !== request.current) return;
         setFastboot(report);
-        setMessage(report.valid ? "The factory image looks complete." : "Problems found. Read them before using this image.");
+        setInspected(target);
+        setMessage(report.valid ? "No blocking problems found. Read any warnings below: this checks the files, not whether the download is complete for your phone." : "Problems found. Read them before using this image.");
       }
     } catch (error) {
-      setMessage(String(error));
+      if (id === request.current) setMessage(String(error));
     } finally {
       setBusy(false);
     }
@@ -92,19 +113,20 @@ export default function FirmwareInspector() {
     <div className="detail-body">
       <p>{message}</p>
       <label className="path-field"><span>Firmware type</span>
-        <select value={kind} onChange={(e) => { setKind(e.target.value as Kind); setSamsung(null); setFastboot(null); }}>
+        <select value={kind} disabled={busy} onChange={(e) => { setKind(e.target.value as Kind); clearResults(); }}>
           <option value="samsung">Samsung (Odin .tar.md5)</option>
           <option value="fastboot">Google / Fastboot factory image</option>
         </select>
       </label>
-      <label className="path-field"><span>Extracted firmware folder</span><input value={folder} onChange={(e) => setFolder(e.target.value)} /></label>
+      <label className="path-field"><span>Extracted firmware folder</span><input value={folder} disabled={busy} onChange={(e) => changeFolder(e.target.value)} /></label>
       <button className="suite-secondary" disabled={busy} onClick={choose}>Choose Folder</button>
       <label className="acknowledgement"><input type="checkbox" checked={checkHashes} onChange={(e) => setCheckHashes(e.target.checked)} /><span>{kind === "samsung" ? "Verify each file's MD5" : "Compute SHA-256 of each image"}</span></label>
       <button className="suite-secondary" disabled={busy || !folder.trim()} onClick={inspect}>Check Firmware</button>
 
+      {inspected && (samsung || fastboot) && <p className="suite-muted">Results for {inspected}</p>}
       {samsung && <>
         <div className={samsung.valid ? "recommendation" : "warning-box"}>
-          <strong>{samsung.valid ? "Consistent set" : "Not usable as is"}{samsung.model_hint ? ` · model ${samsung.model_hint}` : ""}{samsung.build_hint ? ` · build ${samsung.build_hint}` : ""}</strong>
+          <strong>{samsung.valid ? "Inspected: no blocking problems" : "Not usable as is"}{samsung.model_hint ? ` · model ${samsung.model_hint}` : ""}{samsung.build_hint ? ` · build ${samsung.build_hint}` : ""}</strong>
           {samsung.wipes_userdata && <p>This set erases the phone's data (CSC or PIT). Use HOME_CSC instead of CSC to keep data.</p>}
         </div>
         {issues(samsung.errors, samsung.warnings)}
@@ -118,9 +140,10 @@ export default function FirmwareInspector() {
 
       {fastboot && <>
         <div className={fastboot.valid ? "recommendation" : "warning-box"}>
-          <strong>{fastboot.valid ? "Complete factory image" : "Not usable as is"}{fastboot.android_info.board ? ` · board ${fastboot.android_info.board}` : ""}</strong>
+          <strong>{fastboot.valid ? "Inspected: no blocking problems" : "Not usable as is"}{fastboot.android_info.board ? ` · board ${fastboot.android_info.board}` : ""}</strong>
           <p>{gb(fastboot.total_payload_bytes)}{fastboot.android_info.version_bootloader ? ` · needs bootloader ${fastboot.android_info.version_bootloader}` : ""}{fastboot.android_info.version_baseband ? ` · baseband ${fastboot.android_info.version_baseband}` : ""}</p>
         </div>
+        {fastboot.valid && fastboot.update_archive_images.length === 0 && <p className="suite-muted">⚠ No system image archive (image-*.zip) was found, so this is not a full factory image.</p>}
         {issues(fastboot.errors, fastboot.warnings)}
         <ol>{fastboot.steps.map((s) => <li key={s.order}><strong>{s.partition}</strong> · {s.file_name} · {gb(s.size_bytes)}{s.sha256 ? <span className="suite-muted" style={{ wordBreak: "break-all" }}> · SHA-256 {s.sha256}</span> : null}</li>)}</ol>
         {fastboot.update_archive_images.length > 0 && <p className="suite-muted">Inside the image zip: {fastboot.update_archive_images.map((i) => i.name).join(", ")}</p>}
