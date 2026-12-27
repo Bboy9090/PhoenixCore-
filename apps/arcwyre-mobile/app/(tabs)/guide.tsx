@@ -6,7 +6,7 @@ import { errorText, useLink } from '../../lib/link';
 import { C, R } from '../../lib/theme';
 import type { CatalogEntry } from './create';
 
-function GuideView({ guide }: { guide: any }) {
+function GuideView({ guide, persisted }: { guide: any; persisted: boolean }) {
   const section = (title: string, items: string[] | undefined) => items && items.length > 0 ? (
     <Card>
       <H>{title}</H>
@@ -16,7 +16,9 @@ function GuideView({ guide }: { guide: any }) {
   return (
     <>
       <Card tone="blue">
-        <Pill label="SAVED FOR OFFLINE USE" tone="good" />
+        {persisted
+          ? <Pill label="SAVED FOR OFFLINE USE" tone="good" />
+          : <Pill label="NOT SAVED: GONE WHEN THE APP CLOSES" tone="danger" />}
         <H>{guide.os_name} on {guide.target_model}</H>
         <Row label="Architecture" value={guide.target_arch} />
         <Row label="USB size" value={`${guide.minimum_media_gb} GB or larger${guide.dedicated_media_required ? ', dedicated' : ''}`} />
@@ -38,7 +40,7 @@ export default function GuideScreen() {
   const [model, setModel] = useState('');
   const [arch, setArch] = useState('x86_64');
   const [entryId, setEntryId] = useState<string | null>(null);
-  const [open, setOpen] = useState<any | null>(null);
+  const [open, setOpen] = useState<{ guide: any; persisted: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -62,8 +64,8 @@ export default function GuideScreen() {
     setError(null);
     try {
       const guide = await request<any>('POST', '/v1/guide', { target_model: model.trim(), target_arch: arch, catalog_entry_id: entryId });
-      await saveGuide(guide);
-      setOpen(guide);
+      const persisted = await saveGuide(guide);
+      setOpen({ guide, persisted });
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -74,7 +76,7 @@ export default function GuideScreen() {
   if (open) {
     return (
       <Screen eyebrow="OFFLINE GUIDE" title="Recovery guide">
-        <GuideView guide={open} />
+        <GuideView guide={open.guide} persisted={open.persisted} />
         <Button label="Back to guides" kind="secondary" onPress={() => setOpen(null)} />
       </Screen>
     );
@@ -87,7 +89,7 @@ export default function GuideScreen() {
           <H>Saved on this phone</H>
           {guides.map((saved, index) => (
             <View key={`${saved.guide?.guide_sha256}-${index}`} style={{ gap: 4 }}>
-              <Choice label={`${saved.guide?.os_name} · ${saved.guide?.target_model}`} detail={new Date(saved.saved_at_unix * 1000).toLocaleString()} onPress={() => setOpen(saved.guide)} />
+              <Choice label={`${saved.guide?.os_name} · ${saved.guide?.target_model}`} detail={new Date(saved.saved_at_unix * 1000).toLocaleString()} onPress={() => setOpen({ guide: saved.guide, persisted: true })} />
               <Button label="Delete" kind="quiet" onPress={() => deleteGuide(index)} />
             </View>
           ))}
