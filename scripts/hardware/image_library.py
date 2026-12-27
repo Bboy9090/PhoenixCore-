@@ -169,9 +169,54 @@ class Library:
         raise LibraryError("unknown_item", f"No library item {item_id}.")
 
 
+def _pid_alive(pid: int) -> bool:
+    """Whether a process with this id is running on this machine."""
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+        if not handle:
+            # Access denied still means the process exists.
+            return ctypes.GetLastError() == 5
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 class _Lock:
     def __init__(self, path: Path):
         self.path = path
+        self.content = b""
+
+    def _owner_gone(self) -> bool:
+        """A lock is broken only when its owner process is no longer running.
+        Age alone is no evidence: verifying a large image takes a long time.
+        A lock whose owner cannot be read falls back to a 10-minute age."""
+        try:
+            text = self.path.read_text(encoding="utf-8", errors="replace").split()
+            pid = int(text[0]) if text else 0
+        except (OSError, ValueError):
+            pid = 0
+        if pid > 0:
+            return not _pid_alive(pid)
+        try:
+            return time.time() - self.path.stat().st_mtime > 600
+        except FileNotFoundError:
+            return False
 
     def __enter__(self):
         deadline = time.time() + 30
@@ -181,11 +226,12 @@ class _Lock:
                 # The desktop passes a per-download token so that, if it has to
                 # stop a download, it can remove this lock (and only this one).
                 token = os.environ.get("ARCWYRE_LIBRARY_LOCK_TOKEN", "")
-                os.write(self.fd, f"{os.getpid()} {token}".strip().encode())
+                self.content = f"{os.getpid()} {token}".strip().encode()
+                os.write(self.fd, self.content)
                 return self
             except FileExistsError:
-                if time.time() - self.path.stat().st_mtime > 600:
-                    self.path.unlink(missing_ok=True)  # stale lock from a crashed run
+                if self._owner_gone():
+                    self.path.unlink(missing_ok=True)  # left by a crashed run
                     continue
                 if time.time() > deadline:
                     raise LibraryError(
@@ -195,7 +241,12 @@ class _Lock:
 
     def __exit__(self, *exc):
         os.close(self.fd)
-        self.path.unlink(missing_ok=True)
+        # Remove the lock only if it is still the one this process wrote.
+        try:
+            if self.path.read_bytes() == self.content:
+                self.path.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
 
 
 # ─── Download ────────────────────────────────────────────────────────────────
