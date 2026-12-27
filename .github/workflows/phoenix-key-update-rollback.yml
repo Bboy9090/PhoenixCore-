@@ -1,4 +1,4 @@
-name: Phoenix Key Update Rollback
+name: ARCWYRE Drive Update Rollback
 
 on:
   workflow_dispatch:

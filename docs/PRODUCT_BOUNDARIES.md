@@ -16,7 +16,7 @@ It is not the entire ecosystem and must not duplicate the native operating-syste
 | ARCWYRE Live | Live native repair, recovery, manifest verification, and deployment execution | Host-side app packaging or silent repair authorization |
 | PhoenixCore | Device interpretation, diagnostics, compatibility decisions, plan generation, repair-session contracts, evidence orchestration | Kernel, native drivers, or a second ISO builder |
 | BootForge | Reusable low-level USB discovery, immutable target identity, and gated media primitives | Complete technician workflow or diagnostic policy |
-| Phoenix Key | User-facing approved media workflow and write receipts | Silent target selection or unsupported writes |
+| ARCWYRE Drive (formerly ARCWYRE Drive) | User-facing approved media workflow, recovery analysis and write receipts on Windows/macOS hosts | Silent target selection or unsupported writes |
 | Bobby’s Workshop | Human approvals, cases, notes, reports, and integrated technician experience | Reimplementation of every lower-level engine in one repository |
 
 ## PhoenixCore responsibilities
@@ -30,7 +30,7 @@ PhoenixCore may:
 - recommend owner-authorized recovery paths
 - create versioned repair-session and build-request manifests
 - preserve upstream artifact and evidence identities
-- coordinate with Phoenix Key and ARCWYRE Live
+- coordinate with ARCWYRE Drive and ARCWYRE Live
 
 PhoenixCore must not:
 
@@ -64,7 +64,7 @@ Security-sensitive code must not be copied across repositories and allowed to dr
 
 - BootForge records device and transport facts.
 - PhoenixCore records diagnostic interpretation, compatibility, and planning facts.
-- Phoenix Key records media planning, authorization, write, and read-back facts.
+- ARCWYRE Drive records media planning, authorization, write, and read-back facts.
 - ARCWYRE records native boot, kernel, userspace, repair, and deployment facts.
 - Bobby’s Workshop records human approval, case activity, and technician-facing reports.
 
@@ -105,6 +105,6 @@ The launch material must not claim:
 - a functioning trusted tool registry while issue #136 remains unresolved;
 - ownership, activation, FRP, MDM, credential, anti-theft, carrier, or firmware bypass;
 - native-kernel ownership;
-- a completed ARCWYRE installation merely because Phoenix Key or the dashboard renders.
+- a completed ARCWYRE installation merely because ARCWYRE Drive or the dashboard renders.
 
 The machine-readable source of truth is [`LAUNCH_CLAIMS_MATRIX.json`](LAUNCH_CLAIMS_MATRIX.json). Missing launch evidence remains a blocker, not an invitation to improve the adjectives.

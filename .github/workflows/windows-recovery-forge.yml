@@ -139,10 +139,10 @@ jobs:
           # Windows 1.100.1 crashes on the locked source; 1.99.1 passed all 165 tests.
           toolchain: ${{ runner.os == 'Windows' && '1.99.1' || 'stable' }}
           components: clippy
-      - name: Phoenix Key recovery binary unit tests
+      - name: ARCWYRE Drive recovery binary unit tests
         if: runner.os != 'Windows'
         run: cargo test --bin phoenix-key
-      - name: Phoenix Key recovery binary unit tests (Windows crash isolation)
+      - name: ARCWYRE Drive recovery binary unit tests (Windows crash isolation)
         if: runner.os == 'Windows'
         env:
           RUST_BACKTRACE: full

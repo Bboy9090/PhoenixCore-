@@ -293,7 +293,7 @@ pub fn generate_offline_recovery_guide(
 
     let recovery_steps = vec![
         format!("1. Acquire official {} media from {} and verify published integrity checksums.", entry.name, entry.source_url),
-        format!("2. Prepare verified media onto >= {} GB removable target via Phoenix Key Desktop ({}).", entry.minimum_media_gb, if entry.requires_dedicated_media { "dedicated USB required" } else { "guarded target write" }),
+        format!("2. Prepare verified media onto >= {} GB removable target via ARCWYRE Drive Desktop ({}).", entry.minimum_media_gb, if entry.requires_dedicated_media { "dedicated USB required" } else { "guarded target write" }),
         "3. Back up accessible personal files prior to any destructive partition or OS reinstall step.".to_string(),
         "4. Boot the target machine using the one-time boot selector and follow the OS installer/repair prompts manually.".to_string(),
     ];

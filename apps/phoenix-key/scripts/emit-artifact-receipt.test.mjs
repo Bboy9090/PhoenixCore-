@@ -11,11 +11,11 @@ import { fileURLToPath } from "node:url";
 const scriptDir = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const scriptPath = resolve(scriptDir, "emit-artifact-receipt.mjs");
 const fixtureRoot = mkdtempSync(resolve(tmpdir(), "phoenix-key-artifact-receipt-"));
-const msiPath = resolve(fixtureRoot, "msi", "Phoenix Key_3.2.0_x64_en-US.msi");
-const nsisPath = resolve(fixtureRoot, "nsis", "Phoenix Key_3.2.0_x64-setup.exe");
+const msiPath = resolve(fixtureRoot, "msi", "ARCWYRE Drive_3.2.0_x64_en-US.msi");
+const nsisPath = resolve(fixtureRoot, "nsis", "ARCWYRE Drive_3.2.0_x64-setup.exe");
 const observationPath = resolve(fixtureRoot, "phoenix-key.signature-observation.json");
 const commit = "1".repeat(40);
-const workflow = "Phoenix Key Windows Lifecycle";
+const workflow = "ARCWYRE Drive Windows Lifecycle";
 const buildCommand = "npm run desktop:build -- lifecycle-input";
 
 function sha256(value) {
@@ -33,14 +33,14 @@ try {
     observationPath,
     `${JSON.stringify([
       {
-        filename: "Phoenix Key_3.2.0_x64_en-US.msi",
+        filename: "ARCWYRE Drive_3.2.0_x64_en-US.msi",
         probe_status: "UnknownError",
         probe_message: "The file format could not expose a signature status, and no signer certificate was present.",
         signer_present: false,
         timestamp_present: false
       },
       {
-        filename: "Phoenix Key_3.2.0_x64-setup.exe",
+        filename: "ARCWYRE Drive_3.2.0_x64-setup.exe",
         probe_status: "NotSigned",
         probe_message: "The file is not digitally signed.",
         signer_present: false,

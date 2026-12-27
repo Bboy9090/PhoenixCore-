@@ -7,7 +7,7 @@
 Public computer-repair surfaces should use:
 
 - **Boot It Back** — computer diagnosis, recovery planning, OS install/recovery, disk/partition workflows, boot troubleshooting, and repair-session UX.
-- **Phoenix Key** — guarded boot/recovery-media creation and signed-media workflow.
+- **ARCWYRE Drive** — guarded boot/recovery-media creation and signed-media workflow.
 - **BootForge** — internal low-level discovery/media engine only.
 
 Phone/tablet repair belongs to **BobFWTools**, not Boot It Back.
@@ -32,7 +32,7 @@ The public name **BootForge** now collides directly with an unrelated bootable-U
 - Wordmark: **Boot It Back**.
 - Secondary line: **Recover. Repair. Reinstall. Boot.**
 
-## Phoenix Key icon
+## ARCWYRE Drive icon
 
 - Physical-key silhouette merged with a USB/media blade.
 - One verified/check node.

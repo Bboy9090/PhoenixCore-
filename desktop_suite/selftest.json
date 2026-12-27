@@ -1,13 +1,13 @@
 {
   "ok": true,
-  "app": "Phoenix Key",
+  "app": "ARCWYRE Drive",
   "slug": "phoenix-key",
   "os": "windows",
   "html_bytes": 666,
   "icon_bundled": true,
   "splash_bundled": true,
   "health": {
-    "app": "Phoenix Key",
+    "app": "ARCWYRE Drive",
     "bridge_ready": true,
     "engine": "PhoenixCore",
     "ok": true,
