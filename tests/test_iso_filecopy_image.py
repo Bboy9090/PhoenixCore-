@@ -101,6 +101,28 @@ class FileCopyTests(unittest.TestCase):
         fc.extract(iso, dest)
         self.assertTrue((dest / long_name).is_file())
 
+    def test_names_that_leave_the_staging_folder_are_refused(self):
+        from unittest import mock
+
+        for evil in ("../escaped.txt", "/etc/escaped", "a/../../escaped", ".."):
+            entry = {
+                "name": evil,
+                "dir": False,
+                "multi_extent": False,
+                "symlink": False,
+                "lba": 0,
+                "size": 4,
+            }
+            dest = self.tmp / "staged-evil"
+            with self.subTest(evil), mock.patch.object(
+                fc, "_entries", return_value=[entry]
+            ):
+                with self.assertRaisesRegex(
+                    fc.FileCopyError, "unsafe file name|outside"
+                ):
+                    fc.extract(self.iso, dest)
+        self.assertFalse((self.tmp / "escaped.txt").exists())
+
     def test_refuses_iso_without_uefi_loader_and_existing_output(self):
         plain = self.tmp / "plain"
         (plain / "isolinux").mkdir(parents=True)
@@ -273,7 +295,13 @@ class LegacyBiosFileCopyTests(unittest.TestCase):
             self.assertEqual(bios["iso_grub_config"], "/boot/grub/grub.cfg")
             self.assertEqual(receipt["image_sha256"], fc.sha256_file(out))
             files = fat.read_fat32_files(out, fat.PART_START_LBA * 512)
-            self.assertIn("/arcwyre-usb.id", files)
+            self.assertIn(bios["marker_file"], files)
+            self.assertIn(bios["marker"], bios["marker_file"])
+            # A second build gets a different marker, so two drives never collide.
+            second = fc.build(iso, base / "bios2.img", legacy_bios=True)
+            self.assertNotEqual(
+                second["legacy_bios_boot"]["marker_file"], bios["marker_file"]
+            )
             self.assertIn("/boot/grub/grub.cfg", files)
             mbr = out.read_bytes()[:512]
             self.assertEqual(

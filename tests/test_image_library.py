@@ -176,6 +176,19 @@ class ImageLibraryTests(unittest.TestCase):
         )  # old version untouched
         self.assertEqual((self.library / item["path"]).read_bytes(), State.payload)
 
+    def test_same_contents_under_a_new_name_do_not_orphan_the_old_file(self):
+        code, first = self.download("--sha256", PAYLOAD_SHA)
+        code, second = self.download(
+            "--sha256", PAYLOAD_SHA, url=f"{self.base}/renamed.iso"
+        )
+        self.assertEqual(code, 0, second)
+        self.assertEqual(first["item"]["id"], second["item"]["id"])
+        self.assertNotEqual(first["item"]["path"], second["item"]["path"])
+        self.assertFalse((self.library / first["item"]["path"]).exists())
+        self.assertTrue((self.library / second["item"]["path"]).exists())
+        code, listed = self.run_cli("list", "--library", str(self.library))
+        self.assertEqual(len(listed["items"]), 1)
+
     def test_reverified_new_contents_stay_verified_in_the_listing(self):
         code, result = self.download("--sha256", PAYLOAD_SHA)
         self.assertEqual(result["item"]["status"], "verified")

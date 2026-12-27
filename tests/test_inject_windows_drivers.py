@@ -30,6 +30,16 @@ VALID = lambda path: {
 }  # noqa: E731
 
 
+def MATCH(cat, package):
+    """A catalog that lists every file in the package with its current hash."""
+    names = {
+        str(p.relative_to(package)).replace("\\", "/").lower(): inj.sha256(p)
+        for p in package.rglob("*")
+        if p.is_file() and p.suffix.lower() != ".cat"
+    }
+    return {"checked": True, "catalog": dict(names), "files": dict(names)}
+
+
 def make_package(
     root: Path,
     name: str = "net",
@@ -81,6 +91,29 @@ class InspectionTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
 
+    def test_files_changed_after_signing_are_not_approved(self):
+        make_package(self.tmp / "pkg")
+
+        def changed(cat, package):
+            members = MATCH(cat, package)
+            name = next(n for n in members["files"] if n.endswith(".inf"))
+            members["files"][name] = "0" * 64
+            return members
+
+        report = inj.inspect_drivers(
+            self.tmp / "pkg", authenticode=VALID, catalog_members=changed
+        )
+        self.assertFalse(report["approved"])
+        self.assertTrue(
+            any("differs from the signed catalog" in p for p in report["problems"])
+        )
+        unchecked = inj.inspect_drivers(
+            self.tmp / "pkg",
+            authenticode=VALID,
+            catalog_members=lambda c, p: {"checked": False},
+        )
+        self.assertFalse(unchecked["approved"])
+
     def test_catalog_parsing_handles_utf16_and_decorations(self):
         make_package(self.tmp / "a", utf16=True)
         self.assertEqual(inj.inf_catalogs(self.tmp / "a" / "net.inf"), ["net.cat"])
@@ -90,13 +123,17 @@ class InspectionTests(unittest.TestCase):
     def test_approval_rules(self):
         make_package(self.tmp / "ok")
         self.assertTrue(
-            inj.inspect_drivers(self.tmp / "ok", authenticode=VALID)["approved"]
+            inj.inspect_drivers(
+                self.tmp / "ok", authenticode=VALID, catalog_members=MATCH
+            )["approved"]
         )
         make_package(self.tmp / "nocat", write_cat=False)
         self.assertIn(
             "missing",
             " ".join(
-                inj.inspect_drivers(self.tmp / "nocat", authenticode=VALID)["problems"]
+                inj.inspect_drivers(
+                    self.tmp / "nocat", authenticode=VALID, catalog_members=MATCH
+                )["problems"]
             ),
         )
         make_package(self.tmp / "unsigned")
@@ -114,7 +151,9 @@ class InspectionTests(unittest.TestCase):
         self.assertIn(
             "no CatalogFile",
             " ".join(
-                inj.inspect_drivers(self.tmp / "nodecl", authenticode=VALID)["problems"]
+                inj.inspect_drivers(
+                    self.tmp / "nodecl", authenticode=VALID, catalog_members=MATCH
+                )["problems"]
             ),
         )
         unchecked = inj.inspect_drivers(
@@ -129,7 +168,11 @@ class InspectionTests(unittest.TestCase):
         empty.mkdir()
         self.assertIn(
             "no .inf",
-            " ".join(inj.inspect_drivers(empty, authenticode=VALID)["problems"]),
+            " ".join(
+                inj.inspect_drivers(empty, authenticode=VALID, catalog_members=MATCH)[
+                    "problems"
+                ]
+            ),
         )
 
     def test_manifest_must_match_every_file(self):
@@ -143,13 +186,19 @@ class InspectionTests(unittest.TestCase):
         ]
         self.assertTrue(
             inj.inspect_drivers(
-                self.tmp / "pkg", authenticode=VALID, manifest={"files": files}
+                self.tmp / "pkg",
+                authenticode=VALID,
+                catalog_members=MATCH,
+                manifest={"files": files},
             )["approved"]
         )
         files[0]["sha256"] = "0" * 64
         self.assertFalse(
             inj.inspect_drivers(
-                self.tmp / "pkg", authenticode=VALID, manifest={"files": files}
+                self.tmp / "pkg",
+                authenticode=VALID,
+                catalog_members=MATCH,
+                manifest={"files": files},
             )["approved"]
         )
 
@@ -171,6 +220,7 @@ class InjectionSequenceTests(unittest.TestCase):
             self.tmp / output,
             run=dism,
             authenticode=VALID,
+            catalog_members=MATCH,
             platform="win32",
             mount_root=self.tmp,
         )
@@ -244,6 +294,7 @@ class InjectionSequenceTests(unittest.TestCase):
                 self.tmp / "x.wim",
                 run=FakeDism(),
                 authenticode=VALID,
+                catalog_members=MATCH,
                 platform="linux",
             )
         (self.tmp / "exists.wim").write_bytes(b"x")
@@ -257,6 +308,7 @@ class InjectionSequenceTests(unittest.TestCase):
                 self.tmp / "y.wim",
                 run=FakeDism(),
                 authenticode=VALID,
+                catalog_members=MATCH,
                 platform="win32",
             )
         dism = FakeDism()
@@ -342,7 +394,13 @@ class WindowsRealTests(unittest.TestCase):
         make_package(drivers)
         with self.assertRaises(inj.DriverError):
             inj.inject(
-                wim, 1, drivers, tmp / "out.wim", authenticode=VALID, mount_root=tmp
+                wim,
+                1,
+                drivers,
+                tmp / "out.wim",
+                authenticode=VALID,
+                catalog_members=MATCH,
+                mount_root=tmp,
             )
         self.assertEqual(hashlib.sha256(wim.read_bytes()).hexdigest(), before)
         self.assertFalse((tmp / "out.wim").exists() or (tmp / "out.wim.part").exists())
