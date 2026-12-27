@@ -43,7 +43,9 @@ pub const CAPABILITIES: &[&str] = &["read", "network", "build_image", "propose_w
 pub const ACTIONS: &[Action] = &[
     Action { name: "diagnostics.run", command: "run_host_diagnostics", capability: "read", params: &[("include_serials", "bool", false)], summary: "Collect host, drive health and battery diagnostics" },
     Action { name: "library.list", command: "library_list", capability: "read", params: &[], summary: "List images in the image library" },
-    Action { name: "library.verify", command: "library_verify", capability: "read", params: &[("item_id", "item_id", true)], summary: "Re-verify a library image against its publisher" },
+    // Verification can fetch publisher data (the ChromeOS recovery feed), so it
+    // is a network action, never a read-only one.
+    Action { name: "library.verify", command: "library_verify", capability: "network", params: &[("item_id", "item_id", true)], summary: "Re-verify a library image against its publisher" },
     Action {
         name: "library.download",
         command: "library_start_download",
@@ -392,6 +394,18 @@ pub const BUILT_IN: &[(&str, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn verifying_an_image_needs_the_network_capability() {
+        let text = serde_json::json!({
+            "schema": "arcwyre-drive.recipe.v1", "id": "verify-only", "version": "1.0.0", "title": "Verify",
+            "capabilities": ["read"],
+            "inputs": [{"name": "image", "kind": "library_item"}],
+            "steps": [{"action": "library.verify", "params": {"item_id": "${inputs.image}"}}]
+        }).to_string();
+        let report = inspect(&text, false, &[]);
+        assert!(report.errors.iter().any(|e| e.contains("'network'")), "{:?}", report.errors);
+    }
+
     #[test]
     fn malformed_inputs_never_reach_the_report() {
         let text = serde_json::json!({
