@@ -391,7 +391,7 @@ function App() {
       <section className="workspace">
         <header className="topbar">
           <div><p className="eyebrow">{heading.eyebrow}</p><h1>{heading.title}</h1></div>
-          <div className="studio-toolbar"><StudioPalette busy={busy} current={view} navigate={setView} hardwareAvailable={distributionProfile?.hardware_scan === true || !isDesktopRuntime()} mediaAvailable={distributionProfile?.media_planning === true || !isDesktopRuntime()} />
+          <div className="studio-toolbar"><StudioPalette busy={busy} current={view} navigate={setView} hardwareAvailable={distributionProfile?.hardware_scan === true || !isDesktopRuntime()} mediaAvailable={distributionProfile?.media_planning === true || !isDesktopRuntime()} diagnosticsAvailable={distributionProfile?.store_safe !== true} />
           <div className="runtime-pill">
             <i className={isDesktopRuntime() && distributionProfile ? "online" : ""} />
             {distributionProfile?.store_safe
@@ -436,6 +436,9 @@ function App() {
             setPhoneProposal(proposal);
             const match = media.findIndex((item) => item.drive_path === proposal.target_drive_path);
             setSelectedMedia(match >= 0 ? match : null);
+            // Evidence from inspecting another drive must never sit under the
+            // proposed target.
+            setDriveEvidence(null);
             setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null);
             setView("media");
           }} />
