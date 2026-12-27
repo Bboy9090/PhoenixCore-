@@ -42,14 +42,27 @@ def make_app(base: Path, name: str, script: str = "#!/bin/sh\nexit 0\n") -> Path
 
 
 class FakeHdiutil:
-    def __init__(self, fail_on: str | None = None):
+    def __init__(self, fail_on: str | None = None, stays_attached: bool = False):
         self.calls: list[list[str]] = []
         self.fail_on = fail_on
+        self.stays_attached = stays_attached
+        self.image = ""
 
     def __call__(self, cmd: list[str]) -> tuple[int, str]:
         self.calls.append(cmd)
         if self.fail_on and self.fail_on in " ".join(cmd):
             return 1, "simulated failure"
+        if cmd[:2] == ["hdiutil", "attach"]:
+            self.image = cmd[2]
+            mount = cmd[cmd.index("-mountpoint") + 1]
+            entities = [
+                {"dev-entry": "/dev/disk9", "content-hint": "GUID_partition_scheme"},
+                {"dev-entry": "/dev/disk9s1", "mount-point": mount},
+            ]
+            return 0, "note\n" + plistlib.dumps({"system-entities": entities}).decode()
+        if cmd[:2] == ["hdiutil", "info"]:
+            images = [{"image-path": self.image}] if self.stays_attached else []
+            return 0, plistlib.dumps({"images": images}).decode()
         if cmd[:2] == ["hdiutil", "convert"]:
             raw = Path(cmd[-1] + ".cdr")
             with raw.open("wb") as handle:
@@ -82,7 +95,8 @@ class SequenceTests(unittest.TestCase):
             c[1] if c[0] == "hdiutil" else "createinstallmedia" for c in fake.calls
         ]
         self.assertEqual(
-            verbs, ["create", "attach", "createinstallmedia", "detach", "convert"]
+            verbs,
+            ["create", "attach", "createinstallmedia", "detach", "info", "convert"],
         )
         create = fake.calls[0]
         self.assertIn("GPTSPUD", create)
@@ -92,9 +106,17 @@ class SequenceTests(unittest.TestCase):
         mount = attach[attach.index("-mountpoint") + 1]
         cim = fake.calls[2]
         self.assertEqual(cim[1:], ["--volume", mount, "--nointeraction"])
+        # The only device path named is the one hdiutil reported for this
+        # image, and only to detach it.
+        self.assertEqual(fake.calls[3], ["hdiutil", "detach", "/dev/disk9", "-force"])
         self.assertFalse(
-            any(arg.startswith("/dev/") for call in fake.calls for arg in call),
-            "no device path may be used",
+            any(
+                arg.startswith("/dev/")
+                for call in fake.calls
+                if call[:2] != ["hdiutil", "detach"]
+                for arg in call
+            ),
+            "no other device path may be used",
         )
         self.assertEqual(receipt["macos_version"], "15")
         self.assertEqual(receipt["target_mac"], "apple-silicon")
@@ -116,6 +138,22 @@ class SequenceTests(unittest.TestCase):
             )
         self.assertEqual(fake.calls[-1][:2], ["hdiutil", "detach"])
         self.assertFalse((self.base / "out.img").exists())
+
+    def test_an_image_that_stays_attached_is_never_converted(self):
+        for fake in (FakeHdiutil(fail_on="detach"), FakeHdiutil(stays_attached=True)):
+            app = make_app(self.base, "Install macOS Sonoma")
+            with self.assertRaisesRegex(mac.InstallerError, "still attached"):
+                mac.build(
+                    app,
+                    self.base / "out.img",
+                    "intel",
+                    run=fake,
+                    verifier=VERIFIED,
+                    platform="darwin",
+                )
+            self.assertNotIn("convert", [c[1] for c in fake.calls])
+            self.assertFalse((self.base / "out.img").exists())
+            shutil.rmtree(app)
 
     def test_routes_and_refusals(self):
         catalina = make_app(self.base, "Install macOS Catalina")

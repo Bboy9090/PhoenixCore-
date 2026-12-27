@@ -6,7 +6,7 @@ use std::fs;
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const COLLECTOR_SOURCE: &str = include_str!("../../../../scripts/hardware/collect_diagnostics.py");
+pub(crate) const COLLECTOR_SOURCE: &str = include_str!("../../../../scripts/hardware/collect_diagnostics.py");
 
 fn last_json(stdout: &str) -> Result<Value, String> {
     let line = stdout
