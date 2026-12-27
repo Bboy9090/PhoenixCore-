@@ -175,6 +175,16 @@ class RefusalTests(unittest.TestCase):
         self.assertIn("/foobarbaz.txt", files)
         self.assertIn("/FOOBAR~1.TXT", files)
 
+    def test_surrogate_pair_across_long_name_entries_reads_back(self):
+        # 12 ASCII characters put the emoji's two UTF-16 halves in different
+        # 13-unit long-name entries.
+        name = "aaaaaaaaaaaa\U0001f600.txt"
+        (self.src / name).write_text("emoji")
+        out = self.base / "emoji.img"
+        receipt = fat.build_image(self.src, out)
+        files = fat.read_fat32_files(out, receipt["partition_start_bytes"])
+        self.assertIn("/" + name, files)
+
     def test_refuses_existing_output_and_devices(self):
         out = self.base / "exists.img"
         out.write_bytes(b"keep")

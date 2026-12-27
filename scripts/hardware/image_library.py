@@ -410,7 +410,8 @@ def _verify_item(
             manifest_signature=signature,
             trusted_keys=trusted_keys(lib),
         )
-    except verify_os_image.VerificationError as error:
+    except (verify_os_image.VerificationError, OSError, ValueError) as error:
+        # OSError covers an unreachable checksum or recovery feed.
         item["status"] = "failed"
         item["verification"] = {
             "verified": False,
@@ -527,14 +528,19 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
             "signature_url": args.signature_url,
             "signature_path": signature_rel,
             "downloaded_at": now_iso(),
+            # Kept so "Verify again" can check a ChromeOS image for the same board.
+            "board": args.board,
             "status": "unverified",
         }
+        # Record the finished download before verifying it: if verification is
+        # interrupted or its feed is unreachable, the image is still listed.
+        data["items"] = [i for i in data["items"] if i.get("id") != item_id] + [item]
+        lib.save(data)
         if not args.no_verify:
             _verify_item(
                 lib, item, entry, args.sha256, manifest_text, args.board, signature
             )
-        data["items"] = [i for i in data["items"] if i.get("id") != item_id] + [item]
-        lib.save(data)
+            lib.save(data)
     progress.update(force=True, state="done", status=item["status"], item_id=item_id)
     return {"ok": True, "item": item}
 
@@ -631,9 +637,10 @@ def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
             signature = Path(args.signature).read_bytes()
         elif item.get("signature_path") and not args.manifest:
             signature = lib.contained(lib.root / item["signature_path"]).read_bytes()
-        _verify_item(
-            lib, item, entry, args.sha256, manifest_text, args.board, signature
-        )
+        board = args.board or item.get("board")
+        if args.board:
+            item["board"] = args.board
+        _verify_item(lib, item, entry, args.sha256, manifest_text, board, signature)
         # A re-identified item replaces any older record of the same contents.
         data["items"] = [
             i for i in data["items"] if i is item or i.get("id") != item["id"]
