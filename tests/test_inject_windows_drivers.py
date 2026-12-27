@@ -32,12 +32,13 @@ VALID = lambda path: {
 
 def MATCH(cat, package):
     """A catalog that lists every file in the package with its current hash."""
-    names = {
-        str(p.relative_to(package)).replace("\\", "/").lower(): inj.sha256(p)
+    files = {
+        str(p.relative_to(package)).replace("\\", "/").lower(): [inj.sha256(p).upper()]
         for p in package.rglob("*")
         if p.is_file() and p.suffix.lower() != ".cat"
     }
-    return {"checked": True, "catalog": dict(names), "files": dict(names)}
+    tags = sorted(t for tags in files.values() for t in tags)
+    return {"checked": True, "tags": tags, "files": files}
 
 
 def make_package(
@@ -97,7 +98,7 @@ class InspectionTests(unittest.TestCase):
         def changed(cat, package):
             members = MATCH(cat, package)
             name = next(n for n in members["files"] if n.endswith(".inf"))
-            members["files"][name] = "0" * 64
+            members["files"][name] = ["0" * 64]
             return members
 
         report = inj.inspect_drivers(
@@ -411,6 +412,45 @@ class WindowsRealTests(unittest.TestCase):
             text=True,
         ).stdout
         self.assertNotIn(str(tmp), mounted)
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows catalog API")
+class RealDriverCatalogTests(unittest.TestCase):
+    """A real, Microsoft-signed driver package from this machine's driver
+    store: its catalog stores member names under the File attribute, which
+    Test-FileCatalog cannot read."""
+
+    def real_package(self):
+        store = Path(os.environ.get("SystemRoot", r"C:\Windows")) / (
+            "System32/DriverStore/FileRepository"
+        )
+        for folder in sorted(store.glob("*"))[:400]:
+            infs = sorted(folder.glob("*.inf"))
+            if len(infs) != 1:
+                continue
+            cats = inj.inf_catalogs(infs[0])
+            if len(cats) == 1 and (folder / cats[0]).is_file():
+                return folder, infs[0], folder / cats[0]
+        self.skipTest("no single-INF signed package in the driver store")
+
+    def test_a_real_driver_catalog_verifies_every_member(self):
+        folder, inf, cat = self.real_package()
+        members = inj.catalog_member_hashes(cat, folder)
+        self.assertTrue(members["checked"], members)
+        self.assertEqual(inj.catalog_problems(members, inf.name, cat.name), [])
+
+    def test_a_changed_copy_of_a_real_package_is_refused(self):
+        folder, inf, cat = self.real_package()
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        copy = tmp / folder.name
+        shutil.copytree(folder, copy)
+        changed = copy / inf.name
+        changed.write_bytes(changed.read_bytes() + b"\r\n; changed\r\n")
+        members = inj.catalog_member_hashes(copy / cat.name, copy)
+        self.assertTrue(members["checked"], members)
+        problems = inj.catalog_problems(members, inf.name, cat.name)
+        self.assertTrue(any("differs from the signed catalog" in p for p in problems))
 
 
 if __name__ == "__main__":
