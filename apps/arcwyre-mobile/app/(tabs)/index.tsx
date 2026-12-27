@@ -43,6 +43,10 @@ export default function LinkScreen() {
   }, []);
 
   const left = pairing ? Math.max(0, pairing.expiresAtUnix - now) : 0;
+  // The desktop closes the link at expiry; an earlier answer is not current
+  // connectivity after that.
+  const expired = !!pairing && left === 0;
+  const live = !!status && !expired;
 
   return (
     <Screen eyebrow="ARCWYRE DRIVE MOBILE" title="Phone link">
@@ -63,14 +67,14 @@ export default function LinkScreen() {
         <>
           <Card tone="blue">
             <View style={styles.headerRow}>
-              <H>{status ? 'Connected' : busy ? 'Connecting…' : 'Not reachable'}</H>
-              <Pill label={status ? 'LIVE' : 'OFFLINE'} tone={status ? 'good' : 'muted'} />
+              <H>{expired ? 'Link expired' : live ? 'Connected' : busy ? 'Connecting…' : 'Not reachable'}</H>
+              <Pill label={expired ? 'EXPIRED' : live ? 'LIVE' : 'OFFLINE'} tone={live ? 'good' : 'muted'} />
             </View>
             <Text style={styles.verifyLabel}>Verification number. It must match the desktop screen:</Text>
             <Text style={styles.verify}>{verification?.slice(0, 3)} {verification?.slice(3)}</Text>
             <Row label="Link closes in" value={`${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`} />
             <Row label="Desktop address" value={pairing.hosts.map((h) => `${h}:${pairing.port}`).join(', ')} />
-            {status ? (
+            {live && status ? (
               <>
                 <Row label="Desktop" value={[status.product, status.version].filter(Boolean).join(' ')} />
                 <Row label="Computer" value={[status.host_os, status.host_arch].filter(Boolean).join(' · ')} />
@@ -79,7 +83,8 @@ export default function LinkScreen() {
             ) : null}
           </Card>
           {error ? <Notice text={error} /> : null}
-          <Button label="Refresh" kind="secondary" onPress={refresh} busy={busy} />
+          {expired ? <Notice text="This link has closed. Start Phone Link on the computer again and pair this phone with the new code." /> : null}
+          {expired ? <Button label="Pair again" onPress={async () => { await forget(); setStatus(null); router.push('/pair'); }} /> : <Button label="Refresh" kind="secondary" onPress={refresh} busy={busy} />}
           <Button label="Unpair this phone" kind="quiet" onPress={async () => { await forget(); setStatus(null); }} />
           <P muted small>If the verification number does not match, unpair now: another device may be pretending to be your computer.</P>
         </>
