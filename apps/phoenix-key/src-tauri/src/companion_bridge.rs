@@ -206,20 +206,16 @@ fn qr_svg(text: &str) -> Result<String, String> {
 
 /// The address other devices on the LAN most likely reach. Connecting a UDP
 /// socket sends no packets; it only asks the OS which interface it would use.
+/// IPv4 addresses only: the listener binds 0.0.0.0, so an IPv6 address put
+/// in the pairing code would pair and then refuse every request.
 fn lan_addresses() -> Vec<String> {
     let mut hosts = Vec::new();
-    for probe in ["192.0.2.1:9", "[2001:db8::1]:9"] {
-        let bind = if probe.starts_with('[') { "[::]:0" } else { "0.0.0.0:0" };
-        if let Ok(socket) = UdpSocket::bind(bind) {
-            if socket.connect(probe).is_ok() {
-                if let Ok(addr) = socket.local_addr() {
-                    let ip = addr.ip();
-                    if !ip.is_loopback() && !ip.is_unspecified() {
-                        hosts.push(match addr {
-                            SocketAddr::V4(v4) => v4.ip().to_string(),
-                            SocketAddr::V6(v6) => format!("[{}]", v6.ip()),
-                        });
-                    }
+    if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") {
+        if socket.connect("192.0.2.1:9").is_ok() {
+            if let Ok(SocketAddr::V4(v4)) = socket.local_addr() {
+                let ip = v4.ip();
+                if !ip.is_loopback() && !ip.is_unspecified() {
+                    hosts.push(ip.to_string());
                 }
             }
         }
@@ -621,7 +617,7 @@ impl Bridge {
         let session_id = format!("awd-{}", hex(&id_bytes));
         let hosts = host_override.unwrap_or_else(lan_addresses);
         if hosts.is_empty() {
-            return Err("no local network address found; connect this computer to the same Wi-Fi as the phone".to_string());
+            return Err("no IPv4 local network address found; Phone Link needs one. Connect this computer to the same Wi-Fi as the phone".to_string());
         }
         let payload = json!({
             "schema": PAIRING_SCHEMA,
