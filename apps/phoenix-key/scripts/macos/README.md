@@ -12,7 +12,7 @@ Run these from `apps/phoenix-key` on a Mac. None of them stores credentials in t
 | Notarize, staple, Gatekeeper check | `ARCWYRE_NOTARY_KEYCHAIN_PROFILE=ARCWYRE-Drive bash scripts/macos/notarize.sh` | the profile above |
 
 Notes:
-- `sign-developer-id.sh` signs a copy. It refuses to overwrite an existing output and checks the TeamIdentifier when `ARCWYRE_EXPECTED_TEAM_ID` is set.
+- `sign-developer-id.sh` signs a copy. It refuses to overwrite an existing output and requires a Developer ID Application authority on the result and checks the TeamIdentifier when `ARCWYRE_EXPECTED_TEAM_ID` is set.
 - `ARCWYRE_SIGNING_TEST_ADHOC=1` signs ad-hoc for tests. The result is **not** Developer ID signed, and `notarize.sh` refuses it.
 - `notarize.sh` accepts a `.app` or a `.dmg`. It fails unless Apple returns `Accepted`. On a rejection it saves Apple's log next to the receipt.
 - The CI release (`.github/workflows/macos-signed-release.yml`) signs during `tauri build` with the same entitlements. It then runs `verify-macos-app.sh` and requires `signing=developer-id` and `hardened_runtime=true` before notarizing.

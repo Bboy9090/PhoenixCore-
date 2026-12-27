@@ -194,6 +194,18 @@ class LinuxTests(unittest.TestCase):
         self.assertTrue(any("smartctl" in t for t in report["tools_missing"]))
         self.assertTrue(all(d["verdict"] == "unknown" for d in report["disks"]))
 
+    def test_failed_drive_scan_is_reported_not_an_empty_healthy_list(self):
+        for result in ((127, ""), (0, "not json")):
+            run = fake_runner({"lsblk": result})
+            report = diag.collect("linux", run, self.root, smartctl="")
+            self.assertEqual(report["disks"], [])
+            self.assertTrue(report["drive_scan_error"])
+
+    def test_successful_scan_has_no_drive_scan_error(self):
+        run = fake_runner({"lsblk": (0, LSBLK)})
+        report = diag.collect("linux", run, self.root, smartctl="")
+        self.assertIsNone(report["drive_scan_error"])
+
 
 class MacTests(unittest.TestCase):
     def test_macos_report(self):
