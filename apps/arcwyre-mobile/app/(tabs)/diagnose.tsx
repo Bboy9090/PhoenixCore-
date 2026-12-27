@@ -7,7 +7,7 @@ import { SYMPTOMS, assess } from '../../lib/diagnosis';
 import { C } from '../../lib/theme';
 
 interface DesktopDisk { device: string; model: string | null; verdict: string; verdict_reasons: string[] }
-interface DesktopReport { host: { manufacturer?: string | null; model?: string | null; os?: string | null }; disks: DesktopDisk[]; tools_missing: string[] }
+interface DesktopReport { host: { manufacturer?: string | null; model?: string | null; os?: string | null }; disks: DesktopDisk[]; drive_scan_error?: string | null; tools_missing: string[] }
 
 function DesktopHealth() {
   const { pairing, request } = useLink();
@@ -22,6 +22,12 @@ function DesktopHealth() {
       {report ? (
         <>
           <P>{[report.host.manufacturer, report.host.model].filter(Boolean).join(' ') || 'Computer'}{report.host.os ? ` · ${report.host.os}` : ''}</P>
+          {report.drive_scan_error ? (
+            <>
+              <Pill label="DRIVE SCAN FAILED" tone="danger" />
+              <P muted small>The computer could not list its drives ({report.drive_scan_error}), so drive health was not checked.</P>
+            </>
+          ) : null}
           {report.disks.map((d) => (
             <View key={d.device} style={{ gap: 2 }}>
               <Pill label={d.verdict.toUpperCase()} tone={d.verdict === 'healthy' ? 'good' : d.verdict === 'unknown' ? 'muted' : 'danger'} />
@@ -35,7 +41,10 @@ function DesktopHealth() {
       <Button label={report ? 'Check again' : 'Check the computer'} kind="secondary" busy={busy} onPress={async () => {
         setBusy(true);
         setError(null);
-        try { setReport(await request<DesktopReport>('GET', '/v1/diagnostics')); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+        try {
+          // Collection runs on the desktop and can take minutes with slow drives.
+          setReport(await request<DesktopReport>('GET', '/v1/diagnostics', undefined, { timeoutMs: 180_000 }));
+        } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
       }} />
     </Card>
   );
