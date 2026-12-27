@@ -16,6 +16,10 @@ on:
       - "scripts/hardware/plan_fat32_windows_media.py"
       - "scripts/hardware/write_windows_sacrificial_drive.py"
       - "tests/test_windows_sacrificial_writer.py"
+      - "scripts/hardware/write_posix_sacrificial_drive.py"
+      - "scripts/hardware/capture_linux_drive_evidence.py"
+      - "scripts/hardware/capture_macos_drive_evidence.py"
+      - "tests/test_posix_sacrificial_writer.py"
       - ".github/workflows/phoenix-key-desktop.yml"
 
 permissions:
@@ -38,6 +42,24 @@ jobs:
       - run: npm run check:boundaries
       - run: npm run test:artifact-receipt
       - run: npm run build
+
+  posix-writer:
+    name: Linux/macOS safe-device writer (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Writer contract tests
+        run: python -m unittest tests.test_posix_sacrificial_writer -v
+      - name: Loop-device write/read-back and mounted-refusal tests (disposable loop device only)
+        if: runner.os == 'Linux'
+        run: sudo -E env "PATH=$PATH" python -m unittest tests.test_posix_sacrificial_writer.LoopDeviceTests -v
 
   windows-installer:
     runs-on: windows-latest

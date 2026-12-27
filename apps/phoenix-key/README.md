@@ -6,13 +6,13 @@ ARCWYRE Drive is PhoenixCore's guarded desktop recovery-media writer. It preserv
 - PhoenixCore identifies removable media, produces verified plans, and writes only to live-proven safe external devices.
 - ARCWYRE Drive presents both engines through one desktop interface.
 
-Browser mode never fabricates hardware and cannot write. Physical writing requires the Windows Tauri desktop runtime, an elevated process, Python 3, an exact `PHYSICALDRIVE<n>` target, and every backend safety gate below.
+Browser mode never fabricates hardware and cannot write. Physical writing requires the desktop runtime, Python 3, administrator rights and an exact whole-disk target: `PHYSICALDRIVE<n>` on Windows (elevated process), `/dev/sdX`, `/dev/nvmeXnY` or `/dev/mmcblkN` on Linux (approved through `pkexec`), or `/dev/diskN` on macOS (approved through the system administrator prompt), plus every backend safety gate below. On Linux and macOS every volume on the drive must be unmounted first; ARCWYRE Drive never unmounts it for you, and the writer opens the disk exclusively so a mounted or in-use drive is refused.
 
 ## Write safety contract
 
 ARCWYRE Drive permits writing only when all of these conditions pass:
 
-- Windows reports the target bus as USB, SD, or MMC.
+- The host reports the target bus as USB, SD, or MMC (Windows Storage, Linux `lsblk`, or macOS `diskutil`), and the disk is external, writable and not virtual.
 - The target is neither the boot disk nor the system disk.
 - A stable serial number or unique device identifier exists.
 - The source image exists, is nonempty, and fits within the target capacity.

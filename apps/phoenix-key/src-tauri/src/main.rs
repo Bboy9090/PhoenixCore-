@@ -154,6 +154,8 @@ const RESTORE_TARGET_BOOT_METADATA_SOURCE: &str =
 #[cfg(not(feature = "store-safe"))]
 const SACRIFICIAL_WRITER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/write_windows_sacrificial_drive.py");
+const POSIX_WRITER_SOURCE: &str =
+    include_str!("../../../../scripts/hardware/write_posix_sacrificial_drive.py");
 const SMOKE_RECEIPT_ENV: &str = "PHOENIX_KEY_SMOKE_RECEIPT";
 const TARGET_RESOLUTION_SCHEMA: &str = "phoenix_key.target_resolution.v1";
 const WRITE_UNLOCK_ENV: &str = "BWS_ENABLE_SACRIFICIAL_DRIVE_WRITE";
@@ -198,7 +200,7 @@ fn current_distribution_profile() -> DistributionProfile {
             store_safe: false,
             hardware_scan: true,
             media_planning: true,
-            physical_media_write: cfg!(windows),
+            physical_media_write: cfg!(any(windows, target_os = "linux", target_os = "macos")),
             external_helper_execution: true,
             cloud_acquisition: true,
             native_recovery_analysis: true,
@@ -359,6 +361,40 @@ fn bridge_directory() -> Result<PathBuf, String> {
     Err("external helper execution is disabled in the store-safe distribution".to_string())
 }
 
+/// Every helper `bridge_directory` stages, with its embedded source. The
+/// elevated runner checks staged files against these (not against the
+/// user-writable copies on disk) before anything runs as administrator. A test
+/// keeps this list in step with `bridge_directory`.
+#[cfg(not(feature = "store-safe"))]
+const TRUSTED_HELPERS: &[(&str, &str)] = &[
+    ("usb_creator.py", USB_CREATOR_SOURCE),
+    ("device_scanner.py", DEVICE_SCANNER_SOURCE),
+    ("windows_system_tools.py", WINDOWS_SYSTEM_TOOLS_SOURCE),
+    ("capture_windows_drive_evidence.py", DRIVE_EVIDENCE_SOURCE),
+    ("capture_linux_drive_evidence.py", LINUX_DRIVE_EVIDENCE_SOURCE),
+    ("capture_macos_drive_evidence.py", MACOS_DRIVE_EVIDENCE_SOURCE),
+    ("find_windows_drive_by_stable_identity.py", STABLE_TARGET_LOCATOR_SOURCE),
+    ("resolve_windows_source_disk.py", SOURCE_DISK_RESOLVER_SOURCE),
+    ("inspect_recovery_package_trust.py", PACKAGE_TRUST_INSPECTOR_SOURCE),
+    ("stage_cloud_recovery_payload.py", CLOUD_STAGE_SOURCE),
+    ("acquire_google_drive_recovery.py", GOOGLE_DRIVE_ACQUISITION_SOURCE),
+    ("google_drive_picker_recovery.py", GOOGLE_DRIVE_PICKER_SOURCE),
+    ("plan_fat32_windows_media.py", FAT32_WINDOWS_MEDIA_PLANNER_SOURCE),
+    ("stage_windows_install_media.py", WINDOWS_INSTALL_STAGING_SOURCE),
+    ("prepare_windows_install_media.py", WINDOWS_INSTALL_PREPARATION_SOURCE),
+    ("plan_windows_install_target.py", WINDOWS_INSTALL_TARGET_PLANNER_SOURCE),
+    ("prepare_windows_workspace.py", WINDOWS_OFFLINE_WORKSPACE_SOURCE),
+    ("plan_windows_workspace_boot.py", WINDOWS_WORKSPACE_BOOT_PLANNER_SOURCE),
+    ("inspect_windows_image_metadata.py", WINDOWS_IMAGE_METADATA_SOURCE),
+    ("inspect_bootcamp_driver_package.py", BOOTCAMP_DRIVER_INSPECTOR_SOURCE),
+    ("capture_windows_boot_state.py", WINDOWS_BOOT_STATE_SOURCE),
+    ("persist_windows_rollback_bundle.py", WINDOWS_ROLLBACK_BUNDLE_SOURCE),
+    ("capture_windows_restore_rollback.py", RESTORE_ROLLBACK_CAPTURE_SOURCE),
+    ("capture_windows_restore_target_boot_metadata.py", RESTORE_TARGET_BOOT_METADATA_SOURCE),
+    ("write_windows_sacrificial_drive.py", SACRIFICIAL_WRITER_SOURCE),
+    ("write_posix_sacrificial_drive.py", POSIX_WRITER_SOURCE),
+];
+
 #[cfg(not(feature = "store-safe"))]
 fn bridge_directory() -> Result<PathBuf, String> {
     let directory = std::env::temp_dir().join(format!("phoenix-key-{}", std::process::id()));
@@ -468,6 +504,11 @@ fn bridge_directory() -> Result<PathBuf, String> {
         SACRIFICIAL_WRITER_SOURCE,
     )
     .map_err(|error| format!("cannot stage embedded physical writer: {error}"))?;
+    fs::write(
+        directory.join("write_posix_sacrificial_drive.py"),
+        POSIX_WRITER_SOURCE,
+    )
+    .map_err(|error| format!("cannot stage embedded Linux/macOS physical writer: {error}"))?;
     Ok(directory)
 }
 
@@ -512,6 +553,153 @@ fn run_python_json(
         failures.join(" | ")
     ))
 }
+
+#[cfg_attr(windows, allow(dead_code))]
+fn shell_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+/// Run a helper as root on Linux (pkexec) or macOS (the system administrator
+/// prompt). The user approves every elevation; nothing is cached by this app.
+///
+/// The staged helper folder is writable by the app's own user, so its files
+/// are not trusted across the privilege boundary. As root, a fixed bootstrap
+/// (passed on the command line, never read from disk) copies the helpers into
+/// a fresh root-only folder, checks each copy against the SHA-256 of the
+/// source embedded in this app, refuses to run if any differs, and then runs
+/// only the verified copy with an isolated interpreter (`python3 -I`).
+#[cfg(not(windows))]
+fn run_python_json_elevated(
+    script: &Path,
+    args: &[&str],
+    environment: &[(&str, &str)],
+) -> Result<Value, String> {
+    let words = elevated_command_words(script, args, environment)?;
+    let output = if cfg!(target_os = "macos") {
+        let shell = words
+            .iter()
+            .map(|word| shell_single_quote(word))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let applescript = format!(
+            "do shell script \"{}\" with administrator privileges",
+            shell.replace('\\', "\\\\").replace('"', "\\\"")
+        );
+        Command::new("/usr/bin/osascript")
+            .arg("-e")
+            .arg(applescript)
+            .output()
+    } else {
+        Command::new("pkexec").args(&words).output()
+    }
+    .map_err(|error| format!("cannot request administrator rights for the writer: {error}"))?;
+
+    if !output.status.success() {
+        return Err(format!(
+            "writer did not complete: {} {}",
+            String::from_utf8_lossy(&output.stderr).trim(),
+            String::from_utf8_lossy(&output.stdout).trim()
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout
+        .lines()
+        .rev()
+        .find(|line| line.trim_start().starts_with('{'))
+        .ok_or_else(|| format!("writer returned no JSON receipt: {stdout}"))?;
+    serde_json::from_str::<Value>(line.trim())
+        .map_err(|error| format!("writer returned invalid JSON: {error}; stdout={stdout}"))
+}
+
+/// The root command line: env, `python3 -I -c BOOTSTRAP`, the staging folder,
+/// the pinned `name=sha256` list, the helper name and its arguments.
+#[cfg(not(windows))]
+fn elevated_command_words(script: &Path, args: &[&str], environment: &[(&str, &str)]) -> Result<Vec<String>, String> {
+    let directory = script
+        .parent()
+        .ok_or_else(|| "helper has no staging folder".to_string())?
+        .to_string_lossy()
+        .to_string();
+    let script_name = script
+        .file_name()
+        .ok_or_else(|| "helper has no file name".to_string())?
+        .to_string_lossy()
+        .to_string();
+    let pins = trusted_helper_pins()?;
+    if !pins.iter().any(|pin| pin.starts_with(&format!("{script_name}="))) {
+        return Err(format!("{script_name} is not an embedded helper; refusing to run it as administrator"));
+    }
+    Ok(bootstrap_words(&directory, pins, &script_name, args, environment))
+}
+
+#[cfg(not(windows))]
+fn bootstrap_words(directory: &str, pins: Vec<String>, script_name: &str, args: &[&str], environment: &[(&str, &str)]) -> Vec<String> {
+    let mut words: Vec<String> = vec!["/usr/bin/env".to_string()];
+    for (key, value) in environment {
+        words.push(format!("{key}={value}"));
+    }
+    words.extend(["python3".to_string(), "-I".to_string(), "-c".to_string(), ELEVATED_BOOTSTRAP.to_string()]);
+    words.push(directory.to_string());
+    words.push(pins.len().to_string());
+    words.extend(pins);
+    words.push(script_name.to_string());
+    words.extend(args.iter().map(|arg| arg.to_string()));
+    words
+}
+
+/// `name=sha256` for every embedded helper, computed from the sources compiled
+/// into this binary (never from the staged files).
+#[cfg(all(not(windows), not(feature = "store-safe")))]
+fn trusted_helper_pins() -> Result<Vec<String>, String> {
+    use sha2::{Digest, Sha256};
+    Ok(TRUSTED_HELPERS
+        .iter()
+        .map(|(name, source)| {
+            let digest = Sha256::digest(source.as_bytes());
+            let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+            format!("{name}={hex}")
+        })
+        .collect())
+}
+
+#[cfg(all(not(windows), feature = "store-safe"))]
+fn trusted_helper_pins() -> Result<Vec<String>, String> {
+    Err("external helper execution is disabled in the store-safe distribution".to_string())
+}
+
+/// Runs as root: copy the pinned helpers from the staging folder into a new
+/// root-only folder, verify each copy's SHA-256, then run the requested one.
+#[cfg(not(windows))]
+const ELEVATED_BOOTSTRAP: &str = r#"import hashlib, json, os, runpy, shutil, sys, tempfile
+src = sys.argv[1]; n = int(sys.argv[2]); pins = sys.argv[3:3 + n]; script = sys.argv[3 + n]; rest = sys.argv[4 + n:]
+dst = tempfile.mkdtemp(prefix="arcwyre-elevated-")
+try:
+    names = []
+    for pin in pins:
+        name, digest = pin.split("=", 1)
+        if not name or "/" in name or name.startswith("."):
+            print(json.dumps({"ok": False, "error": "invalid helper name"}))
+            raise SystemExit(3)
+        path = os.path.join(src, name)
+        if not os.path.isfile(path):
+            continue
+        with open(path, "rb") as handle:
+            data = handle.read()
+        if hashlib.sha256(data).hexdigest() != digest:
+            print(json.dumps({"ok": False, "error": "helper " + name + " changed after staging; refusing to run it as administrator"}))
+            raise SystemExit(3)
+        with open(os.path.join(dst, name), "xb") as handle:
+            handle.write(data)
+        names.append(name)
+    if script not in names:
+        print(json.dumps({"ok": False, "error": "helper " + script + " is missing"}))
+        raise SystemExit(3)
+    sys.argv = [os.path.join(dst, script)] + rest
+    sys.path.insert(0, dst)
+    runpy.run_path(sys.argv[0], run_name="__main__")
+finally:
+    shutil.rmtree(dst, ignore_errors=True)
+"#;
 
 fn run_phoenixcore(args: &[&str]) -> Result<Value, String> {
     let directory = bridge_directory()?;
@@ -579,11 +767,69 @@ fn require_write_candidate(evidence: &Value) -> Result<(&str, &str, u64), String
     Ok((target, identity, size))
 }
 
-fn capture_write_evidence(directory: &Path, target: &str, name: &str) -> Result<Value, String> {
-    if !cfg!(windows) {
-        return Err("physical media writing is supported only on Windows".to_string());
+/// Which host writer handles a target. Each backend keeps the same contract:
+/// live identity-locked evidence, typed authorization, exact byte cap and full
+/// SHA-256 read-back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WriteBackend {
+    Windows,
+    Linux,
+    MacOs,
+}
+
+impl WriteBackend {
+    fn evidence_script(self) -> &'static str {
+        match self {
+            WriteBackend::Windows => "capture_windows_drive_evidence.py",
+            WriteBackend::Linux => "capture_linux_drive_evidence.py",
+            WriteBackend::MacOs => "capture_macos_drive_evidence.py",
+        }
     }
-    let script = directory.join("capture_windows_drive_evidence.py");
+
+    fn writer_script(self) -> &'static str {
+        match self {
+            WriteBackend::Windows => "write_windows_sacrificial_drive.py",
+            WriteBackend::Linux | WriteBackend::MacOs => "write_posix_sacrificial_drive.py",
+        }
+    }
+}
+
+/// Route a resolved target to this host's writer. The Python collectors do the
+/// exact whole-disk validation; this only refuses targets for another OS.
+fn write_backend_for(resolution: &TargetResolution) -> Result<WriteBackend, String> {
+    let path = resolution.canonical_path.as_str();
+    if resolution.is_windows_physical_drive() {
+        return if cfg!(windows) {
+            Ok(WriteBackend::Windows)
+        } else {
+            Err("a Windows PHYSICALDRIVE target can only be written on Windows".to_string())
+        };
+    }
+    if cfg!(target_os = "linux") && path.starts_with("/dev/") {
+        return Ok(WriteBackend::Linux);
+    }
+    if cfg!(target_os = "macos") && path.starts_with("/dev/disk") {
+        return Ok(WriteBackend::MacOs);
+    }
+    Err(if cfg!(windows) {
+        "write target must be an exact Windows PHYSICALDRIVE path".to_string()
+    } else if cfg!(target_os = "macos") {
+        "write target must be an exact macOS whole disk such as /dev/disk4".to_string()
+    } else {
+        "write target must be an exact Linux whole disk such as /dev/sdb".to_string()
+    })
+}
+
+fn capture_write_evidence(
+    directory: &Path,
+    backend: WriteBackend,
+    target: &str,
+    name: &str,
+) -> Result<Value, String> {
+    if backend == WriteBackend::Windows && !cfg!(windows) {
+        return Err("Windows drive evidence can only be captured on Windows".to_string());
+    }
+    let script = directory.join(backend.evidence_script());
     let output = directory.join(name);
     let output_text = output.to_string_lossy().to_string();
     run_python_json(
@@ -1615,6 +1861,7 @@ fn verify_windows_recovery_target_identity(
     let result = (|| {
         let evidence = capture_write_evidence(
             &directory,
+            WriteBackend::Windows,
             &resolution.canonical_path,
             "phoenix-key-target-revalidation-evidence.json",
         )?;
@@ -1672,6 +1919,7 @@ fn inspect_windows_recovery_target_reenumeration(
     let result = (|| {
         let evidence = capture_write_evidence(
             &directory,
+            WriteBackend::Windows,
             &resolution.canonical_path,
             "phoenix-key-target-reenumeration-evidence.json",
         )?;
@@ -1812,6 +2060,7 @@ fn capture_restore_target_rollback_artifacts(
         let target_evidence_name = "phoenix-key-restore-rollback-target-evidence.json";
         let target_evidence = capture_write_evidence(
             &directory,
+            WriteBackend::Windows,
             &target_resolution.canonical_path,
             target_evidence_name,
         )?;
@@ -1994,6 +2243,7 @@ fn capture_restore_target_boot_metadata(
         let evidence_name = "phoenix-key-boot-metadata-target-evidence.json";
         let evidence = capture_write_evidence(
             &directory,
+            WriteBackend::Windows,
             &target_resolution.canonical_path,
             evidence_name,
         )?;
@@ -2071,6 +2321,7 @@ fn inspect_restore_rollback_destination(
     let result = (|| {
         let target_evidence = capture_write_evidence(
             &directory,
+            WriteBackend::Windows,
             &target_resolution.canonical_path,
             "phoenix-key-rollback-destination-target-evidence.json",
         )?;
@@ -2118,6 +2369,7 @@ fn inspect_recovery_target_safety(
     let result = (|| {
         let evidence = capture_write_evidence(
             &directory,
+            WriteBackend::Windows,
             &resolution.canonical_path,
             "phoenix-key-recovery-target-evidence.json",
         )?;
@@ -2245,9 +2497,7 @@ fn prepare_media_write(target_drive: String, image_path: String) -> Result<Value
         return Err("target drive and image path are required".to_string());
     }
     let resolution = resolve_target(&target_drive)?;
-    if !resolution.is_windows_physical_drive() {
-        return Err("write target must be an exact Windows PHYSICALDRIVE path".to_string());
-    }
+    let backend = write_backend_for(&resolution)?;
     let image = PathBuf::from(image_path.trim());
     if !image.is_file() {
         return Err("source image does not exist or is not a regular file".to_string());
@@ -2257,6 +2507,7 @@ fn prepare_media_write(target_drive: String, image_path: String) -> Result<Value
     let result = (|| {
         let evidence = capture_write_evidence(
             &directory,
+            backend,
             &resolution.canonical_path,
             "phoenix-key-prewrite-evidence.json",
         )?;
@@ -2309,9 +2560,7 @@ fn execute_media_write(
         return Err("destructive acknowledgement is required".to_string());
     }
     let resolution = resolve_target(&target_drive)?;
-    if !resolution.is_windows_physical_drive() {
-        return Err("write target must be an exact Windows PHYSICALDRIVE path".to_string());
-    }
+    let backend = write_backend_for(&resolution)?;
     let image = PathBuf::from(image_path.trim());
     if !image.is_file() {
         return Err("source image does not exist or is not a regular file".to_string());
@@ -2321,6 +2570,7 @@ fn execute_media_write(
     let result = (|| {
         let evidence = capture_write_evidence(
             &directory,
+            backend,
             &resolution.canonical_path,
             "phoenix-key-write-evidence.json",
         )?;
@@ -2339,7 +2589,7 @@ fn execute_media_write(
             return Err("authorization phrase does not match the freshly scanned target".to_string());
         }
 
-        let script = directory.join("write_windows_sacrificial_drive.py");
+        let script = directory.join(backend.writer_script());
         let evidence_path = directory.join("phoenix-key-write-evidence.json");
         let receipt_path = receipt_directory()?.join(format!(
             "phoenix-key-write-receipt-{}-{}.json",
@@ -2349,25 +2599,33 @@ fn execute_media_write(
         let evidence_text = evidence_path.to_string_lossy().to_string();
         let image_text = image.to_string_lossy().to_string();
         let receipt_text = receipt_path.to_string_lossy().to_string();
-        let mut receipt = run_python_json(
-            &script,
-            &[
-                "--drive-receipt",
-                &evidence_text,
-                "--image",
-                &image_text,
-                "--target",
-                target,
-                "--authorization",
-                &authorization,
-                "--source-commit",
-                source_commit()?,
-                "--output",
-                &receipt_text,
-                "--execute",
-            ],
-            &[(WRITE_UNLOCK_ENV, WRITE_UNLOCK_VALUE)],
-        )?;
+        let writer_args = [
+            "--drive-receipt",
+            evidence_text.as_str(),
+            "--image",
+            image_text.as_str(),
+            "--target",
+            target,
+            "--authorization",
+            authorization.as_str(),
+            "--source-commit",
+            source_commit()?,
+            "--output",
+            receipt_text.as_str(),
+            "--execute",
+        ];
+        let unlock = [(WRITE_UNLOCK_ENV, WRITE_UNLOCK_VALUE)];
+        let mut receipt = match backend {
+            WriteBackend::Windows => run_python_json(&script, &writer_args, &unlock)?,
+            #[cfg(not(windows))]
+            WriteBackend::Linux | WriteBackend::MacOs => {
+                run_python_json_elevated(&script, &writer_args, &unlock)?
+            }
+            #[cfg(windows)]
+            WriteBackend::Linux | WriteBackend::MacOs => {
+                return Err("Linux/macOS writers cannot run on Windows".to_string())
+            }
+        };
         let object = receipt
             .as_object_mut()
             .ok_or_else(|| "writer receipt is not a JSON object".to_string())?;
@@ -2612,6 +2870,77 @@ mod tests {
     };
     use serde_json::json;
 
+    #[cfg(not(feature = "store-safe"))]
+    #[test]
+    fn trusted_helpers_match_exactly_what_bridge_directory_stages() {
+        let directory = super::bridge_directory().expect("stage helpers");
+        let mut staged: Vec<String> = std::fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        staged.sort();
+        let mut trusted: Vec<String> = super::TRUSTED_HELPERS.iter().map(|(name, _)| name.to_string()).collect();
+        trusted.sort();
+        assert_eq!(staged, trusted, "TRUSTED_HELPERS must list every file bridge_directory stages");
+        for (name, source) in super::TRUSTED_HELPERS {
+            assert_eq!(std::fs::read_to_string(directory.join(name)).unwrap(), *source, "{name} staged content differs");
+        }
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[cfg(all(not(windows), not(feature = "store-safe")))]
+    #[test]
+    fn elevated_runner_refuses_helpers_that_are_not_embedded() {
+        let error = super::elevated_command_words(std::path::Path::new("/tmp/x/not_embedded.py"), &[], &[]).unwrap_err();
+        assert!(error.contains("not an embedded helper"), "{error}");
+        let words = super::elevated_command_words(std::path::Path::new("/tmp/x/write_posix_sacrificial_drive.py"), &["--flag"], &[("K", "V")]).unwrap();
+        assert_eq!(&words[..5], &["/usr/bin/env", "K=V", "python3", "-I", "-c"]);
+        assert_eq!(words.last().unwrap(), "--flag");
+    }
+
+    /// Runs the real bootstrap without root against a temporary folder: a
+    /// verified helper runs, a modified one is refused before any of its code
+    /// executes, and an unpinned helper is refused.
+    #[cfg(not(windows))]
+    #[test]
+    fn elevated_bootstrap_runs_only_verified_copies() {
+        use sha2::{Digest, Sha256};
+        let python = ["python3", "python"].into_iter().find(|p| std::process::Command::new(p).arg("--version").output().map(|o| o.status.success()).unwrap_or(false));
+        let Some(python) = python else { return };
+        let dir = std::env::temp_dir().join(format!("arcwyre-bootstrap-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("ran-tampered");
+        let good = "import json, sys\nimport helper_lib\nprint(json.dumps({'ok': True, 'args': sys.argv[1:], 'lib': helper_lib.VALUE}))\n";
+        let lib = "VALUE = 7\n";
+        std::fs::write(dir.join("good.py"), good).unwrap();
+        std::fs::write(dir.join("helper_lib.py"), lib).unwrap();
+        let pin = |name: &str, source: &str| format!("{name}={}", Sha256::digest(source.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let pins = vec![pin("good.py", good), pin("helper_lib.py", lib)];
+        let run = |pins: Vec<String>, script: &str| {
+            let words = super::bootstrap_words(dir.to_str().unwrap(), pins, script, &["--x", "1"], &[]);
+            // words[0] and [1] are /usr/bin/env and python3 (no environment here);
+            // run the same arguments with the interpreter found above.
+            assert_eq!(&words[..2], &["/usr/bin/env", "python3"]);
+            let output = std::process::Command::new(python).args(&words[2..]).output().unwrap();
+            (output.status.success(), String::from_utf8_lossy(&output.stdout).to_string())
+        };
+        let (ok, out) = run(pins.clone(), "good.py");
+        assert!(ok, "{out}");
+        assert!(out.contains("\"lib\": 7") && out.contains("\"--x\", \"1\""), "{out}");
+
+        std::fs::write(dir.join("helper_lib.py"), format!("open({:?}, 'w').write('x')\nVALUE = 7\n", marker.to_str().unwrap())).unwrap();
+        let (ok, out) = run(pins.clone(), "good.py");
+        assert!(!ok && out.contains("changed after staging"), "{out}");
+        assert!(!marker.exists(), "tampered helper code must never run");
+
+        std::fs::write(dir.join("helper_lib.py"), lib).unwrap();
+        std::fs::write(dir.join("other.py"), "print('should not run')\n").unwrap();
+        let (ok, out) = run(pins, "other.py");
+        assert!(!ok && out.contains("is missing"), "{out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[cfg(feature = "store-safe")]
     #[test]
     fn store_safe_build_cannot_stage_external_helpers() {
@@ -2652,7 +2981,8 @@ mod tests {
         assert_eq!(profile.native_recovery_analysis, true);
         assert_eq!(
             profile.physical_media_write,
-            !cfg!(feature = "store-safe") && cfg!(windows)
+            !cfg!(feature = "store-safe")
+                && cfg!(any(windows, target_os = "linux", target_os = "macos"))
         );
         assert_eq!(profile.external_helper_execution, !cfg!(feature = "store-safe"));
     }
