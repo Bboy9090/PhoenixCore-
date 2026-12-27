@@ -84,6 +84,8 @@ export default function GuideScreen() {
 
   return (
     <Screen eyebrow="TAKE IT TO THE BROKEN COMPUTER" title="Guides">
+      {/* Errors (a failed deletion included) show whether or not the phone is paired. */}
+      {error ? <Notice text={error} /> : null}
       {guides.length > 0 ? (
         <Card>
           <H>Saved on this phone</H>
@@ -103,7 +105,6 @@ export default function GuideScreen() {
       ) : (
         <Card>
           <H>New guide</H>
-          {error ? <Notice text={error} /> : null}
           <TextInput
             value={model}
             onChangeText={setModel}
