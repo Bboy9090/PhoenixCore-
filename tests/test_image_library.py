@@ -189,6 +189,26 @@ class ImageLibraryTests(unittest.TestCase):
         code, listed = self.run_cli("list", "--library", str(self.library))
         self.assertEqual(len(listed["items"]), 1)
 
+    def test_a_modified_cached_file_is_never_shared_with_a_new_download(self):
+        code, first = self.download("--sha256", PAYLOAD_SHA)
+        old_path = self.library / first["item"]["path"]
+        new = PAYLOAD + b"changed"
+        old_path.write_bytes(new)
+        State.payload = new
+        State.etag = '"v2"'
+        new_sha = hashlib.sha256(new).hexdigest()
+        code, second = self.download("--sha256", new_sha)
+        self.assertEqual(code, 0, second)
+        self.assertNotEqual(first["item"]["id"], second["item"]["id"])
+        self.assertNotEqual(first["item"]["path"], second["item"]["path"])
+        code, removed = self.run_cli(
+            "remove", "--library", str(self.library), "--item", first["item"]["id"]
+        )
+        self.assertEqual(code, 0, removed)
+        kept = self.library / second["item"]["path"]
+        self.assertTrue(kept.exists())
+        self.assertEqual(hashlib.sha256(kept.read_bytes()).hexdigest(), new_sha)
+
     def test_reverified_new_contents_stay_verified_in_the_listing(self):
         code, result = self.download("--sha256", PAYLOAD_SHA)
         self.assertEqual(result["item"]["status"], "verified")
