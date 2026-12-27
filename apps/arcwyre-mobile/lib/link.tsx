@@ -103,8 +103,18 @@ export function LinkProvider({ children }: { children: ReactNode }) {
       return await linkRequest<T>(pairing, method, path, payload, deps);
     } catch (error) {
       if (error instanceof LinkError && ['pairing_expired', 'unknown_session', 'bad_signature'].includes(error.code)) {
-        await SecureStore.deleteItemAsync(PAIRING_KEY).catch(() => undefined);
-        setPairing(null);
+        // Only forget the pairing this request was made with: a late failure
+        // from an earlier pairing must not delete a newer one.
+        const failed = pairing.sessionId;
+        const stored = await SecureStore.getItemAsync(PAIRING_KEY).catch(() => null);
+        let storedSession: string | null = null;
+        try {
+          storedSession = stored ? (JSON.parse(stored) as Pairing).sessionId : null;
+        } catch {
+          storedSession = null;
+        }
+        if (storedSession === failed) await SecureStore.deleteItemAsync(PAIRING_KEY).catch(() => undefined);
+        setPairing((current) => (current?.sessionId === failed ? null : current));
       }
       throw error;
     }
