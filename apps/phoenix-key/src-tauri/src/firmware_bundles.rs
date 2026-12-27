@@ -584,6 +584,31 @@ pub fn read_zip_member(path: &Path, entry: &ZipEntryInfo, limit: u64) -> Result<
     Ok(out)
 }
 
+/// Checks that a member's local header is intact and its payload lies inside
+/// the archive, without reading the payload. The central directory alone can
+/// survive damage to the data it points at.
+pub fn check_zip_member(path: &Path, entry: &ZipEntryInfo) -> Result<(), String> {
+    if entry.uncompressed_bytes == 0 {
+        return Err(format!("'{}' is empty", entry.name));
+    }
+    if entry.method != 0 && entry.method != 8 {
+        return Err(format!("'{}' uses unsupported zip method {}", entry.name, entry.method));
+    }
+    let mut file = File::open(path).map_err(|e| e.to_string())?;
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    let mut local = [0u8; 30];
+    file.seek(SeekFrom::Start(entry.local_header_offset)).map_err(|e| e.to_string())?;
+    file.read_exact(&mut local).map_err(|_| format!("'{}' has no local header inside the zip", entry.name))?;
+    if le32(&local, 0) != 0x0403_4b50 {
+        return Err(format!("the local header of '{}' is damaged", entry.name));
+    }
+    let data_start = entry.local_header_offset + 30 + le16(&local, 26) as u64 + le16(&local, 28) as u64;
+    if data_start.saturating_add(entry.compressed_bytes) > len {
+        return Err(format!("the data of '{}' runs past the end of the zip", entry.name));
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- Fastboot factory images
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -775,6 +800,11 @@ pub fn inspect_fastboot_factory(dir: &Path, compute_hashes: bool) -> FastbootFac
                 if images.is_empty() {
                     errors.push("the image zip contains no partition images".to_string());
                 }
+                for image in &images {
+                    if let Err(e) = check_zip_member(zip, image) {
+                        errors.push(format!("image zip: {e}"));
+                    }
+                }
             }
             Err(e) => errors.push(format!("cannot read the image zip: {e}")),
         }
@@ -795,6 +825,9 @@ pub fn inspect_fastboot_factory(dir: &Path, compute_hashes: bool) -> FastbootFac
     for (index, (_, stage, partition, path)) in staged.into_iter().enumerate() {
         let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
         let size_bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        if size_bytes == 0 {
+            errors.push(format!("'{file_name}' is empty; download it again"));
+        }
         let sha256 = if compute_hashes {
             match sha256_file(&path) {
                 Ok(h) => Some(h),
@@ -1058,6 +1091,19 @@ mod tests {
         out.extend_from_slice(&cd_offset.to_le_bytes());
         out.extend_from_slice(&[0, 0]);
         out
+    }
+
+    #[test]
+    fn empty_images_and_damaged_zip_payloads_are_problems() {
+        let tmp = TempDir::new("fastboot-bad");
+        fs::write(tmp.0.join("bootloader-panther-cloudripper-1.0.img"), b"").unwrap();
+        let mut zip = zip_with(&[("boot.img", b"kernel", false)]);
+        zip[0] = 0; // break the local header; the central directory still lists boot.img
+        fs::write(tmp.0.join("image-panther-x.zip"), zip).unwrap();
+        let report = inspect_fastboot_factory(&tmp.0, false);
+        assert!(!report.valid);
+        assert!(report.errors.iter().any(|e| e.contains("is empty")), "{:?}", report.errors);
+        assert!(report.errors.iter().any(|e| e.contains("local header")), "{:?}", report.errors);
     }
 
     #[test]

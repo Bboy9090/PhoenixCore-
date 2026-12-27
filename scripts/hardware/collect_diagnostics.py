@@ -278,9 +278,16 @@ def macos_disks(run: Runner) -> list[dict[str, Any]]:
     disks = []
     for ident in whole_disks:
         code, info_text = run(["diskutil", "info", "-plist", ident])
+        # A listed drive that cannot be read makes the scan incomplete; never
+        # drop it and report the rest as the whole computer.
         if code != 0:
-            continue
-        info = plistlib.loads(info_text.encode())
+            raise DriveScanError(f"diskutil info {ident} failed (exit {code})")
+        try:
+            info = plistlib.loads(info_text.encode())
+        except (plistlib.InvalidFileException, ValueError) as error:
+            raise DriveScanError(
+                f"diskutil info {ident} returned unreadable output: {error}"
+            ) from error
         disks.append(
             {
                 "device": f"/dev/{ident}",
