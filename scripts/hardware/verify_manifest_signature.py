@@ -13,6 +13,7 @@ only the text gpgv confirms as signed is returned, so lines outside the
 signed block cannot be smuggled in. Without gpgv on the host the result says
 so; it never passes silently.
 """
+
 from __future__ import annotations
 
 import json
@@ -33,7 +34,10 @@ class SignatureError(RuntimeError):
 def gpg_tool(name: str) -> str | None:
     found = shutil.which(name)
     if not found and os.name == "nt":
-        for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
+        for base in (
+            os.environ.get("ProgramFiles(x86)"),
+            os.environ.get("ProgramFiles"),
+        ):
             if base:
                 candidate = Path(base) / "GnuPG" / "bin" / f"{name}.exe"
                 if candidate.is_file():
@@ -41,7 +45,9 @@ def gpg_tool(name: str) -> str | None:
     return found
 
 
-def _run(cmd: list[str], home: Path, stdin: bytes | None = None) -> subprocess.CompletedProcess:
+def _run(
+    cmd: list[str], home: Path, stdin: bytes | None = None
+) -> subprocess.CompletedProcess:
     env = dict(os.environ)
     env["GNUPGHOME"] = str(home)
     return subprocess.run(cmd, input=stdin, capture_output=True, env=env, timeout=60)
@@ -54,16 +60,31 @@ def key_fingerprints(key_file: Path) -> dict[str, Any]:
         raise SignatureError("GnuPG (gpg) is not installed on this computer")
     with tempfile.TemporaryDirectory(prefix="arcwyre-gpg-") as home:
         os.chmod(home, 0o700)
-        proc = _run([gpg, "--batch", "--with-colons", "--import-options", "show-only", "--import", str(key_file)], Path(home))
+        proc = _run(
+            [
+                gpg,
+                "--batch",
+                "--with-colons",
+                "--import-options",
+                "show-only",
+                "--import",
+                str(key_file),
+            ],
+            Path(home),
+        )
     if proc.returncode != 0:
-        raise SignatureError(f"not a readable OpenPGP public key: {proc.stderr.decode(errors='replace').strip()[:200]}")
+        raise SignatureError(
+            f"not a readable OpenPGP public key: {proc.stderr.decode(errors='replace').strip()[:200]}"
+        )
     primary, subkeys, uids, current = None, [], [], None
     for line in proc.stdout.decode(errors="replace").splitlines():
         fields = line.split(":")
         if fields[0] in ("pub", "sub"):
             current = fields[0]
         elif fields[0] == "sec":
-            raise SignatureError("this file contains a secret key; only public keys can be trusted")
+            raise SignatureError(
+                "this file contains a secret key; only public keys can be trusted"
+            )
         elif fields[0] == "fpr" and len(fields) > 9:
             if current == "pub" and primary is None:
                 primary = fields[9].upper()
@@ -83,7 +104,10 @@ def cleartext_body(manifest: bytes) -> bytes:
     is refused, so the text returned is exactly what one signature covers.
     """
     text = manifest.decode("utf-8", errors="strict").replace("\r\n", "\n")
-    if text.count("-----BEGIN PGP SIGNED MESSAGE-----") != 1 or text.count("-----BEGIN PGP SIGNATURE-----") != 1:
+    if (
+        text.count("-----BEGIN PGP SIGNED MESSAGE-----") != 1
+        or text.count("-----BEGIN PGP SIGNATURE-----") != 1
+    ):
         raise SignatureError("expected exactly one clearsigned block")
     after = text.split("-----BEGIN PGP SIGNED MESSAGE-----\n", 1)[1]
     headers, _, rest = after.partition("\n\n")
@@ -94,15 +118,30 @@ def cleartext_body(manifest: bytes) -> bytes:
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def verify(manifest: bytes, signature: bytes | None, trusted_key_files: list[Path], trusted_fingerprints: set[str]) -> dict[str, Any]:
+def verify(
+    manifest: bytes,
+    signature: bytes | None,
+    trusted_key_files: list[Path],
+    trusted_fingerprints: set[str],
+) -> dict[str, Any]:
     """Return {'verified', 'signer_fingerprint', 'signed_text', ...}. signature=None means clearsigned."""
     gpg, gpgv = gpg_tool("gpg"), gpg_tool("gpgv")
     if not gpg or not gpgv:
-        return {"verified": False, "status": "gpgv-unavailable", "signer_fingerprint": None, "signed_text": None,
-                "note": "GnuPG is not installed, so the publisher's signature could not be checked."}
+        return {
+            "verified": False,
+            "status": "gpgv-unavailable",
+            "signer_fingerprint": None,
+            "signed_text": None,
+            "note": "GnuPG is not installed, so the publisher's signature could not be checked.",
+        }
     if not trusted_key_files:
-        return {"verified": False, "status": "no-trusted-keys", "signer_fingerprint": None, "signed_text": None,
-                "note": "No publisher key is trusted yet; import the publisher's key to check its signature."}
+        return {
+            "verified": False,
+            "status": "no-trusted-keys",
+            "signer_fingerprint": None,
+            "signed_text": None,
+            "note": "No publisher key is trusted yet; import the publisher's key to check its signature.",
+        }
     wanted = {f.upper().replace(" ", "") for f in trusted_fingerprints}
     with tempfile.TemporaryDirectory(prefix="arcwyre-gpgv-") as raw:
         home = Path(raw)
@@ -112,7 +151,9 @@ def verify(manifest: bytes, signature: bytes | None, trusted_key_files: list[Pat
             if imported.returncode != 0:
                 raise SignatureError(f"trusted key {key.name} could not be loaded")
         keyring = home / "trusted.gpg"
-        exported = _run([gpg, "--batch", "--yes", "--export", "--output", str(keyring)], home)
+        exported = _run(
+            [gpg, "--batch", "--yes", "--export", "--output", str(keyring)], home
+        )
         if exported.returncode != 0 or not keyring.exists():
             raise SignatureError("could not build the trusted keyring")
         data = home / "manifest"
@@ -121,20 +162,39 @@ def verify(manifest: bytes, signature: bytes | None, trusted_key_files: list[Pat
             try:
                 body = cleartext_body(manifest)
             except (SignatureError, UnicodeDecodeError) as error:
-                return {"verified": False, "status": "invalid", "signer_fingerprint": None, "signed_text": None, "note": f"clearsigned manifest is malformed: {error}"}
+                return {
+                    "verified": False,
+                    "status": "invalid",
+                    "signer_fingerprint": None,
+                    "signed_text": None,
+                    "note": f"clearsigned manifest is malformed: {error}",
+                }
             cmd = [gpgv, "--status-fd", "1", "--keyring", str(keyring), str(data)]
         else:
             body = manifest
             sig = home / "manifest.sig"
             sig.write_bytes(signature)
-            cmd = [gpgv, "--status-fd", "1", "--keyring", str(keyring), str(sig), str(data)]
+            cmd = [
+                gpgv,
+                "--status-fd",
+                "1",
+                "--keyring",
+                str(keyring),
+                str(sig),
+                str(data),
+            ]
         proc = _run(cmd, home)
         status = proc.stdout.decode(errors="replace").splitlines()
         signed_text = body if proc.returncode == 0 else None
+
     def has(tag: str) -> bool:
         return any(line.startswith(f"[GNUPG:] {tag}") for line in status)
 
-    bad = [line for line in status if any(line.startswith(f"[GNUPG:] {b}") for b in BAD_STATUS)]
+    bad = [
+        line
+        for line in status
+        if any(line.startswith(f"[GNUPG:] {b}") for b in BAD_STATUS)
+    ]
     valid = [line.split() for line in status if line.startswith("[GNUPG:] VALIDSIG")]
     signer = None
     for fields in valid:
@@ -156,9 +216,21 @@ def verify(manifest: bytes, signature: bytes | None, trusted_key_files: list[Pat
         "verified": ok,
         "status": state,
         "signer_fingerprint": signer,
-        "signed_text": signed_text.decode("utf-8", errors="replace") if ok and signed_text is not None else None,
-        "gpg_status": [line.replace("[GNUPG:] ", "") for line in status if not line.startswith("[GNUPG:] NEWSIG")][:12],
-        "note": "Publisher signature verified with a key you trusted." if ok else "The manifest signature did not verify with any key you trusted.",
+        "signed_text": (
+            signed_text.decode("utf-8", errors="replace")
+            if ok and signed_text is not None
+            else None
+        ),
+        "gpg_status": [
+            line.replace("[GNUPG:] ", "")
+            for line in status
+            if not line.startswith("[GNUPG:] NEWSIG")
+        ][:12],
+        "note": (
+            "Publisher signature verified with a key you trusted."
+            if ok
+            else "The manifest signature did not verify with any key you trusted."
+        ),
     }
 
 
@@ -167,7 +239,9 @@ if __name__ == "__main__":
     import sys
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fingerprint-of", type=Path, help="print the fingerprint of a public key file")
+    parser.add_argument(
+        "--fingerprint-of", type=Path, help="print the fingerprint of a public key file"
+    )
     args = parser.parse_args()
     if args.fingerprint_of:
         try:

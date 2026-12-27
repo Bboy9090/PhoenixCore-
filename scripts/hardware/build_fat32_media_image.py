@@ -55,6 +55,7 @@ class BuildError(RuntimeError):
 
 # ─── Source tree ─────────────────────────────────────────────────────────────
 
+
 @dataclass
 class Node:
     name: str
@@ -76,27 +77,43 @@ def scan_tree(root: Path) -> Node:
         node = Node(name=name, path=directory, is_dir=True)
         for entry in sorted(os.scandir(directory), key=lambda e: e.name.lower()):
             if entry.is_symlink():
-                raise BuildError(f"symbolic links are not allowed in staged media: {entry.path}")
-            if len(entry.name) > 255 or entry.name in {".", ".."} or any(c in entry.name for c in '"*/:<>?\\|') or any(ord(c) < 32 for c in entry.name):
+                raise BuildError(
+                    f"symbolic links are not allowed in staged media: {entry.path}"
+                )
+            if (
+                len(entry.name) > 255
+                or entry.name in {".", ".."}
+                or any(c in entry.name for c in '"*/:<>?\\|')
+                or any(ord(c) < 32 for c in entry.name)
+            ):
                 raise BuildError(f"name not allowed on FAT32: {entry.name!r}")
             if entry.is_dir(follow_symlinks=False):
                 node.children.append(walk(Path(entry.path), entry.name))
             elif entry.is_file(follow_symlinks=False):
                 size = entry.stat(follow_symlinks=False).st_size
                 if size > FAT32_MAX_FILE:
-                    raise BuildError(f"{entry.name} is {size} bytes; FAT32 files must be under 4 GiB (split install.wim first)")
-                node.children.append(Node(name=entry.name, path=Path(entry.path), is_dir=False, size=size))
+                    raise BuildError(
+                        f"{entry.name} is {size} bytes; FAT32 files must be under 4 GiB (split install.wim first)"
+                    )
+                node.children.append(
+                    Node(
+                        name=entry.name, path=Path(entry.path), is_dir=False, size=size
+                    )
+                )
             else:
                 raise BuildError(f"unsupported file type in staged media: {entry.path}")
         lowered = [c.name.lower() for c in node.children]
         if len(set(lowered)) != len(lowered):
-            raise BuildError(f"names differ only by case in {directory}; FAT32 cannot hold both")
+            raise BuildError(
+                f"names differ only by case in {directory}; FAT32 cannot hold both"
+            )
         return node
 
     return walk(root, "")
 
 
 # ─── Directory entries ───────────────────────────────────────────────────────
+
 
 def _short_candidate(name: str) -> tuple[str, str, bool]:
     """Return (base, ext, exact): exact means the name is already a valid 8.3 name."""
@@ -107,10 +124,18 @@ def _short_candidate(name: str) -> tuple[str, str, bool]:
         base, ext = upper, ""
 
     def clean(text: str) -> str:
-        return "".join(c if c in SHORT_OK else "_" for c in text.replace(" ", "").replace(".", ""))
+        return "".join(
+            c if c in SHORT_OK else "_" for c in text.replace(" ", "").replace(".", "")
+        )
 
     cbase, cext = clean(base), clean(ext)
-    exact = name == upper and cbase == base and cext == ext and 1 <= len(base) <= 8 and len(ext) <= 3
+    exact = (
+        name == upper
+        and cbase == base
+        and cext == ext
+        and 1 <= len(base) <= 8
+        and len(ext) <= 3
+    )
     return (cbase or "_")[:8] if exact else (cbase or "_"), cext[:3], exact
 
 
@@ -124,12 +149,16 @@ def assign_short_names(directory: Node) -> None:
             short = b""
             for n in range(1, 1_000_000):
                 tail = f"~{n}"
-                candidate = (base[: 8 - len(tail)] + tail).ljust(8).encode("ascii") + ext.ljust(3).encode("ascii")
+                candidate = (base[: 8 - len(tail)] + tail).ljust(8).encode(
+                    "ascii"
+                ) + ext.ljust(3).encode("ascii")
                 if candidate not in used:
                     short = candidate
                     break
         if short in used:
-            raise BuildError(f"cannot create a unique short name in {directory.name or '/'}")
+            raise BuildError(
+                f"cannot create a unique short name in {directory.name or '/'}"
+            )
         if short[0] == 0xE5:
             short = b"\x05" + short[1:]
         used.add(short)
@@ -183,7 +212,19 @@ def _dos_datetime() -> tuple[int, int]:
 def short_entry(short: bytes, attr: int, cluster: int, size: int) -> bytes:
     date, time_ = _dos_datetime()
     return struct.pack(
-        "<11sBBBHHHHHHHI", short, attr, 0, 0, time_, date, date, (cluster >> 16) & 0xFFFF, time_, date, cluster & 0xFFFF, size
+        "<11sBBBHHHHHHHI",
+        short,
+        attr,
+        0,
+        0,
+        time_,
+        date,
+        date,
+        (cluster >> 16) & 0xFFFF,
+        time_,
+        date,
+        cluster & 0xFFFF,
+        size,
     )
 
 
@@ -198,23 +239,30 @@ def dir_entry_count(directory: Node, is_root: bool) -> int:
     return count
 
 
-def directory_bytes(directory: Node, parent_cluster: int, is_root: bool, label: bytes) -> bytes:
+def directory_bytes(
+    directory: Node, parent_cluster: int, is_root: bool, label: bytes
+) -> bytes:
     out = bytearray()
     if is_root:
         out += short_entry(label, 0x08, 0, 0)
     else:
         out += short_entry(b".          ", 0x10, directory.first_cluster, 0)
-        out += short_entry(b"..         ", 0x10, 0 if parent_cluster == 2 else parent_cluster, 0)
+        out += short_entry(
+            b"..         ", 0x10, 0 if parent_cluster == 2 else parent_cluster, 0
+        )
     for child in directory.children:
         if needs_lfn(child):
             for entry in lfn_entries(child.name, child.short):
                 out += entry
         attr = 0x10 if child.is_dir else 0x20
-        out += short_entry(child.short, attr, child.first_cluster, 0 if child.is_dir else child.size)
+        out += short_entry(
+            child.short, attr, child.first_cluster, 0 if child.is_dir else child.size
+        )
     return bytes(out)
 
 
 # ─── Geometry ────────────────────────────────────────────────────────────────
+
 
 def cluster_size_for(volume_bytes: int) -> int:
     if volume_bytes <= 8 * 1024**3:
@@ -251,12 +299,24 @@ def plan_geometry(tree: Node, slack_bytes: int) -> dict[str, int]:
         total_sectors = volume // SECTOR
         fsz = fat_sectors(total_sectors, spc)
         clusters = (total_sectors - RESERVED_SECTORS - NUM_FATS * fsz) // spc
-        if clusters >= data_clusters + 1 and clusters >= MIN_CLUSTERS and cluster_size_for(volume) == cs:
-            return {"cluster_bytes": cs, "spc": spc, "total_sectors": total_sectors, "fat_sectors": fsz, "clusters": clusters, "data_clusters": data_clusters}
+        if (
+            clusters >= data_clusters + 1
+            and clusters >= MIN_CLUSTERS
+            and cluster_size_for(volume) == cs
+        ):
+            return {
+                "cluster_bytes": cs,
+                "spc": spc,
+                "total_sectors": total_sectors,
+                "fat_sectors": fsz,
+                "clusters": clusters,
+                "data_clusters": data_clusters,
+            }
     raise BuildError("could not size the FAT32 volume")
 
 
 # ─── Writing ─────────────────────────────────────────────────────────────────
+
 
 def allocate(tree: Node, cs: int) -> int:
     """Assign contiguous clusters (directories and files) breadth first."""
@@ -283,25 +343,65 @@ def crc32(data: bytes) -> int:
     return zlib.crc32(data) & 0xFFFFFFFF
 
 
-def gpt_structures(disk_sectors: int, part_first: int, part_last: int, disk_guid: uuid.UUID, part_guid: uuid.UUID) -> dict[int, bytes]:
+def gpt_structures(
+    disk_sectors: int,
+    part_first: int,
+    part_last: int,
+    disk_guid: uuid.UUID,
+    part_guid: uuid.UUID,
+) -> dict[int, bytes]:
     last_lba = disk_sectors - 1
     entries = bytearray(GPT_ENTRIES * GPT_ENTRY_SIZE)
     name = "ARCWYRE".encode("utf-16-le")
-    struct.pack_into("<16s16sQQQ", entries, 0, BASIC_DATA_GUID.bytes_le, part_guid.bytes_le, part_first, part_last, 0)
+    struct.pack_into(
+        "<16s16sQQQ",
+        entries,
+        0,
+        BASIC_DATA_GUID.bytes_le,
+        part_guid.bytes_le,
+        part_first,
+        part_last,
+        0,
+    )
     entries[56 : 56 + len(name)] = name
     entries_crc = crc32(bytes(entries))
 
     def header(current: int, backup: int, entries_lba: int) -> bytes:
         h = bytearray(SECTOR)
         struct.pack_into(
-            "<8sIIIIQQQQ16sQIII", h, 0, b"EFI PART", 0x00010000, 92, 0, 0, current, backup,
-            34, last_lba - 33, disk_guid.bytes_le, entries_lba, GPT_ENTRIES, GPT_ENTRY_SIZE, entries_crc,
+            "<8sIIIIQQQQ16sQIII",
+            h,
+            0,
+            b"EFI PART",
+            0x00010000,
+            92,
+            0,
+            0,
+            current,
+            backup,
+            34,
+            last_lba - 33,
+            disk_guid.bytes_le,
+            entries_lba,
+            GPT_ENTRIES,
+            GPT_ENTRY_SIZE,
+            entries_crc,
         )
         struct.pack_into("<I", h, 16, crc32(bytes(h[:92])))
         return bytes(h)
 
     mbr = bytearray(SECTOR)
-    struct.pack_into("<B3sB3sII", mbr, 446, 0x00, b"\x00\x02\x00", 0xEE, b"\xff\xff\xff", 1, min(last_lba, 0xFFFFFFFF))
+    struct.pack_into(
+        "<B3sB3sII",
+        mbr,
+        446,
+        0x00,
+        b"\x00\x02\x00",
+        0xEE,
+        b"\xff\xff\xff",
+        1,
+        min(last_lba, 0xFFFFFFFF),
+    )
     mbr[510:512] = b"\x55\xaa"
     return {
         0: bytes(mbr),
@@ -314,12 +414,45 @@ def gpt_structures(disk_sectors: int, part_first: int, part_last: int, disk_guid
 
 def boot_sector(geo: dict[str, int], label: bytes, volume_id: int) -> bytes:
     bs = bytearray(SECTOR)
-    bs[0:3] = b"\xEB\x58\x90"
+    bs[0:3] = b"\xeb\x58\x90"
     bs[3:11] = b"MSWIN4.1"
-    struct.pack_into("<HBHBHHBHHHII", bs, 11, SECTOR, geo["spc"], RESERVED_SECTORS, NUM_FATS, 0, 0, 0xF8, 0, 63, 255, PART_START_LBA, geo["total_sectors"])
-    struct.pack_into("<IHHIHH12sBBBI11s8s", bs, 36, geo["fat_sectors"], 0, 0, 2, 1, 6, b"\x00" * 12, 0x80, 0, 0x29, volume_id, label, b"FAT32   ")
+    struct.pack_into(
+        "<HBHBHHBHHHII",
+        bs,
+        11,
+        SECTOR,
+        geo["spc"],
+        RESERVED_SECTORS,
+        NUM_FATS,
+        0,
+        0,
+        0xF8,
+        0,
+        63,
+        255,
+        PART_START_LBA,
+        geo["total_sectors"],
+    )
+    struct.pack_into(
+        "<IHHIHH12sBBBI11s8s",
+        bs,
+        36,
+        geo["fat_sectors"],
+        0,
+        0,
+        2,
+        1,
+        6,
+        b"\x00" * 12,
+        0x80,
+        0,
+        0x29,
+        volume_id,
+        label,
+        b"FAT32   ",
+    )
     # Minimal boot code: print nothing, halt. Firmware never runs it on UEFI.
-    bs[90:93] = b"\xF4\xEB\xFD"
+    bs[90:93] = b"\xf4\xeb\xfd"
     bs[510:512] = b"\x55\xaa"
     return bytes(bs)
 
@@ -343,7 +476,9 @@ def sha256_file(path: Path) -> str:
 def _load_manifest_checker():
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("_media_plan", Path(__file__).with_name("plan_fat32_windows_media.py"))
+    spec = importlib.util.spec_from_file_location(
+        "_media_plan", Path(__file__).with_name("plan_fat32_windows_media.py")
+    )
     module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
     spec.loader.exec_module(module)  # type: ignore[union-attr]
     return module
@@ -370,9 +505,14 @@ def build_image(
         try:
             checker.verify_media_manifest(staged, expected_manifest)
         except checker.MediaPlanError as error:
-            raise BuildError(f"staged files do not match the prepared manifest: {error}") from error
+            raise BuildError(
+                f"staged files do not match the prepared manifest: {error}"
+            ) from error
         manifest_files = {
-            "/" + str(entry["path"]).replace("\\", "/").lstrip("/"): (int(entry["size_bytes"]), str(entry["sha256"]))
+            "/"
+            + str(entry["path"])
+            .replace("\\", "/")
+            .lstrip("/"): (int(entry["size_bytes"]), str(entry["sha256"]))
             for entry in expected_manifest.get("files", [])
         }
 
@@ -401,18 +541,27 @@ def build_image(
             struct.pack_into("<I", fat, (first + i) * 4, nxt)
 
     if volume_id is None:
-        volume_id = int.from_bytes(hashlib.sha256(str(staged.resolve()).encode() + os.urandom(8)).digest()[:4], "little")
+        volume_id = int.from_bytes(
+            hashlib.sha256(str(staged.resolve()).encode() + os.urandom(8)).digest()[:4],
+            "little",
+        )
     files: list[dict[str, Any]] = []
     output.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644)
+    fd = os.open(
+        output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644
+    )
     try:
         with os.fdopen(fd, "r+b") as img:
             img.truncate(disk_sectors * SECTOR)
-            for lba, data in gpt_structures(disk_sectors, part_first, part_last, uuid.uuid4(), uuid.uuid4()).items():
+            for lba, data in gpt_structures(
+                disk_sectors, part_first, part_last, uuid.uuid4(), uuid.uuid4()
+            ).items():
                 img.seek(lba * SECTOR)
                 img.write(data)
 
-            def write_dir(node: Node, parent_cluster: int, is_root: bool, rel: str) -> None:
+            def write_dir(
+                node: Node, parent_cluster: int, is_root: bool, rel: str
+            ) -> None:
                 raw = directory_bytes(node, parent_cluster, is_root, label)
                 if len(raw) > node.clusters * cs:
                     raise BuildError("internal error: directory larger than allocated")
@@ -433,14 +582,18 @@ def build_image(
                             while remaining:
                                 block = src.read(min(CHUNK, remaining))
                                 if not block:
-                                    raise BuildError(f"{child_rel} shrank while being copied")
+                                    raise BuildError(
+                                        f"{child_rel} shrank while being copied"
+                                    )
                                 img.write(block)
                                 h.update(block)
                                 remaining -= len(block)
                             if src.read(1):
                                 raise BuildError(f"{child_rel} grew while being copied")
                     child.sha256 = h.hexdigest()
-                    files.append({"path": child_rel, "size": child.size, "sha256": child.sha256})
+                    files.append(
+                        {"path": child_rel, "size": child.size, "sha256": child.sha256}
+                    )
 
             write_dir(tree, 0, True, "")
             free = geo["clusters"] - (end_cluster - 2)
@@ -462,9 +615,13 @@ def build_image(
     expected = {f["path"]: (f["size"], f["sha256"]) for f in files}
     if readback != expected:
         missing = sorted(set(expected) - set(readback))
-        wrong = sorted(p for p in expected if p in readback and readback[p] != expected[p])
+        wrong = sorted(
+            p for p in expected if p in readback and readback[p] != expected[p]
+        )
         output.unlink(missing_ok=True)
-        raise BuildError(f"read-back mismatch (missing {missing[:3]}, different {wrong[:3]})")
+        raise BuildError(
+            f"read-back mismatch (missing {missing[:3]}, different {wrong[:3]})"
+        )
 
     if manifest_files is not None and readback != manifest_files:
         output.unlink(missing_ok=True)
@@ -492,15 +649,22 @@ def build_image(
         "legacy_bios_boot": False,
         "readback_verified": True,
         "manifest_bound": manifest_files is not None,
-        "manifest_sha256": expected_manifest.get("manifest_sha256") if expected_manifest else None,
-        "files_sha256": hashlib.sha256(json.dumps(sorted(files, key=lambda f: f["path"]), sort_keys=True).encode()).hexdigest(),
+        "manifest_sha256": (
+            expected_manifest.get("manifest_sha256") if expected_manifest else None
+        ),
+        "files_sha256": hashlib.sha256(
+            json.dumps(sorted(files, key=lambda f: f["path"]), sort_keys=True).encode()
+        ).hexdigest(),
         "bootability_claim": "none",
     }
-    receipt["receipt_sha256"] = hashlib.sha256(json.dumps(receipt, sort_keys=True).encode()).hexdigest()
+    receipt["receipt_sha256"] = hashlib.sha256(
+        json.dumps(receipt, sort_keys=True).encode()
+    ).hexdigest()
     return receipt
 
 
 # ─── Independent read-back ───────────────────────────────────────────────────
+
 
 def read_fat32_files(image: Path, part_off: int) -> dict[str, tuple[int, str]]:
     """Walk the FAT32 volume from its own on-disk structures (not the build plan)."""
@@ -510,8 +674,8 @@ def read_fat32_files(image: Path, part_off: int) -> dict[str, tuple[int, str]]:
         if bs[510:512] != b"\x55\xaa" or bs[82:90] != b"FAT32   ":
             raise BuildError("read-back: not a FAT32 boot sector")
         bps, spc, reserved, nfats = struct.unpack_from("<HBHB", bs, 11)
-        fatsz, = struct.unpack_from("<I", bs, 36)
-        root_cluster, = struct.unpack_from("<I", bs, 44)
+        (fatsz,) = struct.unpack_from("<I", bs, 36)
+        (root_cluster,) = struct.unpack_from("<I", bs, 44)
         cs = bps * spc
         fat_off = part_off + reserved * bps
         data_off = fat_off + nfats * fatsz * bps
@@ -564,10 +728,15 @@ def read_fat32_files(image: Path, part_off: int) -> dict[str, tuple[int, str]]:
                 if lfn:
                     name = "".join(lfn[k] for k in sorted(lfn))
                 else:
-                    base, ext = short[:8].decode("ascii").rstrip(), short[8:].decode("ascii").rstrip()
+                    base, ext = (
+                        short[:8].decode("ascii").rstrip(),
+                        short[8:].decode("ascii").rstrip(),
+                    )
                     name = f"{base}.{ext}" if ext else base
                 lfn = {}
-                first = (struct.unpack_from("<H", e, 20)[0] << 16) | struct.unpack_from("<H", e, 26)[0]
+                first = (struct.unpack_from("<H", e, 20)[0] << 16) | struct.unpack_from(
+                    "<H", e, 26
+                )[0]
                 size = struct.unpack_from("<I", e, 28)[0]
                 path = f"{rel}/{name}"
                 if attr & 0x10:
@@ -589,16 +758,28 @@ def read_fat32_files(image: Path, part_off: int) -> dict[str, tuple[int, str]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--staged-root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--label", default="ARCWYRE")
     parser.add_argument("--slack-mb", type=int, default=64)
-    parser.add_argument("--expected-manifest", type=Path, help="prepared media manifest JSON the staged tree must match")
+    parser.add_argument(
+        "--expected-manifest",
+        type=Path,
+        help="prepared media manifest JSON the staged tree must match",
+    )
     args = parser.parse_args(argv)
     try:
-        manifest = json.loads(args.expected_manifest.read_text(encoding="utf-8")) if args.expected_manifest else None
-        receipt = build_image(args.staged_root, args.output, args.label, args.slack_mb, manifest)
+        manifest = (
+            json.loads(args.expected_manifest.read_text(encoding="utf-8"))
+            if args.expected_manifest
+            else None
+        )
+        receipt = build_image(
+            args.staged_root, args.output, args.label, args.slack_mb, manifest
+        )
     except (BuildError, OSError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))
         return 2
