@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { errorText, useLink } from '../../lib/link';
 import { Text, View } from 'react-native';
 import { router } from 'expo-router';
@@ -6,7 +6,7 @@ import { Button, Card, Choice, H, P, Pill, Screen } from '../../components/ui';
 import { SYMPTOMS, assess } from '../../lib/diagnosis';
 import { C } from '../../lib/theme';
 
-interface DesktopDisk { device: string; model: string | null; verdict: string; verdict_reasons: string[] }
+interface DesktopDisk { device: string; model: string | null; verdict: string; verdict_reasons: string[]; smart_error?: string | null }
 interface DesktopReport { host: { manufacturer?: string | null; model?: string | null; os?: string | null }; disks: DesktopDisk[]; drive_scan_error?: string | null; tools_missing: string[] }
 
 function DesktopHealth() {
@@ -14,6 +14,16 @@ function DesktopHealth() {
   const [report, setReport] = useState<DesktopReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // A report belongs to the pairing it was collected through. When the
+  // pairing changes, drop it and ignore any answer still on its way.
+  const sessionId = pairing?.sessionId ?? null;
+  const sessionRef = useRef(sessionId);
+  useEffect(() => {
+    sessionRef.current = sessionId;
+    setReport(null);
+    setError(null);
+    setBusy(false);
+  }, [sessionId]);
   if (!pairing) return null;
   return (
     <Card tone="blue">
@@ -39,12 +49,18 @@ function DesktopHealth() {
       ) : null}
       {error ? <P muted small>{error}</P> : null}
       <Button label={report ? 'Check again' : 'Check the computer'} kind="secondary" busy={busy} onPress={async () => {
+        const asked = sessionRef.current;
         setBusy(true);
         setError(null);
         try {
           // Collection runs on the desktop and can take minutes with slow drives.
-          setReport(await request<DesktopReport>('GET', '/v1/diagnostics', undefined, { timeoutMs: 180_000 }));
-        } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+          const result = await request<DesktopReport>('GET', '/v1/diagnostics', undefined, { timeoutMs: 180_000 });
+          if (sessionRef.current === asked) setReport(result);
+        } catch (e) {
+          if (sessionRef.current === asked) setError(errorText(e));
+        } finally {
+          if (sessionRef.current === asked) setBusy(false);
+        }
       }} />
     </Card>
   );
