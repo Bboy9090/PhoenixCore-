@@ -31,7 +31,7 @@ export default function PartitionRestore({ drivePath, imagePath }: { drivePath: 
     {rows === null
       ? <button className="suite-secondary" disabled={busy} onClick={() => run(async () => setRows((await invoke<{ partitions: PartitionRow[] }>("list_drive_partitions", { targetDrive: drivePath })).partitions))}>Choose Target Partition</button>
       : rows.map((row) => <label className="acknowledgement" key={row.path}>
-          <input type="radio" name={`restore-${drivePath}`} disabled={row.mounted || busy} checked={chosen === row.path} onChange={() => { setChosen(row.path); setPrep(null); setTyped(""); setAck(false); }} />
+          <input type="radio" name={`restore-${drivePath}`} disabled={row.mounted || busy} checked={chosen === row.path} onChange={() => { setChosen(row.path); setPrep(null); setTyped(""); setAck(false); setReceipt(null); }} />
           <span>#{row.number} · {size(row.size_bytes)} · {row.description}{row.mounted ? ` · in use (${row.mount_points.join(", ")}): unmount it first` : ""}</span>
         </label>)}
     {chosen && !prep && <button className="prepare-button" disabled={busy} onClick={() => run(async () => { setPrep(await invoke<Preparation>("prepare_partition_restore", { targetDrive: drivePath, partition: chosen, imagePath })); setMessage(""); })}>Prepare Partition Restore</button>}
