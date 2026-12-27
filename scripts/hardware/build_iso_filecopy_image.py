@@ -75,16 +75,46 @@ def _entries(iso: Iso, extent: tuple[int, int]) -> list[dict[str, Any]]:
             name = raw.decode("ascii", errors="ignore").split(";")[0].rstrip(".")
             su = rec[33 + name_len + (1 - name_len % 2) :]
             rr_name, symlink = None, False
-            j, parts = 0, []
-            while j + 4 <= len(su):
-                sig, ln = su[j : j + 2], su[j + 2]
-                if ln < 4:
-                    break
-                if sig == b"NM" and j + 5 <= len(su):
-                    parts.append(su[j + 5 : j + ln].decode("utf-8", errors="ignore"))
-                elif sig == b"SL":
-                    symlink = True
-                j += ln
+            parts: list[str] = []
+            # SUSP entries can continue in a separate area (CE); follow those
+            # so long Rock Ridge names are never cut short.
+            areas, followed = [su], 0
+            while areas:
+                area = areas.pop(0)
+                j = 0
+                while j + 4 <= len(area):
+                    sig, ln = area[j : j + 2], area[j + 2]
+                    if ln < 4 or j + ln > len(area):
+                        break
+                    if sig == b"NM" and ln >= 5:
+                        parts.append(
+                            area[j + 5 : j + ln].decode("utf-8", errors="ignore")
+                        )
+                    elif sig == b"SL":
+                        symlink = True
+                    elif sig == b"CE" and ln >= 28:
+                        followed += 1
+                        if followed > 16:
+                            raise FileCopyError(
+                                "ISO Rock Ridge continuation chain is too long"
+                            )
+                        block, offset, length = struct.unpack_from(
+                            "<I4xI4xI", area, j + 4
+                        )
+                        if length > 64 * 1024 or offset >= 2048:
+                            raise FileCopyError(
+                                "ISO Rock Ridge continuation area is invalid"
+                            )
+                        iso.f.seek(block * 2048 + offset)
+                        cont = iso.f.read(length)
+                        if len(cont) != length:
+                            raise FileCopyError(
+                                "ISO Rock Ridge continuation area is truncated"
+                            )
+                        areas.append(cont)
+                    elif sig == b"ST":
+                        break
+                    j += ln
             rr_name = "".join(parts) or None
             out.append(
                 {

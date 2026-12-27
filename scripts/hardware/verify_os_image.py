@@ -102,19 +102,22 @@ def parse_manifest(text: str) -> list[tuple[str, str]]:
 
 
 def check_manifest_signature(
-    manifest_text: str,
+    manifest_bytes: bytes,
     signature: bytes | None,
     trusted_keys: list[dict[str, Any]] | None,
 ) -> dict[str, Any] | None:
-    """None when there is nothing to check (no signature, not clearsigned)."""
-    clearsigned = "-----BEGIN PGP SIGNED MESSAGE-----" in manifest_text
+    """None when there is nothing to check (no signature, not clearsigned).
+
+    The signature covers the manifest's exact bytes, so these are never
+    re-encoded from decoded text (which would turn CRLF into LF)."""
+    clearsigned = b"-----BEGIN PGP SIGNED MESSAGE-----" in manifest_bytes
     if signature is None and not clearsigned:
         return None
     import verify_manifest_signature as vms
 
     keys = trusted_keys or []
     return vms.verify(
-        manifest_text.encode("utf-8"),
+        manifest_bytes,
         signature,
         [Path(k["key_path"]) for k in keys],
         {str(k["fingerprint"]) for k in keys},
@@ -125,10 +128,22 @@ def verify_publisher(
     image: Path,
     digests: dict[str, Any],
     sha256: str | None,
-    manifest_text: str | None,
+    manifest_text: str | bytes | None,
     manifest_signature: bytes | None = None,
     trusted_keys: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    # Keep the manifest's original bytes for the signature check and decode a
+    # separate copy for reading the checksums.
+    manifest_bytes = (
+        manifest_text.encode("utf-8")
+        if isinstance(manifest_text, str)
+        else manifest_text
+    )
+    manifest_text = (
+        manifest_bytes.decode("utf-8", errors="replace")
+        if manifest_bytes is not None
+        else None
+    )
     if bool(sha256) == bool(manifest_text):
         raise VerificationError(
             "give exactly one of --sha256 or --manifest for this catalog entry"
@@ -145,7 +160,7 @@ def verify_publisher(
             "trust_note": "Matches only the hash the operator supplied; its source is the operator's responsibility.",
         }
     signature = check_manifest_signature(
-        manifest_text or "", manifest_signature, trusted_keys
+        manifest_bytes or b"", manifest_signature, trusted_keys
     )
     if signature and signature["status"] == "bad-signature":
         raise VerificationError(
@@ -371,7 +386,7 @@ def verify(
     entry: dict[str, Any],
     image: Path,
     sha256: str | None = None,
-    manifest_text: str | None = None,
+    manifest_text: str | bytes | None = None,
     manifest_signature: bytes | None = None,
     trusted_keys: list[dict[str, Any]] | None = None,
     board: str | None = None,
@@ -488,9 +503,7 @@ def main() -> int:
         entry=entry,
         image=args.image,
         sha256=args.sha256,
-        manifest_text=(
-            args.manifest.read_text(encoding="utf-8") if args.manifest else None
-        ),
+        manifest_text=(args.manifest.read_bytes() if args.manifest else None),
         board=args.board,
         feed_loader=loader,
     )
