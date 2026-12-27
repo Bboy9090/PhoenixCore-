@@ -587,6 +587,16 @@ pub fn read_zip_member(path: &Path, entry: &ZipEntryInfo, limit: u64) -> Result<
     if out.len() as u64 > limit {
         return Err(format!("'{}' expands past {limit} bytes", entry.name));
     }
+    // Contents used for decisions (board, bootloader requirements) must match
+    // the archive's own record, not just be readable.
+    if out.len() as u64 != entry.uncompressed_bytes {
+        return Err(format!("'{}' expands to {} bytes, not the recorded {}", entry.name, out.len(), entry.uncompressed_bytes));
+    }
+    let mut crc = flate2::Crc::new();
+    crc.update(&out);
+    if crc.sum() != entry.crc32 {
+        return Err(format!("'{}' does not match its recorded CRC-32; the zip is damaged", entry.name));
+    }
     Ok(out)
 }
 
@@ -823,7 +833,7 @@ pub fn inspect_fastboot_factory(dir: &Path, compute_hashes: bool) -> FastbootFac
                                 info = parse_android_info(&text);
                                 info.source = Some(format!("{}!/android-info.txt", zip.file_name().and_then(|n| n.to_str()).unwrap_or("image.zip")));
                             }
-                            Err(e) => warnings.push(format!("cannot read android-info.txt inside the image zip: {e}")),
+                            Err(e) => errors.push(format!("image zip: cannot use android-info.txt: {e}")),
                         }
                     }
                 }
@@ -1162,6 +1172,21 @@ mod tests {
         let report = inspect_fastboot_factory(&tmp.0, false);
         assert!(!report.valid);
         assert!(report.errors.iter().any(|e| e.contains("CRC-32")), "{:?}", report.errors);
+    }
+
+    #[test]
+    fn a_corrupted_android_info_is_a_problem_not_requirements() {
+        let tmp = TempDir::new("fastboot-info-crc");
+        fs::write(tmp.0.join("bootloader-panther-cloudripper-1.0.img"), b"bl").unwrap();
+        let info: &[u8] = b"require board=panther\n";
+        let mut zip = zip_with(&[("android-info.txt", info, false), ("boot.img", b"kernel", false)]);
+        let at = 30 + "android-info.txt".len() + "require board=".len();
+        zip[at] = b'X'; // still readable text, same length, wrong board
+        fs::write(tmp.0.join("image-panther-x.zip"), zip).unwrap();
+        let report = inspect_fastboot_factory(&tmp.0, false);
+        assert!(!report.valid, "{:?}", report.android_info.board);
+        assert!(report.android_info.board.is_none());
+        assert!(report.errors.iter().any(|e| e.contains("android-info.txt") && e.contains("CRC-32")), "{:?} {:?}", report.errors, report.warnings);
     }
 
     #[test]
