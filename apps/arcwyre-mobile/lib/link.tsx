@@ -30,7 +30,7 @@ interface LinkState {
   guides: SavedGuide[];
   /** Resolves true only if the guide was written to the device's storage. */
   saveGuide: (guide: any) => Promise<boolean>;
-  deleteGuide: (index: number) => Promise<void>;
+  deleteGuide: (index: number) => Promise<boolean>;
 }
 
 const Ctx = createContext<LinkState | null>(null);
@@ -133,7 +133,17 @@ export function LinkProvider({ children }: { children: ReactNode }) {
   const deleteGuide = useCallback(async (index: number) => {
     const next = guides.filter((_, i) => i !== index);
     const persisted = writeGuides(next);
-    setGuides(persisted ? next.map((g) => ({ ...g, persisted: true })) : next);
+    if (persisted) {
+      setGuides(next.map((g) => ({ ...g, persisted: true })));
+      return true;
+    }
+    // The stored file still holds this guide: keep showing it unless it was
+    // never stored in the first place.
+    if (guides[index]?.persisted === false) {
+      setGuides(next);
+      return true;
+    }
+    return false;
   }, [guides]);
 
   const value = useMemo<LinkState>(() => ({
