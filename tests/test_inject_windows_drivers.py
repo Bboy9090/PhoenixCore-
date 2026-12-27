@@ -327,6 +327,11 @@ class InjectionSequenceTests(unittest.TestCase):
         self.assertTrue((self.tmp / "kept.wim.part").exists())
         self.assertNotEqual(list(self.tmp.glob("arcwyre-wim-*")), [])
         self.assertFalse((self.tmp / "kept.wim").exists())
+        # Retrying with the same output must not delete the retained image.
+        kept = (self.tmp / "kept.wim.part").read_bytes()
+        with self.assertRaisesRegex(inj.DriverError, "earlier attempt"):
+            self.go(FakeDism(), output="kept.wim")
+        self.assertEqual((self.tmp / "kept.wim.part").read_bytes(), kept)
 
     def test_refusals(self):
         with self.assertRaisesRegex(inj.DriverError, "needs Windows"):
