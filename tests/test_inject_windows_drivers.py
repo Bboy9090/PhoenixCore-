@@ -37,8 +37,8 @@ def MATCH(cat, package):
         for p in package.rglob("*")
         if p.is_file() and p.suffix.lower() != ".cat"
     }
-    tags = sorted(t for tags in files.values() for t in tags)
-    return {"checked": True, "tags": tags, "files": files}
+    members = [{"tag": tags[0], "name": name} for name, tags in files.items()]
+    return {"checked": True, "members": members, "files": files}
 
 
 def make_package(
@@ -123,6 +123,39 @@ class InspectionTests(unittest.TestCase):
             "CatalogFile=net.cat\r\n\r\n[Manufacturer] ; vendors\r\n"
         )
         self.assertEqual(inj.inf_catalogs(folder / "net.inf"), ["net.cat"])
+
+    def test_renamed_or_swapped_payloads_are_not_approved(self):
+        make_package(self.tmp / "pkg")
+        signed = MATCH(None, self.tmp / "pkg")
+        sys_file = next(n for n in signed["files"] if n.endswith(".sys"))
+        inf_file = next(n for n in signed["files"] if n.endswith(".inf"))
+
+        def renamed(cat, package):
+            members = MATCH(cat, package)
+            members["members"] = signed["members"]
+            files = dict(members["files"])
+            files["renamed.sys"] = files.pop(sys_file)
+            members["files"] = files
+            return members
+
+        report = inj.inspect_drivers(
+            self.tmp / "pkg", authenticode=VALID, catalog_members=renamed
+        )
+        self.assertFalse(report["approved"])
+        self.assertTrue(any(sys_file in p for p in report["problems"]), report)
+
+        def swapped(cat, package):
+            members = MATCH(cat, package)
+            members["members"] = signed["members"]
+            files = dict(signed["files"])
+            files[sys_file], files[inf_file] = files[inf_file], files[sys_file]
+            members["files"] = files
+            return members
+
+        report = inj.inspect_drivers(
+            self.tmp / "pkg", authenticode=VALID, catalog_members=swapped
+        )
+        self.assertFalse(report["approved"])
 
     def test_catalog_parsing_handles_utf16_and_decorations(self):
         make_package(self.tmp / "a", utf16=True)
