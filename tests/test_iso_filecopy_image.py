@@ -295,7 +295,13 @@ class LegacyBiosFileCopyTests(unittest.TestCase):
             self.assertEqual(bios["iso_grub_config"], "/boot/grub/grub.cfg")
             self.assertEqual(receipt["image_sha256"], fc.sha256_file(out))
             files = fat.read_fat32_files(out, fat.PART_START_LBA * 512)
-            self.assertIn("/arcwyre-usb.id", files)
+            self.assertIn(bios["marker_file"], files)
+            self.assertIn(bios["marker"], bios["marker_file"])
+            # A second build gets a different marker, so two drives never collide.
+            second = fc.build(iso, base / "bios2.img", legacy_bios=True)
+            self.assertNotEqual(
+                second["legacy_bios_boot"]["marker_file"], bios["marker_file"]
+            )
             self.assertIn("/boot/grub/grub.cfg", files)
             mbr = out.read_bytes()[:512]
             self.assertEqual(
