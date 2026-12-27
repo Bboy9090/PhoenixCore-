@@ -190,6 +190,54 @@ class PersistenceTests(unittest.TestCase):
             )
         self.check_ext4(image, receipt, "casper-rw").unlink()
 
+    def test_dual_table_hybrid_lists_persistence_in_the_dos_table_too(self):
+        # GPT headers plus a real DOS table without a protective 0xEE entry:
+        # Linux reads the DOS table, so persistence must appear there as well.
+        import struct
+
+        src = self.isos["casper-gpt"]
+        dual = src.with_name("casper-dual.iso")
+        shutil.copyfile(src, dual)
+        with dual.open("r+b") as f:
+            f.seek(0)
+            mbr = bytearray(f.read(512))
+            mbr[446:510] = b"\0" * 64
+            sectors = dual.stat().st_size // 512
+            struct.pack_into(
+                "<B3sB3sII",
+                mbr,
+                446,
+                0x80,
+                b"\0\x01\0",
+                0x00,
+                b"\xfe\xff\xff",
+                0,
+                sectors,
+            )
+            mbr[510:512] = b"\x55\xaa"
+            f.seek(0)
+            f.write(mbr)
+        self.isos["casper-dual"] = dual
+        image, receipt = self.build("casper-dual")
+        self.assertEqual(receipt["partition_table"], "GPT+MBR")
+        self.assertEqual(receipt["persistence_mbr_partition_number"], 2)
+        with image.open("rb") as f:
+            mbr = f.read(512)
+        entry = mbr[446 + 16 : 446 + 32]
+        self.assertEqual(entry[4], 0x83)
+        self.assertEqual(
+            struct.unpack_from("<I", entry, 8)[0] * 512,
+            receipt["persistence_partition_start_bytes"],
+        )
+        persist.validate_gpt_pair(image)
+        if shutil.which("sfdisk"):
+            table = json.loads(run("sfdisk", "-J", str(image)))["partitiontable"]
+            self.assertEqual(
+                table["label"], "dos"
+            )  # what Linux sees without a protective MBR
+            self.assertEqual(table["partitions"][-1]["type"], "83")
+        self.check_ext4(image, receipt, "casper-rw").unlink()
+
     @unittest.skipUnless(ISOHDPFX, "syslinux isohdpfx.bin not installed")
     def test_mbr_isohybrid_casper_and_live_boot(self):
         image, receipt = self.build("casper-mbr")
