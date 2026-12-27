@@ -44,7 +44,11 @@ def tag(serial: str | None, include: bool) -> str | None:
     if not serial:
         return None
     serial = serial.strip()
-    return serial if include else "sha256:" + hashlib.sha256(serial.encode()).hexdigest()[:12]
+    return (
+        serial
+        if include
+        else "sha256:" + hashlib.sha256(serial.encode()).hexdigest()[:12]
+    )
 
 
 def read_text(path: Path) -> str | None:
@@ -56,9 +60,14 @@ def read_text(path: Path) -> str | None:
 
 # ─── Health verdicts from raw SMART values ───────────────────────────────────
 
+
 def smart_summary(data: dict[str, Any]) -> dict[str, Any]:
     """Summarise smartctl --json output without inventing values."""
-    messages = [m.get("string") for m in data.get("smartctl", {}).get("messages", []) if m.get("string")]
+    messages = [
+        m.get("string")
+        for m in data.get("smartctl", {}).get("messages", [])
+        if m.get("string")
+    ]
     status = data.get("smart_status", {})
     out: dict[str, Any] = {
         "source": "smartctl",
@@ -69,14 +78,22 @@ def smart_summary(data: dict[str, Any]) -> dict[str, Any]:
     }
     nvme = data.get("nvme_smart_health_information_log")
     if nvme:
-        out.update({
-            "nvme_critical_warning": nvme.get("critical_warning"),
-            "nvme_percentage_used": nvme.get("percentage_used"),
-            "nvme_media_errors": nvme.get("media_errors"),
-            "nvme_available_spare": nvme.get("available_spare"),
-        })
-    table = {a.get("id"): a for a in data.get("ata_smart_attributes", {}).get("table", [])}
-    for attr_id, key in ((5, "reallocated_sectors"), (197, "pending_sectors"), (198, "uncorrectable_sectors")):
+        out.update(
+            {
+                "nvme_critical_warning": nvme.get("critical_warning"),
+                "nvme_percentage_used": nvme.get("percentage_used"),
+                "nvme_media_errors": nvme.get("media_errors"),
+                "nvme_available_spare": nvme.get("available_spare"),
+            }
+        )
+    table = {
+        a.get("id"): a for a in data.get("ata_smart_attributes", {}).get("table", [])
+    }
+    for attr_id, key in (
+        (5, "reallocated_sectors"),
+        (197, "pending_sectors"),
+        (198, "uncorrectable_sectors"),
+    ):
         if attr_id in table:
             out[key] = table[attr_id].get("raw", {}).get("value")
     return out
@@ -107,10 +124,18 @@ def verdict(health: dict[str, Any] | None) -> tuple[str, list[str]]:
     elif health.get("os_health") in ("Healthy", "Verified"):
         known = True
     if health.get("nvme_critical_warning"):
-        raise_to("failing", f"NVMe critical warning flags {health['nvme_critical_warning']}")
+        raise_to(
+            "failing", f"NVMe critical warning flags {health['nvme_critical_warning']}"
+        )
     if (health.get("nvme_percentage_used") or 0) >= 90:
-        raise_to("attention", f"NVMe wear {health['nvme_percentage_used']}% of rated life")
-    for key, label in (("reallocated_sectors", "reallocated"), ("pending_sectors", "pending"), ("uncorrectable_sectors", "uncorrectable")):
+        raise_to(
+            "attention", f"NVMe wear {health['nvme_percentage_used']}% of rated life"
+        )
+    for key, label in (
+        ("reallocated_sectors", "reallocated"),
+        ("pending_sectors", "pending"),
+        ("uncorrectable_sectors", "uncorrectable"),
+    ):
         if (health.get(key) or 0) > 0:
             raise_to("attention", f"{health[key]} {label} sectors")
     if (health.get("nvme_media_errors") or 0) > 0:
@@ -121,6 +146,7 @@ def verdict(health: dict[str, Any] | None) -> tuple[str, list[str]]:
 
 
 # ─── Linux ───────────────────────────────────────────────────────────────────
+
 
 def linux_host(root: Path) -> dict[str, Any]:
     os_release = {}
@@ -152,22 +178,32 @@ def linux_host(root: Path) -> dict[str, Any]:
 
 
 def linux_disks(run: Runner) -> list[dict[str, Any]]:
-    code, out = run(["lsblk", "-J", "-b", "-d", "-o", "NAME,SIZE,TYPE,MODEL,SERIAL,TRAN,ROTA,RM"])
+    code, out = run(
+        ["lsblk", "-J", "-b", "-d", "-o", "NAME,SIZE,TYPE,MODEL,SERIAL,TRAN,ROTA,RM"]
+    )
     if code != 0:
         return []
     disks = []
     for dev in json.loads(out).get("blockdevices", []):
-        if dev.get("type") != "disk" or str(dev.get("name", "")).startswith(("loop", "ram", "zram")):
+        if dev.get("type") != "disk" or str(dev.get("name", "")).startswith(
+            ("loop", "ram", "zram")
+        ):
             continue
-        disks.append({
-            "device": f"/dev/{dev['name']}",
-            "model": (dev.get("model") or "").strip() or None,
-            "serial": dev.get("serial"),
-            "size_bytes": int(dev["size"]) if dev.get("size") is not None else None,
-            "transport": dev.get("tran"),
-            "rotational": bool(int(dev["rota"])) if dev.get("rota") is not None else None,
-            "removable": bool(int(dev["rm"])) if dev.get("rm") is not None else None,
-        })
+        disks.append(
+            {
+                "device": f"/dev/{dev['name']}",
+                "model": (dev.get("model") or "").strip() or None,
+                "serial": dev.get("serial"),
+                "size_bytes": int(dev["size"]) if dev.get("size") is not None else None,
+                "transport": dev.get("tran"),
+                "rotational": (
+                    bool(int(dev["rota"])) if dev.get("rota") is not None else None
+                ),
+                "removable": (
+                    bool(int(dev["rm"])) if dev.get("rm") is not None else None
+                ),
+            }
+        )
     return disks
 
 
@@ -179,27 +215,35 @@ def linux_batteries(root: Path) -> list[dict[str, Any]]:
     for supply in sorted(base.iterdir()):
         if read_text(supply / "type") != "Battery":
             continue
+
         def num(name: str) -> int | None:
             value = read_text(supply / name)
             return int(value) if value and value.lstrip("-").isdigit() else None
+
         full = num("energy_full") or num("charge_full")
         design = num("energy_full_design") or num("charge_full_design")
-        out.append({
-            "name": supply.name,
-            "charge_percent": num("capacity"),
-            "cycle_count": num("cycle_count"),
-            "health_percent": round(full * 100 / design) if full and design else None,
-            "status": read_text(supply / "status"),
-        })
+        out.append(
+            {
+                "name": supply.name,
+                "charge_percent": num("capacity"),
+                "cycle_count": num("cycle_count"),
+                "health_percent": (
+                    round(full * 100 / design) if full and design else None
+                ),
+                "status": read_text(supply / "status"),
+            }
+        )
     return out
 
 
 # ─── macOS ───────────────────────────────────────────────────────────────────
 
+
 def macos_host(run: Runner) -> dict[str, Any]:
     def sysctl(key: str) -> str | None:
         code, out = run(["sysctl", "-n", key])
         return out.strip() if code == 0 and out.strip() else None
+
     code, vers = run(["sw_vers", "-productVersion"])
     mem = sysctl("hw.memsize")
     return {
@@ -225,23 +269,40 @@ def macos_disks(run: Runner) -> list[dict[str, Any]]:
         if code != 0:
             continue
         info = plistlib.loads(info_text.encode())
-        disks.append({
-            "device": f"/dev/{ident}",
-            "model": info.get("MediaName"),
-            "serial": None,
-            "size_bytes": info.get("TotalSize") or info.get("Size"),
-            "transport": info.get("BusProtocol"),
-            "rotational": None if info.get("SolidState") is None else not info.get("SolidState"),
-            "removable": info.get("Removable") or info.get("RemovableMedia"),
-            "os_health": {"Verified": "Verified", "Failing": "Failing"}.get(info.get("SMARTStatus")),
-        })
+        disks.append(
+            {
+                "device": f"/dev/{ident}",
+                "model": info.get("MediaName"),
+                "serial": None,
+                "size_bytes": info.get("TotalSize") or info.get("Size"),
+                "transport": info.get("BusProtocol"),
+                "rotational": (
+                    None
+                    if info.get("SolidState") is None
+                    else not info.get("SolidState")
+                ),
+                "removable": info.get("Removable") or info.get("RemovableMedia"),
+                "os_health": {"Verified": "Verified", "Failing": "Failing"}.get(
+                    info.get("SMARTStatus")
+                ),
+            }
+        )
     return disks
 
 
 # ─── Windows ─────────────────────────────────────────────────────────────────
 
+
 def _ps_json(run: Runner, script: str) -> Any:
-    code, out = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script + " | ConvertTo-Json -Depth 4"])
+    code, out = run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            script + " | ConvertTo-Json -Depth 4",
+        ]
+    )
     if code != 0 or not out.strip():
         return None
     try:
@@ -251,12 +312,30 @@ def _ps_json(run: Runner, script: str) -> Any:
 
 
 def windows_host(run: Runner) -> dict[str, Any]:
-    cs = _ps_json(run, "Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model,TotalPhysicalMemory") or {}
-    cpu = _ps_json(run, "Get-CimInstance Win32_Processor | Select-Object -First 1 Name") or {}
-    os_info = _ps_json(run, "Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version") or {}
-    bios = _ps_json(run, "Get-CimInstance Win32_BIOS | Select-Object SMBIOSBIOSVersion") or {}
+    cs = (
+        _ps_json(
+            run,
+            "Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model,TotalPhysicalMemory",
+        )
+        or {}
+    )
+    cpu = (
+        _ps_json(run, "Get-CimInstance Win32_Processor | Select-Object -First 1 Name")
+        or {}
+    )
+    os_info = (
+        _ps_json(
+            run, "Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version"
+        )
+        or {}
+    )
+    bios = (
+        _ps_json(run, "Get-CimInstance Win32_BIOS | Select-Object SMBIOSBIOSVersion")
+        or {}
+    )
     return {
-        "os": " ".join(filter(None, [os_info.get("Caption"), os_info.get("Version")])) or None,
+        "os": " ".join(filter(None, [os_info.get("Caption"), os_info.get("Version")]))
+        or None,
         "kernel": platform.release(),
         "cpu": cpu.get("Name"),
         "logical_cpus": os.cpu_count(),
@@ -269,39 +348,63 @@ def windows_host(run: Runner) -> dict[str, Any]:
 
 
 def windows_disks(run: Runner) -> list[dict[str, Any]]:
-    rows = _ps_json(run, "Get-PhysicalDisk | ForEach-Object { $r = $_ | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue; [pscustomobject]@{DeviceId=$_.DeviceId; FriendlyName=$_.FriendlyName; SerialNumber=$_.SerialNumber; Size=$_.Size; BusType=[string]$_.BusType; MediaType=[string]$_.MediaType; HealthStatus=[string]$_.HealthStatus; Wear=$r.Wear; Temperature=$r.Temperature; PowerOnHours=$r.PowerOnHours; ReadErrorsUncorrected=$r.ReadErrorsUncorrected} }")
+    rows = _ps_json(
+        run,
+        "Get-PhysicalDisk | ForEach-Object { $r = $_ | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue; [pscustomobject]@{DeviceId=$_.DeviceId; FriendlyName=$_.FriendlyName; SerialNumber=$_.SerialNumber; Size=$_.Size; BusType=[string]$_.BusType; MediaType=[string]$_.MediaType; HealthStatus=[string]$_.HealthStatus; Wear=$r.Wear; Temperature=$r.Temperature; PowerOnHours=$r.PowerOnHours; ReadErrorsUncorrected=$r.ReadErrorsUncorrected} }",
+    )
     if rows is None:
         return []
     if isinstance(rows, dict):
         rows = [rows]
     disks = []
     for row in rows:
-        disks.append({
-            "device": f"\\\\.\\PhysicalDrive{row.get('DeviceId')}",
-            "model": row.get("FriendlyName"),
-            "serial": row.get("SerialNumber"),
-            "size_bytes": row.get("Size"),
-            "transport": row.get("BusType"),
-            "rotational": None if row.get("MediaType") in (None, "Unspecified") else row.get("MediaType") == "HDD",
-            "removable": row.get("BusType") in ("USB", "SD", "MMC"),
-            "os_health": row.get("HealthStatus"),
-            "windows_reliability": {
-                "wear_percent": row.get("Wear"),
-                "temperature_c": row.get("Temperature"),
-                "power_on_hours": row.get("PowerOnHours"),
-                "read_errors_uncorrected": row.get("ReadErrorsUncorrected"),
-            },
-        })
+        disks.append(
+            {
+                "device": f"\\\\.\\PhysicalDrive{row.get('DeviceId')}",
+                "model": row.get("FriendlyName"),
+                "serial": row.get("SerialNumber"),
+                "size_bytes": row.get("Size"),
+                "transport": row.get("BusType"),
+                "rotational": (
+                    None
+                    if row.get("MediaType") in (None, "Unspecified")
+                    else row.get("MediaType") == "HDD"
+                ),
+                "removable": row.get("BusType") in ("USB", "SD", "MMC"),
+                "os_health": row.get("HealthStatus"),
+                "windows_reliability": {
+                    "wear_percent": row.get("Wear"),
+                    "temperature_c": row.get("Temperature"),
+                    "power_on_hours": row.get("PowerOnHours"),
+                    "read_errors_uncorrected": row.get("ReadErrorsUncorrected"),
+                },
+            }
+        )
     return disks
 
 
 # ─── Collect ─────────────────────────────────────────────────────────────────
 
-def collect(platform_name: str | None = None, run: Runner = default_runner, root: Path = Path("/"), include_serials: bool = False, smartctl: str | None = None) -> dict[str, Any]:
-    platform_name = platform_name or ("macos" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux")
+
+def collect(
+    platform_name: str | None = None,
+    run: Runner = default_runner,
+    root: Path = Path("/"),
+    include_serials: bool = False,
+    smartctl: str | None = None,
+) -> dict[str, Any]:
+    platform_name = platform_name or (
+        "macos"
+        if sys.platform == "darwin"
+        else "windows" if os.name == "nt" else "linux"
+    )
     tools_missing: list[str] = []
     if platform_name == "linux":
-        host, disks, batteries = linux_host(root), linux_disks(run), linux_batteries(root)
+        host, disks, batteries = (
+            linux_host(root),
+            linux_disks(run),
+            linux_batteries(root),
+        )
     elif platform_name == "macos":
         host, disks, batteries = macos_host(run), macos_disks(run), []
     else:
@@ -309,7 +412,14 @@ def collect(platform_name: str | None = None, run: Runner = default_runner, root
 
     smartctl = smartctl if smartctl is not None else shutil.which("smartctl")
     if not smartctl:
-        tools_missing.append("smartctl (smartmontools) — drive SMART details unavailable" + ("; Windows reliability counters used instead" if platform_name == "windows" else ""))
+        tools_missing.append(
+            "smartctl (smartmontools) — drive SMART details unavailable"
+            + (
+                "; Windows reliability counters used instead"
+                if platform_name == "windows"
+                else ""
+            )
+        )
     for disk in disks:
         health: dict[str, Any] = {}
         if disk.get("os_health"):
@@ -327,10 +437,14 @@ def collect(platform_name: str | None = None, run: Runner = default_runner, root
                 data = {}
             if data:
                 summary = smart_summary(data)
-                health.update({k: v for k, v in summary.items() if v is not None and v != []})
+                health.update(
+                    {k: v for k, v in summary.items() if v is not None and v != []}
+                )
                 if summary["messages"]:
                     health["messages"] = summary["messages"]
-        level, reasons = verdict(health if any(k for k in health if k != "messages") else None)
+        level, reasons = verdict(
+            health if any(k for k in health if k != "messages") else None
+        )
         disk["health"] = health or None
         disk["verdict"] = level
         disk["verdict_reasons"] = reasons
@@ -347,14 +461,20 @@ def collect(platform_name: str | None = None, run: Runner = default_runner, root
         "serials_included": include_serials,
         "system_changes": "none",
     }
-    report["report_sha256"] = hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()
+    report["report_sha256"] = hashlib.sha256(
+        json.dumps(report, sort_keys=True).encode()
+    ).hexdigest()
     return report
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--include-serials", action="store_true")
-    parser.add_argument("--output", type=Path, help="also write the report to this new file")
+    parser.add_argument(
+        "--output", type=Path, help="also write the report to this new file"
+    )
     args = parser.parse_args(argv)
     report = collect(include_serials=args.include_serials)
     if args.output:
@@ -362,7 +482,9 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"ok": False, "error": "output already exists"}))
             return 2
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+        args.output.write_text(
+            json.dumps(report, indent=2, sort_keys=True), encoding="utf-8"
+        )
     print(json.dumps({"ok": True, "report": report}))
     return 0
 
