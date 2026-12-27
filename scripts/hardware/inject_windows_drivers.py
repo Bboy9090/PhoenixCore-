@@ -14,6 +14,7 @@ A driver package is approved only when every .inf names a CatalogFile, that
 (with --manifest) every file's SHA-256 matches the approved manifest. Inspection
 works anywhere; signature checks and injection need Windows.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -33,7 +34,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from inspect_bootcamp_driver_package import inspect_authenticode  # noqa: E402
 
 SCHEMA = "arcwyre-drive.windows-driver-injection.v1"
-CATALOG_RE = re.compile(r"^\s*CatalogFile(?:\.[A-Za-z0-9]+)?\s*=\s*([^;\r\n]+?)\s*(?:;.*)?$", re.IGNORECASE | re.MULTILINE)
+CATALOG_RE = re.compile(
+    r"^\s*CatalogFile(?:\.[A-Za-z0-9]+)?\s*=\s*([^;\r\n]+?)\s*(?:;.*)?$",
+    re.IGNORECASE | re.MULTILINE,
+)
 MAX_FILES = 5000
 Runner = Callable[[list[str]], subprocess.CompletedProcess]
 
@@ -60,21 +64,42 @@ def read_inf(path: Path) -> str:
 def inf_catalogs(path: Path) -> list[str]:
     """Catalog file names an INF declares in its [Version] section."""
     text = read_inf(path)
-    version = re.search(r"^\s*\[Version\]\s*$(.*?)(?=^\s*\[|\Z)", text, re.IGNORECASE | re.MULTILINE | re.DOTALL)
+    version = re.search(
+        r"^\s*\[Version\]\s*$(.*?)(?=^\s*\[|\Z)",
+        text,
+        re.IGNORECASE | re.MULTILINE | re.DOTALL,
+    )
     section = version.group(1) if version else ""
     return sorted({m.strip().strip('"') for m in CATALOG_RE.findall(section)})
 
 
-def inspect_drivers(root: Path, *, authenticode: Callable[[Path], dict[str, Any]] = inspect_authenticode, manifest: dict[str, Any] | None = None) -> dict[str, Any]:
+def inspect_drivers(
+    root: Path,
+    *,
+    authenticode: Callable[[Path], dict[str, Any]] = inspect_authenticode,
+    manifest: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if not root.is_dir():
         raise DriverError(f"driver folder not found: {root}")
     files = sorted(p for p in root.rglob("*") if p.is_file())
     if len(files) > MAX_FILES:
-        raise DriverError(f"more than {MAX_FILES} files; point at a single driver package folder")
-    inventory = {str(p.relative_to(root)).replace("\\", "/"): {"sha256": sha256(p), "size_bytes": p.stat().st_size} for p in files}
+        raise DriverError(
+            f"more than {MAX_FILES} files; point at a single driver package folder"
+        )
+    inventory = {
+        str(p.relative_to(root)).replace("\\", "/"): {
+            "sha256": sha256(p),
+            "size_bytes": p.stat().st_size,
+        }
+        for p in files
+    }
     approved = None
     if manifest is not None:
-        approved = {f.get("relative_path", "").replace("\\", "/"): f.get("sha256", "").lower() for f in manifest.get("files", []) if isinstance(f, dict)}
+        approved = {
+            f.get("relative_path", "").replace("\\", "/"): f.get("sha256", "").lower()
+            for f in manifest.get("files", [])
+            if isinstance(f, dict)
+        }
 
     packages, problems = [], []
     for inf in (p for p in files if p.suffix.lower() == ".inf"):
@@ -82,28 +107,47 @@ def inspect_drivers(root: Path, *, authenticode: Callable[[Path], dict[str, Any]
         catalogs = inf_catalogs(inf)
         entry: dict[str, Any] = {"inf": rel, "catalogs": [], "approved": False}
         if not catalogs:
-            problems.append(f"{rel}: declares no CatalogFile, so Windows cannot verify it")
+            problems.append(
+                f"{rel}: declares no CatalogFile, so Windows cannot verify it"
+            )
         for name in catalogs:
             cat = inf.parent / name
-            cat_rel = str(cat.relative_to(root)).replace("\\", "/") if cat.exists() else name
+            cat_rel = (
+                str(cat.relative_to(root)).replace("\\", "/") if cat.exists() else name
+            )
             if not cat.is_file():
                 problems.append(f"{rel}: catalog {name} is missing")
-                entry["catalogs"].append({"file": cat_rel, "status": "missing", "signer": None})
+                entry["catalogs"].append(
+                    {"file": cat_rel, "status": "missing", "signer": None}
+                )
                 continue
             sig = authenticode(cat)
-            entry["catalogs"].append({"file": cat_rel, "status": sig.get("status"), "signer": sig.get("signer_subject"), "checked": sig.get("checked")})
+            entry["catalogs"].append(
+                {
+                    "file": cat_rel,
+                    "status": sig.get("status"),
+                    "signer": sig.get("signer_subject"),
+                    "checked": sig.get("checked"),
+                }
+            )
             if not sig.get("checked"):
                 problems.append(f"{cat_rel}: signature not checked (needs Windows)")
             elif sig.get("status") != "Valid":
-                problems.append(f"{cat_rel}: signature status is {sig.get('status')}, not Valid")
-        entry["approved"] = bool(catalogs) and all(c.get("status") == "Valid" for c in entry["catalogs"])
+                problems.append(
+                    f"{cat_rel}: signature status is {sig.get('status')}, not Valid"
+                )
+        entry["approved"] = bool(catalogs) and all(
+            c.get("status") == "Valid" for c in entry["catalogs"]
+        )
         packages.append(entry)
     if not packages:
         problems.append("no .inf driver packages found")
     if approved is not None:
         for rel, info in inventory.items():
             if approved.get(rel) != info["sha256"]:
-                problems.append(f"{rel}: not in the approved manifest or its SHA-256 differs")
+                problems.append(
+                    f"{rel}: not in the approved manifest or its SHA-256 differs"
+                )
     return {
         "schema": SCHEMA + "-inspection",
         "root": str(root.resolve()),
@@ -123,7 +167,9 @@ def _dism(run: Runner, *args: str) -> str:
     proc = run(["dism.exe", "/English", *args])
     if proc.returncode != 0:
         verb = next((a for a in args if not a.startswith("/Image:")), args[0])
-        raise DriverError(f"DISM {verb} failed: {(proc.stdout or '')[-600:]} {(proc.stderr or '')[-300:]}".strip())
+        raise DriverError(
+            f"DISM {verb} failed: {(proc.stdout or '')[-600:]} {(proc.stderr or '')[-300:]}".strip()
+        )
     return proc.stdout or ""
 
 
@@ -152,21 +198,35 @@ def inject(
     if output.exists():
         raise DriverError("output already exists; choose a new file name")
     if output.resolve() == wim.resolve():
-        raise DriverError("the output must be a new file; the source image is never changed")
+        raise DriverError(
+            "the output must be a new file; the source image is never changed"
+        )
     inspection = inspect_drivers(drivers, authenticode=authenticode, manifest=manifest)
     if not inspection["approved"]:
-        raise DriverError("drivers are not approved: " + "; ".join(inspection["problems"][:5]))
+        raise DriverError(
+            "drivers are not approved: " + "; ".join(inspection["problems"][:5])
+        )
 
     source_sha = sha256(wim)
     part = output.with_name(output.name + ".part")
     part.unlink(missing_ok=True)
     output.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(wim, part)
-    mount = Path(tempfile.mkdtemp(prefix="arcwyre-wim-", dir=str(mount_root) if mount_root else None))
+    mount = Path(
+        tempfile.mkdtemp(
+            prefix="arcwyre-wim-", dir=str(mount_root) if mount_root else None
+        )
+    )
     mounted = committed = False
     steps: list[str] = []
     try:
-        _dism(run, "/Mount-Image", f"/ImageFile:{part}", f"/Index:{index}", f"/MountDir:{mount}")
+        _dism(
+            run,
+            "/Mount-Image",
+            f"/ImageFile:{part}",
+            f"/Index:{index}",
+            f"/MountDir:{mount}",
+        )
         mounted = True
         steps.append("mount")
         before = published_drivers(_dism(run, f"/Image:{mount}", "/Get-Drivers"))
@@ -175,20 +235,32 @@ def inject(
         after = published_drivers(_dism(run, f"/Image:{mount}", "/Get-Drivers"))
         added = sorted(set(after) - set(before))
         if not added:
-            raise DriverError("DISM reported success but no new driver appears in the image")
+            raise DriverError(
+                "DISM reported success but no new driver appears in the image"
+            )
         steps.append("get-drivers")
         _dism(run, "/Unmount-Image", f"/MountDir:{mount}", "/Commit")
         mounted, committed = False, True
         steps.append("unmount-commit")
     finally:
         if mounted:
-            run(["dism.exe", "/English", "/Unmount-Image", f"/MountDir:{mount}", "/Discard"])
+            run(
+                [
+                    "dism.exe",
+                    "/English",
+                    "/Unmount-Image",
+                    f"/MountDir:{mount}",
+                    "/Discard",
+                ]
+            )
             steps.append("unmount-discard")
         shutil.rmtree(mount, ignore_errors=True)
         if not committed:
             part.unlink(missing_ok=True)
     if sha256(wim) != source_sha:
-        raise DriverError("the source image changed during injection; the result was not kept")
+        raise DriverError(
+            "the source image changed during injection; the result was not kept"
+        )
     os.replace(part, output)
     receipt = {
         "schema": SCHEMA,
@@ -204,27 +276,43 @@ def inject(
         "force_unsigned": False,
         "disk_written": False,
     }
-    receipt["receipt_sha256"] = hashlib.sha256(json.dumps(receipt, sort_keys=True).encode()).hexdigest()
+    receipt["receipt_sha256"] = hashlib.sha256(
+        json.dumps(receipt, sort_keys=True).encode()
+    ).hexdigest()
     return receipt
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--drivers", type=Path, required=True, help="driver package folder")
-    parser.add_argument("--manifest", type=Path, help="approved driver manifest (files with relative_path and sha256)")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--drivers", type=Path, required=True, help="driver package folder"
+    )
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        help="approved driver manifest (files with relative_path and sha256)",
+    )
     parser.add_argument("--inspect-only", action="store_true")
     parser.add_argument("--wim", type=Path)
     parser.add_argument("--index", type=int, default=1)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
     try:
-        manifest = json.loads(args.manifest.read_text(encoding="utf-8")) if args.manifest else None
+        manifest = (
+            json.loads(args.manifest.read_text(encoding="utf-8"))
+            if args.manifest
+            else None
+        )
         if args.inspect_only:
             result = inspect_drivers(args.drivers, manifest=manifest)
         else:
             if not args.wim or not args.output:
                 raise DriverError("--wim and --output are required to add drivers")
-            result = inject(args.wim, args.index, args.drivers, args.output, manifest=manifest)
+            result = inject(
+                args.wim, args.index, args.drivers, args.output, manifest=manifest
+            )
     except (DriverError, OSError, ValueError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))
         return 2
