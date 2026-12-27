@@ -415,6 +415,7 @@ const TRUSTED_HELPERS: &[(&str, &str)] = &[
     ("capture_disk_image.py", DISK_CAPTURE_SOURCE),
     ("build_macos_installer_image.py", MACOS_INSTALLER_SOURCE),
     ("inject_windows_drivers.py", DRIVER_INJECTION_SOURCE),
+    ("restore_partition_image.py", PARTITION_RESTORE_SOURCE),
     ("verify_os_image.py", OS_IMAGE_VERIFIER_SOURCE),
     ("os_image_catalog.json", os_catalog::EMBEDDED_CATALOG_JSON),
 ];
