@@ -178,7 +178,10 @@ class _Lock:
         while True:
             try:
                 self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(self.fd, str(os.getpid()).encode())
+                # The desktop passes a per-download token so that, if it has to
+                # stop a download, it can remove this lock (and only this one).
+                token = os.environ.get("ARCWYRE_LIBRARY_LOCK_TOKEN", "")
+                os.write(self.fd, f"{os.getpid()} {token}".strip().encode())
                 return self
             except FileExistsError:
                 if time.time() - self.path.stat().st_mtime > 600:
@@ -400,6 +403,7 @@ def _verify_item(
     signature: bytes | None = None,
 ) -> dict[str, Any]:
     image = lib.contained(lib.root / item["path"])
+    before = image.stat()
     try:
         receipt = verify_os_image.verify(
             entry=entry,
@@ -420,6 +424,27 @@ def _verify_item(
         return item
     item["status"] = "verified" if receipt.get("verified") else "failed"
     item["verification"] = receipt
+    after = image.stat()
+    unchanged = (before.st_size, before.st_mtime_ns) == (
+        after.st_size,
+        after.st_mtime_ns,
+    )
+    if receipt.get("verified") and not unchanged:
+        # The file changed while it was being read: the receipt covers no one
+        # version of it.
+        item["status"] = "failed"
+        item["verification"] = {
+            "verified": False,
+            "error": "the file changed while it was being verified",
+            "checked_at": now_iso(),
+        }
+    elif receipt.get("verified") and receipt.get("image_sha256") != item.get("sha256"):
+        # Newly verified contents: record their fingerprint and identity, so the
+        # next listing compares against what was actually verified.
+        item["sha256"] = receipt["image_sha256"]
+        item["size_bytes"] = after.st_size
+        item["mtime_ns"] = after.st_mtime_ns
+        item["id"] = _item_id(item["catalog_entry_id"], item["sha256"])
     return item
 
 
@@ -616,6 +641,10 @@ def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
         _verify_item(
             lib, item, entry, args.sha256, manifest_text, args.board, signature
         )
+        # A re-identified item replaces any older record of the same contents.
+        data["items"] = [
+            i for i in data["items"] if i is item or i.get("id") != item["id"]
+        ]
         lib.save(data)
     return {"ok": True, "item": item}
 
