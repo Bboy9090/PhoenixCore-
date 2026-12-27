@@ -37,6 +37,7 @@ if str(HERE) not in sys.path:
 
 from write_windows_sacrificial_drive import (  # noqa: E402
     SOURCE_COMMIT_RE,
+    sha256_payload,
     UNLOCK_ENV,
     UNLOCK_VALUE,
     WriteGateError,
@@ -414,13 +415,20 @@ def run_write(
                 bytes_read_back=write_result["bytes_read_back"],
             )
     except (WriteInterruptedError, OSError, WriteGateError) as exc:
-        failure = build_failure_result(plan=plan, error=exc, started_at=started_at, failed_at=utc_now_iso())
-        failure["platform"] = platform["name"]
+        failure = with_platform(build_failure_result(plan=plan, error=exc, started_at=started_at, failed_at=utc_now_iso()), platform["name"])
         write_json_atomic(failure, output)
         raise
-    receipt = build_result(plan=plan, write_result=write_result, started_at=started_at, completed_at=utc_now_iso())
-    receipt["platform"] = platform["name"]
+    receipt = with_platform(build_result(plan=plan, write_result=write_result, started_at=started_at, completed_at=utc_now_iso()), platform["name"])
     write_json_atomic(receipt, output)
+    return receipt
+
+
+def with_platform(receipt: dict[str, Any], platform_name: str) -> dict[str, Any]:
+    """Add the platform, then recompute receipt_sha256 over the final contents."""
+    receipt = dict(receipt)
+    receipt.pop("receipt_sha256", None)
+    receipt["platform"] = platform_name
+    receipt["receipt_sha256"] = sha256_payload(receipt)
     return receipt
 
 
