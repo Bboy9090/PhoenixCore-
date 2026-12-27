@@ -53,7 +53,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         start = 0
         range_header = self.headers.get("Range")
         if_range = self.headers.get("If-Range")
-        if range_header and not State.ignore_range and (if_range is None or if_range == State.etag):
+        if (
+            range_header
+            and not State.ignore_range
+            and (if_range is None or if_range == State.etag)
+        ):
             start = int(range_header.split("=")[1].split("-")[0])
             if start >= len(data):
                 self.send_response(416)
@@ -61,7 +65,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             self.send_response(206)
-            self.send_header("Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}")
+            self.send_header(
+                "Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}"
+            )
         else:
             self.send_response(200)
         body = data[start:]
@@ -112,8 +118,14 @@ class ImageLibraryTests(unittest.TestCase):
 
     def download(self, *extra: str, url: str | None = None) -> tuple[int, dict]:
         return self.run_cli(
-            "download", "--library", str(self.library), "--catalog-entry", "ubuntu-desktop-lts",
-            "--url", url or f"{self.base}/ubuntu-test.iso", *extra,
+            "download",
+            "--library",
+            str(self.library),
+            "--catalog-entry",
+            "ubuntu-desktop-lts",
+            "--url",
+            url or f"{self.base}/ubuntu-test.iso",
+            *extra,
         )
 
     def test_download_with_published_manifest_is_verified(self):
@@ -132,9 +144,25 @@ class ImageLibraryTests(unittest.TestCase):
         code, result = self.download()
         self.assertEqual(code, 0, result)
         self.assertEqual(result["item"]["status"], "failed")
-        code, verified = self.run_cli("verify", "--library", str(self.library), "--item", result["item"]["id"], "--sha256", PAYLOAD_SHA)
+        code, verified = self.run_cli(
+            "verify",
+            "--library",
+            str(self.library),
+            "--item",
+            result["item"]["id"],
+            "--sha256",
+            PAYLOAD_SHA,
+        )
         self.assertEqual(verified["item"]["status"], "verified")
-        code, wrong = self.run_cli("verify", "--library", str(self.library), "--item", result["item"]["id"], "--sha256", "ab" * 32)
+        code, wrong = self.run_cli(
+            "verify",
+            "--library",
+            str(self.library),
+            "--item",
+            result["item"]["id"],
+            "--sha256",
+            "ab" * 32,
+        )
         self.assertEqual(wrong["item"]["status"], "failed")
 
     def test_interrupted_download_resumes_with_range(self):
@@ -158,9 +186,13 @@ class ImageLibraryTests(unittest.TestCase):
         State.drop_after = None
         State.payload = os.urandom(len(PAYLOAD))
         State.etag = '"v2"'
-        code, result = self.download("--sha256", hashlib.sha256(State.payload).hexdigest())
+        code, result = self.download(
+            "--sha256", hashlib.sha256(State.payload).hexdigest()
+        )
         self.assertEqual(code, 0, result)
-        self.assertEqual(result["item"]["sha256"], hashlib.sha256(State.payload).hexdigest())
+        self.assertEqual(
+            result["item"]["sha256"], hashlib.sha256(State.payload).hexdigest()
+        )
         self.assertEqual(result["item"]["status"], "verified")
 
     def test_server_ignoring_range_restarts_cleanly(self):
@@ -197,10 +229,14 @@ class ImageLibraryTests(unittest.TestCase):
             handle.write(b"X")
         code, listing = self.run_cli("list", "--library", str(self.library), "--rehash")
         self.assertEqual(listing["items"][0]["status"], "modified")
-        code, removed = self.run_cli("remove", "--library", str(self.library), "--item", result["item"]["id"])
+        code, removed = self.run_cli(
+            "remove", "--library", str(self.library), "--item", result["item"]["id"]
+        )
         self.assertEqual(code, 0)
         self.assertFalse(path.exists())
-        code, result = self.run_cli("remove", "--library", str(self.library), "--item", "../../x")
+        code, result = self.run_cli(
+            "remove", "--library", str(self.library), "--item", "../../x"
+        )
         self.assertEqual(result["error"], "bad_item")
 
 
