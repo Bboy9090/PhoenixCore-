@@ -33,7 +33,13 @@ class FileSourceTests(unittest.TestCase):
 
     def test_capture_matches_source_and_records_chunks(self):
         out = self.tmp / "out" / "capture.img"
-        receipt = cap.capture(str(self.source), out, chunk_bytes=CHUNK, allow_file_source=True, verify_source=True)
+        receipt = cap.capture(
+            str(self.source),
+            out,
+            chunk_bytes=CHUNK,
+            allow_file_source=True,
+            verify_source=True,
+        )
         self.assertEqual(out.read_bytes(), self.data)
         self.assertEqual(receipt["image_sha256"], hashlib.sha256(self.data).hexdigest())
         self.assertEqual(len(receipt["chunk_sha256"]), 6)
@@ -44,21 +50,42 @@ class FileSourceTests(unittest.TestCase):
     def test_interrupted_capture_resumes_and_redoes_damaged_chunks(self):
         out = self.tmp / "capture.img"
         with self.assertRaisesRegex(cap.CaptureError, "resume"):
-            cap.capture(str(self.source), out, chunk_bytes=CHUNK, allow_file_source=True, stop_after_chunks=3)
+            cap.capture(
+                str(self.source),
+                out,
+                chunk_bytes=CHUNK,
+                allow_file_source=True,
+                stop_after_chunks=3,
+            )
         part = out.with_name(out.name + ".part")
         self.assertEqual(part.stat().st_size, 3 * CHUNK)
         with part.open("r+b") as handle:  # damage chunk 2 on disk
             handle.seek(2 * CHUNK + 10)
             handle.write(b"X")
-        receipt = cap.capture(str(self.source), out, chunk_bytes=CHUNK, allow_file_source=True)
+        receipt = cap.capture(
+            str(self.source), out, chunk_bytes=CHUNK, allow_file_source=True
+        )
         self.assertEqual(receipt["resumed_from_chunk"], 2)
         self.assertEqual(out.read_bytes(), self.data)
 
     def test_resume_restarts_when_source_or_identity_differs(self):
         out = self.tmp / "capture.img"
         with self.assertRaises(cap.CaptureError):
-            cap.capture(str(self.source), out, chunk_bytes=CHUNK, allow_file_source=True, identity_sha256="a" * 64, stop_after_chunks=2)
-        receipt = cap.capture(str(self.source), out, chunk_bytes=CHUNK, allow_file_source=True, identity_sha256="b" * 64)
+            cap.capture(
+                str(self.source),
+                out,
+                chunk_bytes=CHUNK,
+                allow_file_source=True,
+                identity_sha256="a" * 64,
+                stop_after_chunks=2,
+            )
+        receipt = cap.capture(
+            str(self.source),
+            out,
+            chunk_bytes=CHUNK,
+            allow_file_source=True,
+            identity_sha256="b" * 64,
+        )
         self.assertEqual(receipt["resumed_from_chunk"], 0)
         self.assertEqual(receipt["source_identity_sha256"], "b" * 64)
 
@@ -71,13 +98,22 @@ class FileSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(cap.CaptureError, "whole-drive device"):
             cap.capture(str(self.source), self.tmp / "x.img")
         with self.assertRaisesRegex(cap.CaptureError, "on the drive being captured"):
-            cap.assert_output_not_on_source(self.tmp / "x.img", "/dev/sdz", disks_of=lambda p: {"/dev/sdz"})
-        cap.assert_output_not_on_source(self.tmp / "x.img", "/dev/sdz", disks_of=lambda p: {"/dev/sda"})
+            cap.assert_output_not_on_source(
+                self.tmp / "x.img", "/dev/sdz", disks_of=lambda p: {"/dev/sdz"}
+            )
+        cap.assert_output_not_on_source(
+            self.tmp / "x.img", "/dev/sdz", disks_of=lambda p: {"/dev/sda"}
+        )
         with self.assertRaisesRegex(cap.CaptureError, "on the drive being captured"):
-            cap.assert_output_not_on_source(self.tmp / "x.img", "/dev/rdisk4", disks_of=lambda p: {"/dev/disk4"})
+            cap.assert_output_not_on_source(
+                self.tmp / "x.img", "/dev/rdisk4", disks_of=lambda p: {"/dev/disk4"}
+            )
 
 
-@unittest.skipUnless(sys.platform.startswith("linux") and os.geteuid() == 0 and shutil.which("losetup"), "needs root and losetup")
+@unittest.skipUnless(
+    sys.platform.startswith("linux") and os.geteuid() == 0 and shutil.which("losetup"),
+    "needs root and losetup",
+)
 class LoopDeviceCaptureTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -85,7 +121,11 @@ class LoopDeviceCaptureTests(unittest.TestCase):
         self.backing = self.tmp / "disk.img"
         self.data = os.urandom(6 * CHUNK)
         self.backing.write_bytes(self.data)
-        proc = subprocess.run(["losetup", "-f", "--show", str(self.backing)], capture_output=True, text=True)
+        proc = subprocess.run(
+            ["losetup", "-f", "--show", str(self.backing)],
+            capture_output=True,
+            text=True,
+        )
         if proc.returncode != 0:
             self.skipTest(proc.stderr.strip())
         self.loop = proc.stdout.strip()
@@ -96,7 +136,9 @@ class LoopDeviceCaptureTests(unittest.TestCase):
         receipt = cap.capture(self.loop, out, chunk_bytes=CHUNK, verify_source=True)
         self.assertEqual(out.read_bytes(), self.data)
         self.assertEqual(receipt["source_size_bytes"], len(self.data))
-        self.assertEqual(self.backing.read_bytes(), self.data, "source must be unchanged")
+        self.assertEqual(
+            self.backing.read_bytes(), self.data, "source must be unchanged"
+        )
 
     def test_refuses_when_device_is_held_exclusively(self):
         holder = os.open(self.loop, os.O_RDONLY | os.O_EXCL)
@@ -112,7 +154,9 @@ class LoopDeviceCaptureTests(unittest.TestCase):
         disks = cap.linux_disks_for_dev(os.stat(self.tmp).st_dev)
         self.assertNotIn(self.loop, disks)
         with self.assertRaisesRegex(cap.CaptureError, "on the drive being captured"):
-            cap.assert_output_not_on_source(self.tmp / "x.img", self.loop, disks_of=lambda p: disks | {self.loop})
+            cap.assert_output_not_on_source(
+                self.tmp / "x.img", self.loop, disks_of=lambda p: disks | {self.loop}
+            )
 
 
 if __name__ == "__main__":
