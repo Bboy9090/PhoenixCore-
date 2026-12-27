@@ -61,12 +61,45 @@ class FileSourceTests(unittest.TestCase):
         self.assertEqual(part.stat().st_size, 3 * CHUNK)
         with part.open("r+b") as handle:  # damage chunk 2 on disk
             handle.seek(2 * CHUNK + 10)
-            handle.write(b"X")
+            original = handle.read(1)[0]
+            handle.seek(2 * CHUNK + 10)
+            handle.write(
+                bytes([original ^ 0xFF])
+            )  # always differs (a fixed byte could match the random data)
         receipt = cap.capture(
             str(self.source), out, chunk_bytes=CHUNK, allow_file_source=True
         )
         self.assertEqual(receipt["resumed_from_chunk"], 2)
         self.assertEqual(out.read_bytes(), self.data)
+
+    def test_resume_after_the_short_final_chunk_was_recorded(self):
+        # Interrupted after the last (short) chunk was recorded but before the
+        # image was finalised: the resume must not grow the partial file past
+        # the source size, or every retry fails the final size check.
+        import json as _json
+
+        source = self.tmp / "odd.bin"
+        source.write_bytes(os.urandom(25))
+        out = self.tmp / "odd.img"
+        with self.assertRaises(cap.CaptureError):
+            cap.capture(
+                str(source),
+                out,
+                chunk_bytes=16,
+                allow_file_source=True,
+                stop_after_chunks=1,
+            )
+        part = out.with_name(out.name + ".part")
+        sidecar = out.with_name(out.name + ".capture.json")
+        data = source.read_bytes()
+        with part.open("ab") as handle:
+            handle.write(data[16:])
+        state = _json.loads(sidecar.read_text())
+        state["chunks"].append(hashlib.sha256(data[16:]).hexdigest())
+        sidecar.write_text(_json.dumps(state))
+        receipt = cap.capture(str(source), out, chunk_bytes=16, allow_file_source=True)
+        self.assertEqual(receipt["resumed_from_chunk"], 2)
+        self.assertEqual(out.read_bytes(), data)
 
     def test_resume_restarts_when_source_or_identity_differs(self):
         out = self.tmp / "capture.img"
