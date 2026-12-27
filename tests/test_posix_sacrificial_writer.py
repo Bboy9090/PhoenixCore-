@@ -132,6 +132,7 @@ class PosixWriterTests(unittest.TestCase):
         self.assertEqual(receipt["platform"], "linux")
         self.assertFalse(receipt["hardware_validated"])
         self.assertEqual(json.loads(self.output.read_text())["receipt_sha256"], receipt["receipt_sha256"])
+        self.assertDigestCoversWholeReceipt(json.loads(self.output.read_text()))
         self.assertEqual(self.device.getvalue()[: len(self.image.read_bytes())], self.image.read_bytes())
         # Never writes past the byte cap.
         self.assertEqual(self.device.written, self.image.stat().st_size)
@@ -257,6 +258,13 @@ class PosixWriterTests(unittest.TestCase):
         self.assertFalse(failure["verification_passed"])
         self.assertFalse(failure["resume_allowed"])
         self.assertEqual(failure["platform"], "linux")
+        self.assertDigestCoversWholeReceipt(failure)
+
+    def assertDigestCoversWholeReceipt(self, receipt):
+        # receipt_sha256 must be computed after every field (including platform) is set.
+        body = dict(receipt)
+        digest = body.pop("receipt_sha256")
+        self.assertEqual(writer.sha256_payload(body), digest)
 
     def test_corrupted_readback_fails_verification(self):
         with self.assertRaisesRegex(WriteInterruptedError, "read-back SHA-256"):

@@ -214,8 +214,13 @@ def verify_chromeos(image: Path, digests: dict[str, Any], chosen: dict[str, Any]
         **base,
         "method": "chromeos_feed_extracted_size_only",
         "expected_size_bytes": expected_size,
-        "verified": digests["size_bytes"] == expected_size,
-        "trust_note": "Only the size of an extracted image can be checked against the feed. Verify the .zip instead for a cryptographic match.",
+        # A matching length is a diagnostic only: a corrupted image can keep its
+        # size. Without a content digest from the feed it is never "verified".
+        "size_matches_feed": digests["size_bytes"] == expected_size,
+        "verified": False,
+        "trust_note": ("Not verified: the feed publishes no checksum for an extracted image, only its size"
+                       + (" (which matches)." if digests["size_bytes"] == expected_size else " (which does not match).")
+                       + " Verify the downloaded .zip instead for a cryptographic match."),
     }
 
 
