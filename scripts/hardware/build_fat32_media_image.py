@@ -140,29 +140,44 @@ def _short_candidate(name: str) -> tuple[str, str, bool]:
 
 
 def assign_short_names(directory: Node) -> None:
+    # Names that are already valid 8.3 names keep them, so reserve all of them
+    # first: a generated alias such as FOOBAR~1.TXT must never take a real
+    # file's name.
     used: set[bytes] = set()
-    for child in directory.children:
-        base, ext, exact = _short_candidate(child.name)
-        if exact:
-            short = base.ljust(8).encode("ascii") + ext.ljust(3).encode("ascii")
-        else:
-            short = b""
-            for n in range(1, 1_000_000):
-                tail = f"~{n}"
-                candidate = (base[: 8 - len(tail)] + tail).ljust(8).encode(
-                    "ascii"
-                ) + ext.ljust(3).encode("ascii")
-                if candidate not in used:
-                    short = candidate
-                    break
+    candidates = [
+        (child, *_short_candidate(child.name)) for child in directory.children
+    ]
+    for child, base, ext, exact in candidates:
+        if not exact:
+            continue
+        short = base.ljust(8).encode("ascii") + ext.ljust(3).encode("ascii")
         if short in used:
             raise BuildError(
                 f"cannot create a unique short name in {directory.name or '/'}"
             )
-        if short[0] == 0xE5:
-            short = b"\x05" + short[1:]
         used.add(short)
         child.short = short
+    for child, base, ext, exact in candidates:
+        if exact:
+            continue
+        short = b""
+        for n in range(1, 1_000_000):
+            tail = f"~{n}"
+            candidate = (base[: 8 - len(tail)] + tail).ljust(8).encode(
+                "ascii"
+            ) + ext.ljust(3).encode("ascii")
+            if candidate not in used:
+                short = candidate
+                break
+        if not short:
+            raise BuildError(
+                f"cannot create a unique short name in {directory.name or '/'}"
+            )
+        used.add(short)
+        child.short = short
+    for child in directory.children:
+        if child.short[0] == 0xE5:
+            child.short = b"\x05" + child.short[1:]
 
 
 def needs_lfn(node: Node) -> bool:
