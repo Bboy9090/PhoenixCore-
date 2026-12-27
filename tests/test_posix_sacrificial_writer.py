@@ -93,8 +93,11 @@ class MemoryDevice(io.BytesIO):
         self.written += n
         if self.corrupt_at is not None and self.written > self.corrupt_at:
             pos = self.tell()
+            # Flip the byte, so the corruption is real whatever was written there.
+            with self.getbuffer() as view:
+                original = view[self.corrupt_at]
             self.seek(self.corrupt_at)
-            super().write(b"X")
+            super().write(bytes([original ^ 0xFF]))
             self.seek(pos)
             self.corrupt_at = None
         return n
