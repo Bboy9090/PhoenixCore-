@@ -166,6 +166,15 @@ class RefusalTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_real_8_3_name_is_kept_beside_a_long_name_that_would_alias_to_it(self):
+        (self.src / "foobarbaz.txt").write_text("long")
+        (self.src / "FOOBAR~1.TXT").write_text("short")
+        out = self.base / "alias.img"
+        receipt = fat.build_image(self.src, out)
+        files = fat.read_fat32_files(out, receipt["partition_start_bytes"])
+        self.assertIn("/foobarbaz.txt", files)
+        self.assertIn("/FOOBAR~1.TXT", files)
+
     def test_refuses_existing_output_and_devices(self):
         out = self.base / "exists.img"
         out.write_bytes(b"keep")
