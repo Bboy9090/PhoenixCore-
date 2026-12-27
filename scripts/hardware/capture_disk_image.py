@@ -532,7 +532,7 @@ def capture(
                         break
                 except CaptureError:
                     break
-                live = _read_exact(fd, offset, length)
+                live = reader.read_exact(offset, length)
                 if hashlib.sha256(live).hexdigest() != recorded:
                     break
                 good.append(recorded)
