@@ -180,6 +180,10 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
   const [bootItBackPlan, setBootItBackPlan] = useState<BootItBackPlanReceipt | null>(null);
   const [installItReport, setInstallItReport] = useState<InstallItVerificationReceipt | null>(null);
   const [catalogVerification, setCatalogVerification] = useState<OsImageVerificationReceipt | null>(null);
+  // The inputs a receipt was produced for. A receipt is shown only while the
+  // current selection still matches them, so an old "Verified" never sits
+  // under a different file, checksum, board or catalog entry.
+  const [catalogVerificationInputs, setCatalogVerificationInputs] = useState("");
   const [verifyBoard, setVerifyBoard] = useState("");
   const [verifyManifest, setVerifyManifest] = useState("");
   const [verifying, setVerifying] = useState(false);
@@ -261,6 +265,9 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
     finally { setInspectingImage(false); }
   }
 
+  const currentVerificationInputs = JSON.stringify([selectedCatalogId, filePath.trim(), expected.trim(), verifyManifest.trim(), verifyBoard.trim()]);
+  const shownVerification = catalogVerification && catalogVerificationInputs === currentVerificationInputs ? catalogVerification : null;
+
   async function verifyAgainstCatalog() {
     if (!available || activeBusy || !filePath.trim() || !expectedValid || !activeCatalogEntry) return;
     setVerifying(true); setCatalogVerification(null); setFileError("");
@@ -275,6 +282,7 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
       if (result.schema_version !== "bws.os-image-verification/v1" || result.bootability_claim !== "none" ||
           typeof result.verified !== "boolean" || result.catalog_entry_id !== activeCatalogEntry.id)
         throw new Error("Incomplete or invalid image verification receipt");
+      setCatalogVerificationInputs(JSON.stringify([activeCatalogEntry.id, filePath.trim(), expected.trim(), verifyManifest.trim(), verifyBoard.trim()]));
       setCatalogVerification(result);
     } catch (e) { setFileError(String(e)); }
     finally { setVerifying(false); }
@@ -466,11 +474,11 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
             {activeCatalogEntry.checksum_verification_mode === "apple_signed_installer_bundle" &&
               <p className="suite-muted">Checks Apple's own signature on a .pkg, .app or .dmg with the macOS tools. Runs on a Mac only.</p>}
             <button className="suite-secondary" disabled={!available||activeBusy||!filePath.trim()||!expectedValid} onClick={verifyAgainstCatalog}>{verifying?"Verifying…":"Verify image"}</button>
-            {catalogVerification && <div role="status">
-              <strong className={catalogVerification.verified?"suite-match":"suite-error"}>{catalogVerification.verified?"Verified: matches the official reference":"Not verified"}</strong>
-              <p>{catalogVerification.trust_note}</p>
-              {catalogVerification.container_warning && <p className="suite-error">{catalogVerification.container_warning}</p>}
-              <p className="suite-muted">Method: {catalogVerification.method}{catalogVerification.feed_file ? " · " + catalogVerification.feed_file : ""}. A verified checksum does not prove the image boots on your hardware.</p>
+            {shownVerification && <div role="status">
+              <strong className={shownVerification.verified?"suite-match":"suite-error"}>{shownVerification.verified?"Verified: matches the official reference":"Not verified"}</strong>
+              <p>{shownVerification.trust_note}</p>
+              {shownVerification.container_warning && <p className="suite-error">{shownVerification.container_warning}</p>}
+              <p className="suite-muted">Method: {shownVerification.method}{shownVerification.feed_file ? " · " + shownVerification.feed_file : ""}. A verified checksum does not prove the image boots on your hardware.</p>
             </div>}
           </div>}
           {(hashing || inspectingImage || verifying) && <p className="suite-muted" role="status">Reading source bytes. Completion depends on file size and storage speed.</p>}
