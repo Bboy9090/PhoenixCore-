@@ -49,6 +49,14 @@ class StaticTests(unittest.TestCase):
             self.assertNotIn("86NUJ8M3B8", text)
             self.assertNotIn("bobfwtools", text.lower())
 
+    def test_developer_id_success_needs_a_developer_id_authority(self):
+        # Apple Development / Distribution identities also carry a team, so the
+        # TeamIdentifier check alone cannot back a "developer-id" result.
+        text = (MACOS / "sign-developer-id.sh").read_text(encoding="utf-8")
+        check = text.index("grep -q '^Authority=Developer ID Application'")
+        self.assertLess(check, text.index('echo "signing=developer-id"'))
+        self.assertIn("fail ", text[check : check + 200])
+
     def test_repository_release_config_passes(self):
         result = run([sys.executable, str(CHECK)])
         self.assertEqual(result.returncode, 0, result.stdout)
