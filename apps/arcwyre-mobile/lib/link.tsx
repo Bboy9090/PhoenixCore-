@@ -26,7 +26,8 @@ interface LinkState {
   forget: () => Promise<void>;
   request: <T>(method: 'GET' | 'POST', path: string, payload?: unknown) => Promise<T>;
   guides: SavedGuide[];
-  saveGuide: (guide: any) => Promise<void>;
+  /** Resolves true only if the guide was written to the device's storage. */
+  saveGuide: (guide: any) => Promise<boolean>;
   deleteGuide: (index: number) => Promise<void>;
 }
 
@@ -44,13 +45,16 @@ async function readGuides(): Promise<SavedGuide[]> {
   }
 }
 
-function writeGuides(guides: SavedGuide[]) {
+/** Returns false when the guides could not be stored (no storage, disk full):
+ *  they then exist only in memory and are gone when the app closes. */
+function writeGuides(guides: SavedGuide[]): boolean {
   try {
     const file = guidesFile();
     if (!file.exists) file.create();
     file.write(JSON.stringify(guides));
+    return true;
   } catch {
-    // Storage unavailable (web preview): guides stay in memory for this session.
+    return false;
   }
 }
 
@@ -106,8 +110,9 @@ export function LinkProvider({ children }: { children: ReactNode }) {
 
   const saveGuide = useCallback(async (guide: any) => {
     const next = [{ saved_at_unix: nowUnix(), guide }, ...guides.filter((g) => g.guide?.guide_sha256 !== guide?.guide_sha256)].slice(0, 20);
-    writeGuides(next);
+    const persisted = writeGuides(next);
     setGuides(next);
+    return persisted;
   }, [guides]);
 
   const deleteGuide = useCallback(async (index: number) => {
