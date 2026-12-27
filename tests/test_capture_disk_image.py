@@ -474,6 +474,12 @@ class SparseAndCompressionTests(unittest.TestCase):
         ):
             cap.expand_image(damaged, self.tmp / "d.img", receipt["image_sha256"])
         self.assertFalse((self.tmp / "d.img").exists())
+        self.assertFalse((self.tmp / "d.img.part").exists())
+        truncated = self.tmp / "truncated.img.gz"
+        truncated.write_bytes(compressed.read_bytes()[: len(raw) // 2])
+        with self.assertRaises((cap.CaptureError, OSError, EOFError)):
+            cap.expand_image(truncated, self.tmp / "t.img", receipt["image_sha256"])
+        self.assertFalse((self.tmp / "t.img.part").exists())
         with self.assertRaisesRegex(cap.CaptureError, "gz or .xz"):
             cap.expand_image(self.source, self.tmp / "x.img", receipt["image_sha256"])
 
