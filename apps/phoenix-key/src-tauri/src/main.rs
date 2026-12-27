@@ -163,6 +163,9 @@ const RESTORE_TARGET_BOOT_METADATA_SOURCE: &str =
 #[cfg(not(feature = "store-safe"))]
 const SACRIFICIAL_WRITER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/write_windows_sacrificial_drive.py");
+#[cfg(not(feature = "store-safe"))]
+const MANIFEST_SIGNATURE_SOURCE: &str =
+    include_str!("../../../../scripts/hardware/verify_manifest_signature.py");
 const OS_IMAGE_VERIFIER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/verify_os_image.py");
 const PARTITION_RESTORE_SOURCE: &str =
@@ -417,6 +420,7 @@ const TRUSTED_HELPERS: &[(&str, &str)] = &[
     ("inject_windows_drivers.py", DRIVER_INJECTION_SOURCE),
     ("restore_partition_image.py", PARTITION_RESTORE_SOURCE),
     ("verify_os_image.py", OS_IMAGE_VERIFIER_SOURCE),
+    ("verify_manifest_signature.py", MANIFEST_SIGNATURE_SOURCE),
     ("os_image_catalog.json", os_catalog::EMBEDDED_CATALOG_JSON),
     ("collect_diagnostics.py", diagnostics::COLLECTOR_SOURCE),
 ];
@@ -545,6 +549,8 @@ fn bridge_directory() -> Result<PathBuf, String> {
         .map_err(|error| format!("cannot stage the partition restorer: {error}"))?;
     fs::write(directory.join("verify_os_image.py"), OS_IMAGE_VERIFIER_SOURCE)
         .map_err(|error| format!("cannot stage embedded OS image verifier: {error}"))?;
+    fs::write(directory.join("verify_manifest_signature.py"), MANIFEST_SIGNATURE_SOURCE)
+        .map_err(|error| format!("cannot stage the manifest signature checker: {error}"))?;
     fs::write(
         directory.join("os_image_catalog.json"),
         os_catalog::EMBEDDED_CATALOG_JSON,
@@ -584,10 +590,17 @@ fn run_python_json(
                     )
                 });
             }
-            Ok(output) => failures.push(format!(
-                "{candidate}: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            )),
+            Ok(output) => {
+                // The helper ran and reported its own failure: pass that on
+                // rather than calling Python unavailable.
+                if let Some(error) = helper_error_envelope(&output.stdout) {
+                    return Err(error);
+                }
+                failures.push(format!(
+                    "{candidate}: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ))
+            }
             Err(error) => failures.push(format!("{candidate}: {error}")),
         }
     }
@@ -595,6 +608,22 @@ fn run_python_json(
         "ARCWYRE Drive Python helper unavailable: {}",
         failures.join(" | ")
     ))
+}
+
+/// The `{"ok": false, "error": ...}` line a helper printed before exiting
+/// with an error status, if any.
+fn helper_error_envelope(stdout: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stdout);
+    let line = text.lines().rev().find(|line| line.trim_start().starts_with('{'))?;
+    let value: Value = serde_json::from_str(line).ok()?;
+    if value.get("ok") != Some(&Value::Bool(false)) {
+        return None;
+    }
+    let error = value.get("error").and_then(Value::as_str)?;
+    Some(match value.get("detail").and_then(Value::as_str) {
+        Some(detail) if !detail.is_empty() => format!("{error}: {detail}"),
+        _ => error.to_string(),
+    })
 }
 
 #[cfg_attr(windows, allow(dead_code))]
@@ -3775,6 +3804,14 @@ mod tests {
         validate_drive_operation_id,
     };
     use serde_json::json;
+
+    #[test]
+    fn helper_error_envelopes_are_passed_on() {
+        assert_eq!(super::helper_error_envelope(b"noise\n{\"ok\": false, \"error\": \"bad index\"}\n").as_deref(), Some("bad index"));
+        assert_eq!(super::helper_error_envelope(b"{\"ok\": false, \"error\": \"x\", \"detail\": \"y\"}").as_deref(), Some("x: y"));
+        assert_eq!(super::helper_error_envelope(b"{\"ok\": true}"), None);
+        assert_eq!(super::helper_error_envelope(b"Traceback"), None);
+    }
 
     #[cfg(not(feature = "store-safe"))]
     #[test]

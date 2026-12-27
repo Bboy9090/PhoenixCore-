@@ -65,6 +65,10 @@ def two_partition_mbr(
     return bytes(mbr)
 
 
+def FRESH(disk):  # a fresh scan that still matches the authorized drive
+    return {"identity_sha256": ID, "write_candidate": True}
+
+
 class GuardTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -88,6 +92,7 @@ class GuardTests(unittest.TestCase):
             authorization=self.phrase,
             environ=UNLOCK,
             open_target_fn=lambda t: WindowWriter(self.disk, 4 * MIB, 5 * MIB),
+            fresh_disk_fn=FRESH,
         )
         args.update(kw)
         return rp.restore(**args)
@@ -145,6 +150,39 @@ class GuardTests(unittest.TestCase):
         packed.write_bytes(b"\x1f\x8b" + b"\x00" * 510)
         with self.assertRaisesRegex(rp.RestoreError, "expand"):
             self.go(image=packed)
+        self.assertEqual(self.disk.read_bytes(), self.disk_bytes)
+
+    def test_a_changed_or_blocked_drive_is_never_opened(self):
+        opened = []
+
+        def opener(t):
+            opened.append(t)
+            return WindowWriter(self.disk, 4 * MIB, 5 * MIB)
+
+        for fresh, needle in (
+            (
+                {"identity_sha256": "c" * 64, "write_candidate": True},
+                "no longer the drive",
+            ),
+            ({"identity_sha256": ID, "write_candidate": False}, "blocks writing"),
+            (
+                {"identity_sha256": ID, "write_candidate": True, "is_system": True},
+                "system",
+            ),
+        ):
+            with self.subTest(needle), self.assertRaisesRegex(rp.RestoreError, needle):
+                self.go(open_target_fn=opener, fresh_disk_fn=lambda d, f=fresh: f)
+        self.assertEqual(opened, [])
+        self.assertEqual(self.disk.read_bytes(), self.disk_bytes)
+
+    def test_bytes_appended_after_the_check_are_never_written(self):
+        def opener(t):
+            with self.image.open("ab") as handle:
+                handle.write(b"\xee" * 512)
+            return WindowWriter(self.disk, 4 * MIB, 5 * MIB)
+
+        with self.assertRaisesRegex(rp.RestoreError, "changed size"):
+            self.go(open_target_fn=opener)
         self.assertEqual(self.disk.read_bytes(), self.disk_bytes)
 
     def test_readback_mismatch_is_reported(self):
@@ -239,11 +277,15 @@ class LoopRestoreTests(unittest.TestCase):
         holder = os.open(part, os.O_RDONLY | os.O_EXCL)
         try:
             with self.assertRaisesRegex(rp.RestoreError, "exclusively"):
-                rp.restore(image, part, loop, ID, phrase, environ=UNLOCK)
+                rp.restore(
+                    image, part, loop, ID, phrase, environ=UNLOCK, fresh_disk_fn=FRESH
+                )
         finally:
             os.close(holder)
 
-        receipt = rp.restore(image, part, loop, ID, phrase, environ=UNLOCK)
+        receipt = rp.restore(
+            image, part, loop, ID, phrase, environ=UNLOCK, fresh_disk_fn=FRESH
+        )
         self.assertTrue(receipt["readback_verified"])
         subprocess.run(["losetup", "-d", loop])
         after = disk.read_bytes()
@@ -310,7 +352,9 @@ class WindowsVhdRestoreTests(unittest.TestCase):
             phrase = rp.authorization_phrase(
                 part, ID, hashlib.sha256(payload).hexdigest()
             )
-            receipt = rp.restore(image, part, disk, ID, phrase, environ=UNLOCK)
+            receipt = rp.restore(
+                image, part, disk, ID, phrase, environ=UNLOCK, fresh_disk_fn=FRESH
+            )
             self.assertTrue(receipt["readback_verified"])
             self.ps(f"Dismount-DiskImage -ImagePath '{quoted}' | Out-Null")
             mounted = False

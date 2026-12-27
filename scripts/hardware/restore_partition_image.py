@@ -148,6 +148,51 @@ def open_target(path: str, platform: str = sys.platform) -> TargetWriter:
     raise RestoreError("partition restore is implemented for Windows, Linux and macOS")
 
 
+def fresh_parent_disk(parent_disk: str) -> dict[str, Any]:
+    """Scan the parent drive again, the same way the whole-drive writers do."""
+    if sys.platform.startswith("linux") or sys.platform == "darwin":
+        import write_posix_sacrificial_drive as posix
+
+        scan = (
+            posix.linux_fresh_disk
+            if sys.platform.startswith("linux")
+            else posix.macos_fresh_disk
+        )
+        return scan(parent_disk)
+    if sys.platform == "win32":
+        import write_windows_sacrificial_drive as win
+
+        return win.normalize_disk_record(
+            win.query_windows_disk(win.parse_raw_target(parent_disk)), parent_disk
+        )
+    raise RestoreError("partition restore is implemented for Windows, Linux and macOS")
+
+
+def check_live_parent(
+    parent_disk: str,
+    identity_sha256: str,
+    fresh_disk_fn: Callable[[str], dict[str, Any]],
+) -> None:
+    """The drive must still be the one that was scanned and authorized, and a
+    write candidate, immediately before its partition is opened."""
+    try:
+        fresh = fresh_disk_fn(parent_disk)
+    except Exception as error:  # noqa: BLE001 - any scan failure blocks the write
+        raise RestoreError(f"cannot scan {parent_disk} again: {error}") from error
+    if fresh.get("identity_sha256") != identity_sha256:
+        raise RestoreError(
+            f"{parent_disk} is no longer the drive that was scanned and authorized"
+        )
+    if fresh.get("is_system") or fresh.get("is_boot") or fresh.get("is_internal"):
+        raise RestoreError(
+            f"a fresh scan identifies {parent_disk} as a system or internal disk"
+        )
+    if fresh.get("write_candidate") is not True:
+        raise RestoreError(
+            f"a fresh scan blocks writing to {parent_disk}: {fresh.get('write_block_reasons')}"
+        )
+
+
 def restore(
     image: Path,
     target: str,
@@ -157,6 +202,7 @@ def restore(
     *,
     environ: dict[str, str] | None = None,
     open_target_fn: Callable[[str], TargetWriter] = open_target,
+    fresh_disk_fn: Callable[[str], dict[str, Any]] = fresh_parent_disk,
 ) -> dict[str, Any]:
     env = os.environ if environ is None else environ
     if env.get(UNLOCK_ENV) != UNLOCK_VALUE:
@@ -195,6 +241,7 @@ def restore(
             "authorization phrase does not match this partition, drive and image"
         )
 
+    check_live_parent(parent_disk, identity_sha256, fresh_disk_fn)
     writer = open_target_fn(target)
     try:
         if image_size > writer.size:
@@ -202,11 +249,26 @@ def restore(
                 f"the image ({image_size} bytes) is larger than the partition ({writer.size} bytes)"
             )
         with image.open("rb") as src:
+            if os.fstat(src.fileno()).st_size != image_size:
+                raise RestoreError("the image changed size after it was checked")
+            # Never write past the authorized length, and prove the bytes
+            # written are the bytes that were authorized.
+            streamed = hashlib.sha256()
             offset = 0
-            for block in iter(lambda: src.read(BLOCK), b""):
+            while offset < image_size:
+                block = src.read(min(BLOCK, image_size - offset))
+                if not block:
+                    raise RestoreError(
+                        "the image got shorter while it was being written"
+                    )
+                streamed.update(block)
                 writer.write_at(offset, block)
                 offset += len(block)
         writer.sync()
+        if streamed.hexdigest() != image_sha:
+            raise RestoreError(
+                "the image changed after it was authorized; the partition contents are not trustworthy"
+            )
         readback = hashlib.sha256()
         for offset in range(0, image_size, BLOCK):
             readback.update(writer.read_at(offset, min(BLOCK, image_size - offset)))
