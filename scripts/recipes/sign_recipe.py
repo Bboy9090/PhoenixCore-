@@ -10,6 +10,7 @@ without its "signature" field (keys sorted at every level, no whitespace). The
 desktop app verifies it only against keys the person explicitly trusted.
 Pure Python, no third-party packages; slow but fine for small documents.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -101,7 +102,10 @@ def key_id(pk: bytes) -> str:
 def sign_recipe(recipe: dict, seed: bytes) -> dict:
     body = {k: v for k, v in recipe.items() if k != "signature"}
     signature = sign(seed, CONTEXT + canonical(body).encode("utf-8"))
-    return {**body, "signature": {"key_id": key_id(public_key(seed)), "ed25519": signature.hex()}}
+    return {
+        **body,
+        "signature": {"key_id": key_id(public_key(seed)), "ed25519": signature.hex()},
+    }
 
 
 def _read_seed(path: Path) -> bytes:
@@ -112,7 +116,9 @@ def _read_seed(path: Path) -> bytes:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     k = sub.add_parser("keygen")
     k.add_argument("--out", type=Path, required=True)
@@ -129,14 +135,29 @@ def main(argv: list[str] | None = None) -> int:
         fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as handle:
             handle.write(os.urandom(32).hex() + "\n")
-        print(json.dumps({"key_file": str(args.out), "public_key": public_key(_read_seed(args.out)).hex()}))
+        print(
+            json.dumps(
+                {
+                    "key_file": str(args.out),
+                    "public_key": public_key(_read_seed(args.out)).hex(),
+                }
+            )
+        )
     elif args.command == "pubkey":
         pub = public_key(_read_seed(args.key))
         print(json.dumps({"public_key": pub.hex(), "key_id": key_id(pub)}))
     else:
-        signed = sign_recipe(json.loads(args.recipe.read_text(encoding="utf-8")), _read_seed(args.key))
-        args.out.write_text(json.dumps(signed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        print(json.dumps({"signed": str(args.out), "key_id": signed["signature"]["key_id"]}))
+        signed = sign_recipe(
+            json.loads(args.recipe.read_text(encoding="utf-8")), _read_seed(args.key)
+        )
+        args.out.write_text(
+            json.dumps(signed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        print(
+            json.dumps(
+                {"signed": str(args.out), "key_id": signed["signature"]["key_id"]}
+            )
+        )
     return 0
 
 
