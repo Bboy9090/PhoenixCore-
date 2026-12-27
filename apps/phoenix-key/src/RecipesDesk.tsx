@@ -59,6 +59,14 @@ function outputField(result: unknown, field: string): unknown {
   return data[field] ?? (data.receipt as Record<string, unknown> | undefined)?.[field];
 }
 
+// What it takes to start an image a step built: persistence boot options and
+// Secure Boot requirements. Kept with the image so they reach the user.
+function bootRequirements(result: unknown): string[] {
+  return ["boot_note", "secure_boot"]
+    .map((key) => outputField(result, key))
+    .filter((v): v is string => typeof v === "string" && v.length > 0);
+}
+
 export default function RecipesDesk({ manifest, onProposeImage }: { manifest: CommandManifest; onProposeImage: (path: string, note: string) => void }) {
   const [catalog, setCatalog] = useState<RecipeReport[]>([]);
   const [selected, setSelected] = useState<RecipeReport | null>(null);
@@ -148,10 +156,10 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
         // Boot instructions from the step that built this image travel with it,
         // so a persistent image is never booted without its boot option.
         const source = done.find((d) => outputField(d.result, "image_path") === path);
-        const bootNote = source ? outputField(source.result, "boot_note") : undefined;
-        const bootText = typeof bootNote === "string" && bootNote ? ` ${bootNote}` : "";
+        const requirements = source ? bootRequirements(source.result) : [];
+        const bootText = requirements.length ? ` To start it: ${requirements.join("; ")}.` : "";
         onProposeImage(path, `Recipe "${selected?.title}" prepared ${path}.${bootText} Scan media targets, pick the drive and authorize the write yourself.`);
-        return { proposed_image: path, boot_note: typeof bootNote === "string" ? bootNote : null };
+        return { proposed_image: path, boot_requirements: requirements };
       }
       default: throw new Error(`unknown action ${step.action}`);
     }
@@ -178,9 +186,8 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
         const diskNotes = (Array.isArray(disks) ? disks : [])
           .filter((d) => d.verdict === "failing" || d.verdict === "attention")
           .map((d) => `${d.model ?? d.device}: ${d.verdict}${d.verdict_reasons?.length ? ` (${d.verdict_reasons.join(", ")})` : ""}`);
-        const bootNote = outputField(result, "boot_note");
         const notes = [
-          ...(typeof bootNote === "string" && bootNote ? [`boot instructions: ${bootNote}`] : []),
+          ...bootRequirements(result).map((r) => `to start this image: ${r}`),
           ...(wipes_userdata ? ["this firmware set erases the phone's data"] : []),
           ...(drive_scan_error ? [`drive list could not be read (${drive_scan_error}); drive health was not checked`] : []),
           ...diskNotes,
