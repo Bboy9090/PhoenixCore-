@@ -453,12 +453,19 @@ def collect(
             health["nvme_percentage_used"] = reliability["wear_percent"]
         if (reliability.get("read_errors_uncorrected") or 0) > 0:
             health["uncorrectable_sectors"] = reliability["read_errors_uncorrected"]
+        smart_error = None
         if smartctl and platform_name != "windows":
             code, out = run([smartctl, "--json", "-a", disk["device"]])
             try:
                 data = json.loads(out) if out.strip() else {}
             except ValueError:
                 data = {}
+            if not isinstance(data, dict) or not data:
+                # smartctl's exit bits also flag health findings, so only an
+                # unreadable result counts as a failed check. Keep its text.
+                data = {}
+                detail = " ".join(out.split())[:200] or "no output"
+                smart_error = f"smartctl exit {code}: {detail}"
             if data:
                 summary = smart_summary(data)
                 health.update(
@@ -469,9 +476,14 @@ def collect(
         level, reasons = verdict(
             health if any(k for k in health if k != "messages") else None
         )
+        if smart_error:
+            # The OS health status above still counts; the failed detailed
+            # check is reported beside it, first, so it is never hidden.
+            reasons = [f"detailed SMART check failed ({smart_error})"] + reasons
         disk["health"] = health or None
         disk["verdict"] = level
         disk["verdict_reasons"] = reasons
+        disk["smart_error"] = smart_error
         disk["serial"] = tag(disk.get("serial"), include_serials)
 
     report = {

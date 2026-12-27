@@ -206,6 +206,19 @@ class LinuxTests(unittest.TestCase):
         report = diag.collect("linux", run, self.root, smartctl="")
         self.assertIsNone(report["drive_scan_error"])
 
+    def test_a_failed_smart_check_is_reported_per_drive(self):
+        run = fake_runner(
+            {
+                "lsblk": (0, LSBLK),
+                "smartctl": (127, "Command timed out after 60 seconds"),
+            }
+        )
+        report = diag.collect("linux", run, self.root, smartctl="/usr/sbin/smartctl")
+        self.assertTrue(report["disks"])
+        for disk in report["disks"]:
+            self.assertIn("timed out", disk["smart_error"])
+            self.assertIn("detailed SMART check failed", disk["verdict_reasons"][0])
+
 
 class MacTests(unittest.TestCase):
     def test_macos_report(self):
