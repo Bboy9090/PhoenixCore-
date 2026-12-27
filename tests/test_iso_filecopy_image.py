@@ -101,6 +101,49 @@ class FileCopyTests(unittest.TestCase):
         fc.extract(iso, dest)
         self.assertTrue((dest / long_name).is_file())
 
+    def test_relocated_deep_directories_are_copied_to_their_real_place(self):
+        deep = self.tree
+        for level in range(1, 12):
+            deep = deep / f"level{level}"
+        deep.mkdir(parents=True)
+        (deep / "payload.txt").write_text("deep")
+        iso = self.tmp / "deep.iso"
+        # Without deep paths allowed, Rock Ridge moves directories below
+        # level 8 to rr_moved and leaves CL/RE records to rebuild the tree.
+        proc = subprocess.run(
+            [
+                "xorriso",
+                "-outdev",
+                str(iso),
+                "-compliance",
+                "deep_paths_off",
+                "-rr_reloc_dir",
+                "rr_moved",
+                "-map",
+                str(self.tree),
+                "/",
+                "-commit",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+        dest = self.tmp / "staged"
+        result = fc.extract(iso, dest)
+        logical = "/".join(f"level{n}" for n in range(1, 12)) + "/payload.txt"
+        self.assertEqual((dest / logical).read_text(), "deep")
+        self.assertIn(logical, result["files"])
+        self.assertFalse(any(f.startswith("rr_moved/") for f in result["files"]))
+
+    def test_names_split_across_rock_ridge_fragments_keep_every_character(self):
+        name = "a" * 55 + "\u00e9" * 97 + ".txt"
+        (self.tree / name).write_text("accents")
+        iso = self.tmp / "accents.iso"
+        make_iso(self.tree, iso)
+        dest = self.tmp / "staged"
+        fc.extract(iso, dest)
+        self.assertTrue((dest / name).is_file())
+
     def test_names_that_leave_the_staging_folder_are_refused(self):
         from unittest import mock
 
