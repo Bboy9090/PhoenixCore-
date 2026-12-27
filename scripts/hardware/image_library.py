@@ -437,7 +437,12 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
         dest_dir.mkdir(parents=True, exist_ok=True)
         dest = lib.contained(dest_dir / name)
         if dest.exists() and _hash_file(dest) != sha:
-            dest = lib.contained(dest_dir / f"{sha[:12]}-{name}")
+            # Another version with the same publisher file name is cached. Keep
+            # the original name (publisher checksum lists match on it) and put
+            # this version in a folder named after its own hash.
+            version_dir = lib.contained(dest_dir / sha[:12])
+            version_dir.mkdir(exist_ok=True)
+            dest = lib.contained(version_dir / name)
         os.replace(part, dest)
         meta_path.unlink(missing_ok=True)
         if manifest_text is not None:
@@ -480,7 +485,9 @@ def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
             manifest_text = Path(args.manifest).read_text(
                 encoding="utf-8", errors="replace"
             )
-        elif item.get("manifest_path"):
+        elif item.get("manifest_path") and not args.sha256:
+            # An explicitly supplied SHA-256 replaces the cached checksum list
+            # (verify_publisher accepts exactly one of the two).
             manifest_text = lib.contained(lib.root / item["manifest_path"]).read_text(
                 encoding="utf-8", errors="replace"
             )
