@@ -92,26 +92,41 @@ public static class ArcwyreCatalog {
   static extern IntPtr CryptCATOpen(string path, uint openFlags, IntPtr prov, uint publicVersion, uint encodingType);
   [DllImport("wintrust.dll")] static extern bool CryptCATClose(IntPtr cat);
   [DllImport("wintrust.dll")] static extern IntPtr CryptCATEnumerateMember(IntPtr cat, IntPtr previous);
+  [DllImport("wintrust.dll")] static extern IntPtr CryptCATEnumerateAttr(IntPtr cat, IntPtr member, IntPtr previous);
   [DllImport("wintrust.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   static extern bool CryptCATAdminAcquireContext2(out IntPtr admin, IntPtr subsystem, string hashAlgorithm, IntPtr policy, uint flags);
   [DllImport("wintrust.dll")] static extern bool CryptCATAdminReleaseContext(IntPtr admin, uint flags);
   [DllImport("wintrust.dll", SetLastError = true)]
   static extern bool CryptCATAdminCalcHashFromFileHandle2(IntPtr admin, SafeFileHandle file, ref uint size, byte[] hash, uint flags);
 
-  public static List<string> Tags(string catalog) {
+  // Each member as "TAG|file name"; the name comes from the member's File
+  // (driver catalogs) or FilePath (PowerShell catalogs) attribute, if any.
+  public static List<string> Members(string catalog) {
     // CRYPTCAT_OPEN_EXISTING, PKCS_7_ASN_ENCODING | X509_ASN_ENCODING
     IntPtr cat = CryptCATOpen(catalog, 2, IntPtr.Zero, 0, 0x10001);
     if (cat == IntPtr.Zero || cat == new IntPtr(-1)) throw new IOException("cannot open catalog (error " + Marshal.GetLastWin32Error() + ")");
-    var tags = new List<string>();
+    var members = new List<string>();
     try {
       IntPtr member = IntPtr.Zero;
       while ((member = CryptCATEnumerateMember(cat, member)) != IntPtr.Zero) {
         // CRYPTCATMEMBER: DWORD cbStruct, then LPWSTR pwszReferenceTag.
         IntPtr tag = Marshal.ReadIntPtr(member, IntPtr.Size);
-        if (tag != IntPtr.Zero) tags.Add(Marshal.PtrToStringUni(tag).ToUpperInvariant());
+        if (tag == IntPtr.Zero) continue;
+        string name = "";
+        IntPtr attr = IntPtr.Zero;
+        while ((attr = CryptCATEnumerateAttr(cat, member, attr)) != IntPtr.Zero) {
+          // CRYPTCATATTRIBUTE: DWORD cbStruct, LPWSTR pwszReferenceTag,
+          // DWORD dwAttrTypeAndAction, DWORD cbValue, BYTE* pbValue.
+          string attrName = Marshal.PtrToStringUni(Marshal.ReadIntPtr(attr, IntPtr.Size)) ?? "";
+          if (!attrName.Equals("File", StringComparison.OrdinalIgnoreCase) && !attrName.Equals("FilePath", StringComparison.OrdinalIgnoreCase)) continue;
+          int size = Marshal.ReadInt32(attr, 2 * IntPtr.Size + 4);
+          IntPtr value = Marshal.ReadIntPtr(attr, 2 * IntPtr.Size + 8);
+          if (value != IntPtr.Zero && size > 0) name = Marshal.PtrToStringUni(value, size / 2).TrimEnd('\0');
+        }
+        members.Add(Marshal.PtrToStringUni(tag).ToUpperInvariant() + "|" + name);
       }
     } finally { CryptCATClose(cat); }
-    return tags;
+    return members;
   }
 
   public static string Tag(string path, string algorithm) {
@@ -137,7 +152,7 @@ Get-ChildItem -LiteralPath $package -Recurse -File | Where-Object { $_.Extension
   $rel = $_.FullName.Substring($package.Length).Replace('\', '/').ToLowerInvariant()
   $files[$rel] = @([ArcwyreCatalog]::Tag($_.FullName, 'SHA1'), [ArcwyreCatalog]::Tag($_.FullName, 'SHA256'))
 }
-[pscustomobject]@{ Tags = @([ArcwyreCatalog]::Tags($env:ARCWYRE_CATALOG)); Files = $files } | ConvertTo-Json -Compress -Depth 4
+[pscustomobject]@{ Members = @([ArcwyreCatalog]::Members($env:ARCWYRE_CATALOG)); Files = $files } | ConvertTo-Json -Compress -Depth 4
 """
 
 
@@ -172,12 +187,16 @@ def catalog_member_hashes(cat: Path, package: Path) -> dict[str, Any]:
         data = json.loads(proc.stdout) if proc.returncode == 0 else None
     except ValueError:
         data = None
-    if not isinstance(data, dict) or not isinstance(data.get("Tags"), list):
+    if not isinstance(data, dict) or not isinstance(data.get("Members"), list):
         return {"checked": False, "error": (proc.stderr or proc.stdout)[-300:].strip()}
     files = data.get("Files") or {}
+    members = []
+    for raw in data["Members"]:
+        tag, _, name = str(raw).partition("|")
+        members.append({"tag": tag.upper(), "name": name.replace("\\", "/").lower()})
     return {
         "checked": True,
-        "tags": sorted({str(t).upper() for t in data["Tags"]}),
+        "members": members,
         "files": {
             str(name)
             .replace("\\", "/")
@@ -196,16 +215,37 @@ def catalog_problems(members: dict[str, Any], inf_name: str, cat_rel: str) -> li
     if not members.get("checked"):
         detail = f": {members['error']}" if members.get("error") else ""
         return [f"{cat_rel}: package files not checked against the catalog{detail}"]
-    listed = set(members["tags"])
-    present = {tag for tags in members["files"].values() for tag in tags}
+    files = members["files"]
+    listed = members["members"]
     problems = []
     if not listed:
         problems.append(f"{cat_rel}: lists no files")
-    if not listed.intersection(members["files"].get(inf_name.lower(), [])):
+    tags = {m["tag"] for m in listed}
+    if not tags.intersection(files.get(inf_name.lower(), [])):
         problems.append(
             f"{cat_rel}: {inf_name} is missing from or differs from the signed catalog"
         )
-    unmatched = len(listed - present)
+    present = {tag for file_tags in files.values() for tag in file_tags}
+    unmatched, misnamed = 0, []
+    for member in listed:
+        name = member["name"]
+        if name:
+            # The catalog names this file: a file of that name must carry the
+            # signed contents, so a renamed or swapped payload is caught.
+            holders = [
+                rel
+                for rel, file_tags in files.items()
+                if (rel == name or rel.rsplit("/", 1)[-1] == name.rsplit("/", 1)[-1])
+                and member["tag"] in file_tags
+            ]
+            if not holders:
+                misnamed.append(name)
+        elif member["tag"] not in present:
+            unmatched += 1
+    for name in sorted(set(misnamed)):
+        problems.append(
+            f"{cat_rel}: {name} is missing or differs from the signed catalog"
+        )
     if unmatched:
         problems.append(
             f"{cat_rel}: {unmatched} file(s) it lists are missing or differ from the signed catalog"
