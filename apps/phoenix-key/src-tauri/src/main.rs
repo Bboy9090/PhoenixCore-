@@ -376,6 +376,44 @@ fn bridge_directory() -> Result<PathBuf, String> {
     Err("external helper execution is disabled in the store-safe distribution".to_string())
 }
 
+/// Every helper `bridge_directory` stages, with its embedded source. The
+/// elevated runner checks staged files against these (not against the
+/// user-writable copies on disk) before anything runs as administrator. A test
+/// keeps this list in step with `bridge_directory`.
+#[cfg(not(feature = "store-safe"))]
+const TRUSTED_HELPERS: &[(&str, &str)] = &[
+    ("usb_creator.py", USB_CREATOR_SOURCE),
+    ("device_scanner.py", DEVICE_SCANNER_SOURCE),
+    ("windows_system_tools.py", WINDOWS_SYSTEM_TOOLS_SOURCE),
+    ("capture_windows_drive_evidence.py", DRIVE_EVIDENCE_SOURCE),
+    ("capture_linux_drive_evidence.py", LINUX_DRIVE_EVIDENCE_SOURCE),
+    ("capture_macos_drive_evidence.py", MACOS_DRIVE_EVIDENCE_SOURCE),
+    ("find_windows_drive_by_stable_identity.py", STABLE_TARGET_LOCATOR_SOURCE),
+    ("resolve_windows_source_disk.py", SOURCE_DISK_RESOLVER_SOURCE),
+    ("inspect_recovery_package_trust.py", PACKAGE_TRUST_INSPECTOR_SOURCE),
+    ("stage_cloud_recovery_payload.py", CLOUD_STAGE_SOURCE),
+    ("acquire_google_drive_recovery.py", GOOGLE_DRIVE_ACQUISITION_SOURCE),
+    ("google_drive_picker_recovery.py", GOOGLE_DRIVE_PICKER_SOURCE),
+    ("plan_fat32_windows_media.py", FAT32_WINDOWS_MEDIA_PLANNER_SOURCE),
+    ("stage_windows_install_media.py", WINDOWS_INSTALL_STAGING_SOURCE),
+    ("prepare_windows_install_media.py", WINDOWS_INSTALL_PREPARATION_SOURCE),
+    ("plan_windows_install_target.py", WINDOWS_INSTALL_TARGET_PLANNER_SOURCE),
+    ("prepare_windows_workspace.py", WINDOWS_OFFLINE_WORKSPACE_SOURCE),
+    ("plan_windows_workspace_boot.py", WINDOWS_WORKSPACE_BOOT_PLANNER_SOURCE),
+    ("inspect_windows_image_metadata.py", WINDOWS_IMAGE_METADATA_SOURCE),
+    ("inspect_bootcamp_driver_package.py", BOOTCAMP_DRIVER_INSPECTOR_SOURCE),
+    ("capture_windows_boot_state.py", WINDOWS_BOOT_STATE_SOURCE),
+    ("persist_windows_rollback_bundle.py", WINDOWS_ROLLBACK_BUNDLE_SOURCE),
+    ("capture_windows_restore_rollback.py", RESTORE_ROLLBACK_CAPTURE_SOURCE),
+    ("capture_windows_restore_target_boot_metadata.py", RESTORE_TARGET_BOOT_METADATA_SOURCE),
+    ("write_windows_sacrificial_drive.py", SACRIFICIAL_WRITER_SOURCE),
+    ("write_posix_sacrificial_drive.py", POSIX_WRITER_SOURCE),
+    ("capture_disk_image.py", DISK_CAPTURE_SOURCE),
+    ("build_macos_installer_image.py", MACOS_INSTALLER_SOURCE),
+    ("verify_os_image.py", OS_IMAGE_VERIFIER_SOURCE),
+    ("os_image_catalog.json", os_catalog::EMBEDDED_CATALOG_JSON),
+];
+
 #[cfg(not(feature = "store-safe"))]
 fn bridge_directory() -> Result<PathBuf, String> {
     let directory = std::env::temp_dir().join(format!("phoenix-key-{}", std::process::id()));
@@ -553,20 +591,20 @@ fn shell_single_quote(value: &str) -> String {
 
 /// Run a helper as root on Linux (pkexec) or macOS (the system administrator
 /// prompt). The user approves every elevation; nothing is cached by this app.
+///
+/// The staged helper folder is writable by the app's own user, so its files
+/// are not trusted across the privilege boundary. As root, a fixed bootstrap
+/// (passed on the command line, never read from disk) copies the helpers into
+/// a fresh root-only folder, checks each copy against the SHA-256 of the
+/// source embedded in this app, refuses to run if any differs, and then runs
+/// only the verified copy with an isolated interpreter (`python3 -I`).
 #[cfg(not(windows))]
 fn run_python_json_elevated(
     script: &Path,
     args: &[&str],
     environment: &[(&str, &str)],
 ) -> Result<Value, String> {
-    let mut words: Vec<String> = vec!["/usr/bin/env".to_string()];
-    for (key, value) in environment {
-        words.push(format!("{key}={value}"));
-    }
-    words.push("python3".to_string());
-    words.push(script.to_string_lossy().to_string());
-    words.extend(args.iter().map(|arg| arg.to_string()));
-
+    let words = elevated_command_words(script, args, environment)?;
     let output = if cfg!(target_os = "macos") {
         let shell = words
             .iter()
@@ -602,6 +640,96 @@ fn run_python_json_elevated(
     serde_json::from_str::<Value>(line.trim())
         .map_err(|error| format!("writer returned invalid JSON: {error}; stdout={stdout}"))
 }
+
+/// The root command line: env, `python3 -I -c BOOTSTRAP`, the staging folder,
+/// the pinned `name=sha256` list, the helper name and its arguments.
+#[cfg(not(windows))]
+fn elevated_command_words(script: &Path, args: &[&str], environment: &[(&str, &str)]) -> Result<Vec<String>, String> {
+    let directory = script
+        .parent()
+        .ok_or_else(|| "helper has no staging folder".to_string())?
+        .to_string_lossy()
+        .to_string();
+    let script_name = script
+        .file_name()
+        .ok_or_else(|| "helper has no file name".to_string())?
+        .to_string_lossy()
+        .to_string();
+    let pins = trusted_helper_pins()?;
+    if !pins.iter().any(|pin| pin.starts_with(&format!("{script_name}="))) {
+        return Err(format!("{script_name} is not an embedded helper; refusing to run it as administrator"));
+    }
+    Ok(bootstrap_words(&directory, pins, &script_name, args, environment))
+}
+
+#[cfg(not(windows))]
+fn bootstrap_words(directory: &str, pins: Vec<String>, script_name: &str, args: &[&str], environment: &[(&str, &str)]) -> Vec<String> {
+    let mut words: Vec<String> = vec!["/usr/bin/env".to_string()];
+    for (key, value) in environment {
+        words.push(format!("{key}={value}"));
+    }
+    words.extend(["python3".to_string(), "-I".to_string(), "-c".to_string(), ELEVATED_BOOTSTRAP.to_string()]);
+    words.push(directory.to_string());
+    words.push(pins.len().to_string());
+    words.extend(pins);
+    words.push(script_name.to_string());
+    words.extend(args.iter().map(|arg| arg.to_string()));
+    words
+}
+
+/// `name=sha256` for every embedded helper, computed from the sources compiled
+/// into this binary (never from the staged files).
+#[cfg(all(not(windows), not(feature = "store-safe")))]
+fn trusted_helper_pins() -> Result<Vec<String>, String> {
+    use sha2::{Digest, Sha256};
+    Ok(TRUSTED_HELPERS
+        .iter()
+        .map(|(name, source)| {
+            let digest = Sha256::digest(source.as_bytes());
+            let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+            format!("{name}={hex}")
+        })
+        .collect())
+}
+
+#[cfg(all(not(windows), feature = "store-safe"))]
+fn trusted_helper_pins() -> Result<Vec<String>, String> {
+    Err("external helper execution is disabled in the store-safe distribution".to_string())
+}
+
+/// Runs as root: copy the pinned helpers from the staging folder into a new
+/// root-only folder, verify each copy's SHA-256, then run the requested one.
+#[cfg(not(windows))]
+const ELEVATED_BOOTSTRAP: &str = r#"import hashlib, json, os, runpy, shutil, sys, tempfile
+src = sys.argv[1]; n = int(sys.argv[2]); pins = sys.argv[3:3 + n]; script = sys.argv[3 + n]; rest = sys.argv[4 + n:]
+dst = tempfile.mkdtemp(prefix="arcwyre-elevated-")
+try:
+    names = []
+    for pin in pins:
+        name, digest = pin.split("=", 1)
+        if not name or "/" in name or name.startswith("."):
+            print(json.dumps({"ok": False, "error": "invalid helper name"}))
+            raise SystemExit(3)
+        path = os.path.join(src, name)
+        if not os.path.isfile(path):
+            continue
+        with open(path, "rb") as handle:
+            data = handle.read()
+        if hashlib.sha256(data).hexdigest() != digest:
+            print(json.dumps({"ok": False, "error": "helper " + name + " changed after staging; refusing to run it as administrator"}))
+            raise SystemExit(3)
+        with open(os.path.join(dst, name), "xb") as handle:
+            handle.write(data)
+        names.append(name)
+    if script not in names:
+        print(json.dumps({"ok": False, "error": "helper " + script + " is missing"}))
+        raise SystemExit(3)
+    sys.argv = [os.path.join(dst, script)] + rest
+    sys.path.insert(0, dst)
+    runpy.run_path(sys.argv[0], run_name="__main__")
+finally:
+    shutil.rmtree(dst, ignore_errors=True)
+"#;
 
 fn run_phoenixcore(args: &[&str]) -> Result<Value, String> {
     let directory = bridge_directory()?;
@@ -3403,6 +3531,77 @@ mod tests {
         validate_drive_operation_id,
     };
     use serde_json::json;
+
+    #[cfg(not(feature = "store-safe"))]
+    #[test]
+    fn trusted_helpers_match_exactly_what_bridge_directory_stages() {
+        let directory = super::bridge_directory().expect("stage helpers");
+        let mut staged: Vec<String> = std::fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        staged.sort();
+        let mut trusted: Vec<String> = super::TRUSTED_HELPERS.iter().map(|(name, _)| name.to_string()).collect();
+        trusted.sort();
+        assert_eq!(staged, trusted, "TRUSTED_HELPERS must list every file bridge_directory stages");
+        for (name, source) in super::TRUSTED_HELPERS {
+            assert_eq!(std::fs::read_to_string(directory.join(name)).unwrap(), *source, "{name} staged content differs");
+        }
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[cfg(all(not(windows), not(feature = "store-safe")))]
+    #[test]
+    fn elevated_runner_refuses_helpers_that_are_not_embedded() {
+        let error = super::elevated_command_words(std::path::Path::new("/tmp/x/not_embedded.py"), &[], &[]).unwrap_err();
+        assert!(error.contains("not an embedded helper"), "{error}");
+        let words = super::elevated_command_words(std::path::Path::new("/tmp/x/write_posix_sacrificial_drive.py"), &["--flag"], &[("K", "V")]).unwrap();
+        assert_eq!(&words[..5], &["/usr/bin/env", "K=V", "python3", "-I", "-c"]);
+        assert_eq!(words.last().unwrap(), "--flag");
+    }
+
+    /// Runs the real bootstrap without root against a temporary folder: a
+    /// verified helper runs, a modified one is refused before any of its code
+    /// executes, and an unpinned helper is refused.
+    #[cfg(not(windows))]
+    #[test]
+    fn elevated_bootstrap_runs_only_verified_copies() {
+        use sha2::{Digest, Sha256};
+        let python = ["python3", "python"].into_iter().find(|p| std::process::Command::new(p).arg("--version").output().map(|o| o.status.success()).unwrap_or(false));
+        let Some(python) = python else { return };
+        let dir = std::env::temp_dir().join(format!("arcwyre-bootstrap-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("ran-tampered");
+        let good = "import json, sys\nimport helper_lib\nprint(json.dumps({'ok': True, 'args': sys.argv[1:], 'lib': helper_lib.VALUE}))\n";
+        let lib = "VALUE = 7\n";
+        std::fs::write(dir.join("good.py"), good).unwrap();
+        std::fs::write(dir.join("helper_lib.py"), lib).unwrap();
+        let pin = |name: &str, source: &str| format!("{name}={}", Sha256::digest(source.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let pins = vec![pin("good.py", good), pin("helper_lib.py", lib)];
+        let run = |pins: Vec<String>, script: &str| {
+            let words = super::bootstrap_words(dir.to_str().unwrap(), pins, script, &["--x", "1"], &[]);
+            // words[0] and [1] are /usr/bin/env and python3 (no environment here);
+            // run the same arguments with the interpreter found above.
+            assert_eq!(&words[..2], &["/usr/bin/env", "python3"]);
+            let output = std::process::Command::new(python).args(&words[2..]).output().unwrap();
+            (output.status.success(), String::from_utf8_lossy(&output.stdout).to_string())
+        };
+        let (ok, out) = run(pins.clone(), "good.py");
+        assert!(ok, "{out}");
+        assert!(out.contains("\"lib\": 7") && out.contains("\"--x\", \"1\""), "{out}");
+
+        std::fs::write(dir.join("helper_lib.py"), format!("open({:?}, 'w').write('x')\nVALUE = 7\n", marker.to_str().unwrap())).unwrap();
+        let (ok, out) = run(pins.clone(), "good.py");
+        assert!(!ok && out.contains("changed after staging"), "{out}");
+        assert!(!marker.exists(), "tampered helper code must never run");
+
+        std::fs::write(dir.join("helper_lib.py"), lib).unwrap();
+        std::fs::write(dir.join("other.py"), "print('should not run')\n").unwrap();
+        let (ok, out) = run(pins, "other.py");
+        assert!(!ok && out.contains("is missing"), "{out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[cfg(feature = "store-safe")]
     #[test]
