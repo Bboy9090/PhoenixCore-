@@ -2798,6 +2798,32 @@ async fn library_build_persistent_image(item_id: String, size_mb: u64) -> Result
     blocking(move || image_library::build_persistent_image(&item_id, size_mb)).await
 }
 
+/// The newest interrupted capture (`.img.part` plus `.capture.json`) of this
+/// drive name and identity in the captures folder, if any.
+#[cfg(all(not(feature = "store-safe"), not(windows)))]
+fn pending_capture_output(out_dir: &Path, name: &str, identity: &str) -> Option<PathBuf> {
+    let prefix = format!("capture-{name}-");
+    let suffix = format!("-{}.img.part", identity.get(..12)?);
+    fs::read_dir(out_dir)
+        .ok()?
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let file = entry.file_name().to_string_lossy().to_string();
+            if !(file.starts_with(&prefix) && file.ends_with(&suffix)) {
+                return None;
+            }
+            let image = out_dir.join(file.trim_end_matches(".part"));
+            let sidecar = out_dir.join(format!("{}.capture.json", image.file_name()?.to_string_lossy()));
+            if image.exists() || !sidecar.is_file() {
+                return None;
+            }
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some((modified, image))
+        })
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, image)| image)
+}
+
 /// Read-only capture of a whole drive to an image in the library's captures
 /// folder (Linux/macOS, administrator rights). Writing an image back to a
 /// drive only ever happens through prepare/execute_media_write.
@@ -2831,7 +2857,10 @@ fn capture_drive_image_blocking(target_drive: &str, verify_source: bool) -> Resu
         fs::create_dir_all(&out_dir).map_err(|e| format!("cannot create the captures folder: {e}"))?;
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let name = Path::new(&target).file_name().and_then(|n| n.to_str()).unwrap_or("drive").to_string();
-        let output = out_dir.join(format!("capture-{name}-{secs}.img"));
+        // Reuse an interrupted capture of this same drive identity so the helper
+        // resumes it (it re-checks every recorded chunk) instead of starting over.
+        let output = pending_capture_output(&out_dir, &name, &identity)
+            .unwrap_or_else(|| out_dir.join(format!("capture-{name}-{secs}-{}.img", &identity[..12])));
         let id_of = |flag: &str| -> String {
             Command::new("id").arg(flag).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
         };
@@ -3176,6 +3205,29 @@ mod tests {
         validate_drive_operation_id,
     };
     use serde_json::json;
+
+    #[cfg(all(not(feature = "store-safe"), not(windows)))]
+    #[test]
+    fn interrupted_capture_of_the_same_drive_is_reused() {
+        let dir = std::env::temp_dir().join(format!("arcwyre-pending-capture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let identity = "ab".repeat(32);
+        assert!(super::pending_capture_output(&dir, "sdb", &identity).is_none());
+        let image = dir.join(format!("capture-sdb-100-{}.img", &identity[..12]));
+        std::fs::write(dir.join(format!("capture-sdb-100-{}.img.part", &identity[..12])), b"x").unwrap();
+        // Without its sidecar a partial file is not resumable.
+        assert!(super::pending_capture_output(&dir, "sdb", &identity).is_none());
+        std::fs::write(dir.join(format!("capture-sdb-100-{}.img.capture.json", &identity[..12])), b"{}").unwrap();
+        assert_eq!(super::pending_capture_output(&dir, "sdb", &identity), Some(image.clone()));
+        // Another drive identity or name never picks it up.
+        assert!(super::pending_capture_output(&dir, "sdb", &"cd".repeat(32)).is_none());
+        assert!(super::pending_capture_output(&dir, "sdc", &identity).is_none());
+        // A finished image with that name means the capture is done, not pending.
+        std::fs::write(&image, b"done").unwrap();
+        assert!(super::pending_capture_output(&dir, "sdb", &identity).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[cfg(not(feature = "store-safe"))]
     #[test]
