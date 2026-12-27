@@ -25,6 +25,7 @@ const MEDIA_PLAN_SOURCE: &str = include_str!("../../../../scripts/hardware/plan_
 
 struct DownloadJob {
     child: Child,
+    lock_token: String,
     staging: PathBuf,
     progress: PathBuf,
     catalog_entry_id: String,
@@ -195,13 +196,17 @@ pub fn start_download(
     opt(&mut args, "--signature-url", &signature_url);
     opt(&mut args, "--sha256", &sha256);
     opt(&mut args, "--board", &board);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let lock_token = format!("download-{}-{nanos}", std::process::id());
     let child = command_for(&staging, &args)?
+        .env("ARCWYRE_LIBRARY_LOCK_TOKEN", &lock_token)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot start the download: {e}"))?;
     *slot = Some(DownloadJob {
         child,
+        lock_token,
         staging,
         progress,
         catalog_entry_id: catalog_entry_id.trim().to_string(),
@@ -240,10 +245,24 @@ pub fn cancel_download() -> Result<Value, String> {
     if let Some(mut job) = slot.take() {
         let _ = job.child.kill();
         let _ = job.child.wait();
+        // Killing the helper skips its lock cleanup. Remove the library lock if,
+        // and only if, it is the one this download took.
+        if let Ok(root) = library_root() {
+            release_lock_if_owned(&root.join(".lock"), &job.lock_token);
+        }
         let _ = fs::remove_dir_all(&job.staging);
         return Ok(json!({ "cancelled": true, "resumable": true }));
     }
     Ok(json!({ "cancelled": false }))
+}
+
+fn release_lock_if_owned(lock: &Path, token: &str) {
+    let owned = fs::read_to_string(lock)
+        .map(|text| !token.is_empty() && text.split_whitespace().nth(1) == Some(token))
+        .unwrap_or(false);
+    if owned {
+        let _ = fs::remove_file(lock);
+    }
 }
 
 /// Media Builder may only use library images that verified and are unchanged.
@@ -455,6 +474,23 @@ pub fn build_filecopy_image(item_id: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancel_removes_only_the_lock_this_download_took() {
+        let dir = std::env::temp_dir().join(format!("arcwyre-lock-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join(".lock");
+        fs::write(&lock, "123 other-token").unwrap();
+        release_lock_if_owned(&lock, "download-1");
+        assert!(lock.exists());
+        fs::write(&lock, "123").unwrap();
+        release_lock_if_owned(&lock, "");
+        assert!(lock.exists());
+        fs::write(&lock, "123 download-1").unwrap();
+        release_lock_if_owned(&lock, "download-1");
+        assert!(!lock.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn parses_last_json_line_after_noise() {
