@@ -575,6 +575,10 @@ function metadataImagePathForAnalysis(root: string, analysis: RecoveryAnalysis) 
   return "";
 }
 
+function preparationKey(preparation: { staging_directory?: string | null; manifest_sha256?: string | null } | null): string {
+  return preparation ? JSON.stringify([preparation.staging_directory ?? "", preparation.manifest_sha256 ?? ""]) : "";
+}
+
 export default function RecoveryCenter({
   distributionProfile,
   onUseMediaImage,
@@ -582,6 +586,10 @@ export default function RecoveryCenter({
   distributionProfile: DistributionProfile | null;
   onUseMediaImage?: (imagePath: string) => void;
 }) {
+  // The preparation an image was built from. The image is shown and offered to
+  // the writer only while that same preparation is current, so a different
+  // source can never inherit an image built for the previous one.
+  const [mediaImageFor, setMediaImageFor] = useState("");
   const [mediaImage, setMediaImage] = useState<{ image_path: string; image_size_bytes: number; image_sha256: string; file_count: number; uefi_x64_loader: boolean; manifest_bound: boolean; legacy_bios_boot?: { starts: string } | false | null } | null>(null);
   const [mediaLegacyBios, setMediaLegacyBios] = useState(false);
   const [sourcePath, setSourcePath] = useState("");
@@ -732,6 +740,7 @@ export default function RecoveryCenter({
     setDriveProgress(null);
     setFat32MediaPlan(null);
     setMediaPreparation(null);
+    setMediaImage(null);
     setMediaTargetPlan(null);
     setMessage("Source changed. Analyze it again before planning anything.");
   }
@@ -1026,6 +1035,7 @@ export default function RecoveryCenter({
     setBusy(true);
     setFat32MediaPlan(null);
     setMediaPreparation(null);
+    setMediaImage(null);
     setMessage(
       "Checking the extracted Windows media for FAT32 file limits, split-WIM requirements, and UEFI boot evidence…",
     );
@@ -1057,6 +1067,7 @@ export default function RecoveryCenter({
     const operationId = crypto.randomUUID();
     setMediaOperationId(operationId);
     setMediaPreparation(null);
+    setMediaImage(null);
     setMediaTargetPlan(null);
     setBusy(true);
     setMessage("Preparing a new local media workspace and verifying copied files. Large WIM files require DISM splitting.");
@@ -1079,6 +1090,8 @@ export default function RecoveryCenter({
     }
   }
 
+  const currentMediaImage = mediaImage && mediaImageFor === preparationKey(mediaPreparation) ? mediaImage : null;
+
   async function buildWindowsMediaImage() {
     if (busy || storeSafe || !mediaPreparation?.complete || !mediaPreparation.staging_directory || !mediaPreparation.prepared_manifest) return;
     setBusy(true);
@@ -1090,6 +1103,7 @@ export default function RecoveryCenter({
         preparedManifest: JSON.stringify(mediaPreparation.prepared_manifest),
         legacyBios: mediaLegacyBios,
       });
+      setMediaImageFor(preparationKey(mediaPreparation));
       setMediaImage(receipt);
       setMessage(receipt.uefi_x64_loader
         ? "USB image built and read back. Write it with Media Builder; the drive is scanned again and you type the authorization phrase there."
@@ -2131,17 +2145,17 @@ export default function RecoveryCenter({
                   <p>File manifest SHA-256: {mediaPreparation.manifest_sha256}</p>
                 </>}
                 {mediaPreparation.error && <p>{mediaPreparation.error}</p>}
-                <p>Physical drive creation: {mediaImage ? "image ready for Media Builder" : "pending"} · Boot test: pending</p>
+                <p>Physical drive creation: {currentMediaImage ? "image ready for Media Builder" : "pending"} · Boot test: pending</p>
                 {mediaPreparation.complete && !storeSafe && <>
                   <label className="acknowledgement"><input type="checkbox" checked={mediaLegacyBios} onChange={(e) => setMediaLegacyBios(e.target.checked)} disabled={busy} /><span>Also start on older PCs in legacy BIOS mode (GRUB starts the media's own bootmgr; Windows files unchanged; needs grub-pc-bin on a Linux computer)</span></label>
                   <button type="button" onClick={buildWindowsMediaImage} disabled={busy || !mediaPreparation.prepared_manifest}>{mediaLegacyBios ? "Build USB Image (GPT + FAT32, UEFI + legacy BIOS)" : "Build USB Image (GPT + FAT32, UEFI)"}</button>
-                  {mediaImage && <div className="good-list">
+                  {currentMediaImage && <div className="good-list">
                     <strong>USB image ready</strong>
-                    <p>{mediaImage.image_path}</p>
-                    <p>{(mediaImage.image_size_bytes / 1e9).toFixed(2)} GB · {mediaImage.file_count} files · UEFI x64 loader {mediaImage.uefi_x64_loader ? "present" : "missing"} · bound to the prepared manifest: {mediaImage.manifest_bound ? "yes" : "no"} · legacy BIOS: {mediaImage.legacy_bios_boot ? `GRUB starts ${mediaImage.legacy_bios_boot.starts}` : "no"}</p>
-                    <p>Image SHA-256: {mediaImage.image_sha256}</p>
-                    {onUseMediaImage && <button type="button" onClick={() => onUseMediaImage(mediaImage.image_path)} disabled={busy}>Write It With Media Builder</button>}
-                    <p className="field-help">UEFI only; legacy BIOS start is not provided. Booting real PCs has not been tested by this step.</p>
+                    <p>{currentMediaImage.image_path}</p>
+                    <p>{(currentMediaImage.image_size_bytes / 1e9).toFixed(2)} GB · {currentMediaImage.file_count} files · UEFI x64 loader {currentMediaImage.uefi_x64_loader ? "present" : "missing"} · bound to the prepared manifest: {currentMediaImage.manifest_bound ? "yes" : "no"} · legacy BIOS: {currentMediaImage.legacy_bios_boot ? `GRUB starts ${currentMediaImage.legacy_bios_boot.starts}` : "no"}</p>
+                    <p>Image SHA-256: {currentMediaImage.image_sha256}</p>
+                    {onUseMediaImage && <button type="button" onClick={() => onUseMediaImage(currentMediaImage.image_path)} disabled={busy}>Write It With Media Builder</button>}
+                    <p className="field-help">{currentMediaImage.legacy_bios_boot ? "UEFI, plus legacy BIOS through GRUB." : "UEFI only; legacy BIOS start is not provided."} Booting real PCs has not been tested by this step.</p>
                   </div>}
                 </>}
                 {mediaPreparation.complete && <>

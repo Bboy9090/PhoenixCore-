@@ -83,6 +83,9 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
             ? `${status.result.item?.file_name}: ${STATUS_LABEL[status.result.item!.status]}.${status.result.item?.status === "verified" ? "" : " Add the publisher's SHA-256 or checksum list and verify again."}`
             : `Download stopped: ${status.result?.detail ?? status.progress?.error ?? "unknown error"}${status.progress?.state === "interrupted" ? " Start it again with the same URL to resume." : ""}`);
           refresh();
+        } else {
+          // No job (cancelled, or the app restarted): stop showing it as active.
+          setDownload((current) => (current?.active ? null : current));
         }
       } catch { /* status polling is best effort */ }
     }, 1000);
@@ -200,7 +203,7 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
         {download?.active ? <>
           <p><strong>{progress?.state === "verifying" ? "Verifying…" : `Downloading ${progress?.file_name ?? ""}`}</strong> {gb(progress?.downloaded_bytes)} of {gb(progress?.total_bytes)}{pct != null ? ` (${pct}%)` : ""}</p>
           {pct != null && <progress max={100} value={pct} style={{ width: "100%" }} />}
-          <button className="suite-secondary" onClick={() => act("library_cancel_download", {}, "Download paused. Start it again with the same URL to resume.")} disabled={busy}>Pause / cancel</button>
+          <button className="suite-secondary" onClick={async () => { await act("library_cancel_download", {}, "Download paused. Start it again with the same URL to resume."); setDownload(null); }} disabled={busy}>Pause / cancel</button>
         </> : <button className="scan-button" onClick={start} disabled={busy || !entryId || !url.trim().startsWith("https://")}>Download and verify</button>}
         {partials.length > 0 && !download?.active && <p className="suite-muted">Paused downloads: {partials.map((p) => `${gb(p.downloaded_bytes)} of ${gb(p.total_bytes)}`).join(" · ")}. Start the same URL again to resume.</p>}
       </div>
