@@ -73,10 +73,81 @@ def inf_catalogs(path: Path) -> list[str]:
     return sorted({m.strip().strip('"') for m in CATALOG_RE.findall(section)})
 
 
+CATALOG_MEMBERS_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1')
+$r = Test-FileCatalog -CatalogFilePath $env:ARCWYRE_CATALOG -Path $env:ARCWYRE_PACKAGE -Detailed
+[pscustomobject]@{ Catalog = $r.CatalogItems; Path = $r.PathItems } | ConvertTo-Json -Compress -Depth 3
+"""
+
+
+def catalog_member_hashes(cat: Path, package: Path) -> dict[str, Any]:
+    """The hashes a signed catalog lists and the hashes of the package's files,
+    from Windows' own Test-FileCatalog. checked is False off Windows or when
+    the catalog cannot be read."""
+    if sys.platform != "win32":
+        return {"checked": False}
+    environment = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    environment.update(
+        {
+            "ARCWYRE_CATALOG": str(cat.resolve()),
+            "ARCWYRE_PACKAGE": str(package.resolve()),
+        }
+    )
+    proc = subprocess.run(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            CATALOG_MEMBERS_SCRIPT,
+        ],
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=300,
+        check=False,
+    )
+    try:
+        data = json.loads(proc.stdout) if proc.returncode == 0 else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return {"checked": False, "error": (proc.stderr or proc.stdout)[-300:].strip()}
+    lower = lambda d: {  # noqa: E731
+        str(k).replace("\\", "/").lower(): str(v).lower() for k, v in (d or {}).items()
+    }
+    return {
+        "checked": True,
+        "catalog": lower(data.get("Catalog")),
+        "files": lower(data.get("Path")),
+    }
+
+
+def catalog_problems(members: dict[str, Any], inf_name: str, cat_rel: str) -> list[str]:
+    """Every file the catalog lists must be present with the listed hash, and
+    the INF must be one of them: a valid catalog signature alone says nothing
+    about files that changed after signing."""
+    if not members.get("checked"):
+        detail = f": {members['error']}" if members.get("error") else ""
+        return [f"{cat_rel}: package files not checked against the catalog{detail}"]
+    listed, actual = members["catalog"], members["files"]
+    problems = []
+    if inf_name.lower() not in listed:
+        problems.append(f"{cat_rel}: does not list {inf_name}")
+    for name, digest in sorted(listed.items()):
+        if actual.get(name) != digest:
+            problems.append(
+                f"{cat_rel}: {name} is missing or differs from the signed catalog"
+            )
+    return problems
+
+
 def inspect_drivers(
     root: Path,
     *,
     authenticode: Callable[[Path], dict[str, Any]] = inspect_authenticode,
+    catalog_members: Callable[[Path, Path], dict[str, Any]] = catalog_member_hashes,
     manifest: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if not root.is_dir():
@@ -136,8 +207,15 @@ def inspect_drivers(
                 problems.append(
                     f"{cat_rel}: signature status is {sig.get('status')}, not Valid"
                 )
+            else:
+                member_problems = catalog_problems(
+                    catalog_members(cat, inf.parent), inf.name, cat_rel
+                )
+                entry["catalogs"][-1]["members_verified"] = not member_problems
+                problems.extend(member_problems)
         entry["approved"] = bool(catalogs) and all(
-            c.get("status") == "Valid" for c in entry["catalogs"]
+            c.get("status") == "Valid" and c.get("members_verified")
+            for c in entry["catalogs"]
         )
         packages.append(entry)
     if not packages:
@@ -185,6 +263,7 @@ def inject(
     *,
     run: Runner = default_runner,
     authenticode: Callable[[Path], dict[str, Any]] = inspect_authenticode,
+    catalog_members: Callable[[Path, Path], dict[str, Any]] = catalog_member_hashes,
     manifest: dict[str, Any] | None = None,
     platform: str = sys.platform,
     mount_root: Path | None = None,
@@ -201,7 +280,12 @@ def inject(
         raise DriverError(
             "the output must be a new file; the source image is never changed"
         )
-    inspection = inspect_drivers(drivers, authenticode=authenticode, manifest=manifest)
+    inspection = inspect_drivers(
+        drivers,
+        authenticode=authenticode,
+        catalog_members=catalog_members,
+        manifest=manifest,
+    )
     if not inspection["approved"]:
         raise DriverError(
             "drivers are not approved: " + "; ".join(inspection["problems"][:5])

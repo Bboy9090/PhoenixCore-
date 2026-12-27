@@ -101,6 +101,28 @@ class FileCopyTests(unittest.TestCase):
         fc.extract(iso, dest)
         self.assertTrue((dest / long_name).is_file())
 
+    def test_names_that_leave_the_staging_folder_are_refused(self):
+        from unittest import mock
+
+        for evil in ("../escaped.txt", "/etc/escaped", "a/../../escaped", ".."):
+            entry = {
+                "name": evil,
+                "dir": False,
+                "multi_extent": False,
+                "symlink": False,
+                "lba": 0,
+                "size": 4,
+            }
+            dest = self.tmp / "staged-evil"
+            with self.subTest(evil), mock.patch.object(
+                fc, "_entries", return_value=[entry]
+            ):
+                with self.assertRaisesRegex(
+                    fc.FileCopyError, "unsafe file name|outside"
+                ):
+                    fc.extract(self.iso, dest)
+        self.assertFalse((self.tmp / "escaped.txt").exists())
+
     def test_refuses_iso_without_uefi_loader_and_existing_output(self):
         plain = self.tmp / "plain"
         (plain / "isolinux").mkdir(parents=True)

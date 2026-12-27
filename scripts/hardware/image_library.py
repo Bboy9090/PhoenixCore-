@@ -534,8 +534,18 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
         }
         # Record the finished download before verifying it: if verification is
         # interrupted or its feed is unreachable, the image is still listed.
+        replaced = [i for i in data["items"] if i.get("id") == item_id]
         data["items"] = [i for i in data["items"] if i.get("id") != item_id] + [item]
         lib.save(data)
+        # The same contents saved earlier under another name would otherwise be
+        # left on disk with no entry to remove it by.
+        still_listed = {i.get("path") for i in data["items"]}
+        for old in replaced:
+            if old.get("path") and old["path"] not in still_listed:
+                try:
+                    lib.contained(lib.root / old["path"]).unlink(missing_ok=True)
+                except LibraryError:
+                    pass
         if not args.no_verify:
             _verify_item(
                 lib, item, entry, args.sha256, manifest_text, args.board, signature
