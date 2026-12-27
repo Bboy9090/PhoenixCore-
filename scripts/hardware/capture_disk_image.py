@@ -695,7 +695,8 @@ def capture(
                 good.append(recorded)
             resumed_from = len(good)
             state["chunks"] = good
-            out.truncate(resumed_from * chunk_bytes)
+            # The last chunk can be shorter than chunk_bytes: never grow past the source.
+            out.truncate(min(size, resumed_from * chunk_bytes))
             _save_sidecar(sidecar, state)
             for index in range(resumed_from, chunks):
                 if (

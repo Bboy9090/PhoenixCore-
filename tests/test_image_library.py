@@ -140,6 +140,42 @@ class ImageLibraryTests(unittest.TestCase):
         self.assertEqual(listing["items"][0]["status"], "verified")
         self.assertEqual(listing["partial_downloads"], [])
 
+    def test_explicit_sha256_replaces_the_cached_manifest_on_verify(self):
+        code, result = self.download("--manifest-url", f"{self.base}/SHA256SUMS")
+        self.assertEqual(result["item"]["status"], "verified")
+        code, again = self.run_cli(
+            "verify",
+            "--library",
+            str(self.library),
+            "--item",
+            result["item"]["id"],
+            "--sha256",
+            PAYLOAD_SHA,
+        )
+        self.assertEqual(code, 0, again)
+        self.assertEqual(again["item"]["status"], "verified")
+        self.assertEqual(
+            again["item"]["verification"]["method"], "operator_supplied_sha256"
+        )
+
+    def test_updated_file_with_same_name_keeps_name_and_verifies(self):
+        code, first = self.download("--manifest-url", f"{self.base}/SHA256SUMS")
+        self.assertEqual(first["item"]["status"], "verified")
+        State.payload = PAYLOAD[::-1] + b"v2"
+        State.etag = '"v2"'
+        code, second = self.download("--manifest-url", f"{self.base}/SHA256SUMS")
+        self.assertEqual(code, 0, second)
+        item = second["item"]
+        self.assertEqual(
+            item["file_name"], "ubuntu-test.iso"
+        )  # publisher name kept for manifest matching
+        self.assertEqual(item["status"], "verified")
+        self.assertNotEqual(item["path"], first["item"]["path"])
+        self.assertEqual(
+            (self.library / first["item"]["path"]).read_bytes(), PAYLOAD
+        )  # old version untouched
+        self.assertEqual((self.library / item["path"]).read_bytes(), State.payload)
+
     def test_download_without_checksum_stays_unverified(self):
         code, result = self.download()
         self.assertEqual(code, 0, result)
