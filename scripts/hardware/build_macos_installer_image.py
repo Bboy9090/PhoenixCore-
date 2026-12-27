@@ -70,6 +70,43 @@ def default_runner(cmd: list[str]) -> tuple[int, str]:
     return result.returncode, (result.stdout + result.stderr)
 
 
+def _plist(out: str) -> dict[str, Any]:
+    """The plist hdiutil printed, ignoring any messages around it."""
+    start, end = out.find("<?xml"), out.rfind("</plist>")
+    if start < 0 or end < 0:
+        raise InstallerError("hdiutil did not report the attached image")
+    try:
+        return plistlib.loads(out[start : end + len("</plist>")].encode())
+    except (plistlib.InvalidFileException, ValueError) as error:
+        raise InstallerError(
+            f"hdiutil returned an unreadable plist: {error}"
+        ) from error
+
+
+def attached_whole_disk(out: str) -> str:
+    """The whole-disk device node of the image this attach just created.
+
+    createinstallmedia erases and renames the volume, which remounts it, so the
+    original mount point is no longer a reliable detach target. The image's own
+    device node is."""
+    for entity in _plist(out).get("system-entities", []):
+        dev = str(entity.get("dev-entry", ""))
+        if re.fullmatch(r"/dev/disk[0-9]+", dev):
+            return dev
+    raise InstallerError("hdiutil did not report the attached image's device")
+
+
+def image_still_attached(run: Runner, image: Path) -> bool:
+    code, out = run(["hdiutil", "info", "-plist"])
+    if code != 0:
+        return True
+    target = os.path.realpath(image)
+    return any(
+        os.path.realpath(str(item.get("image-path", ""))) == target
+        for item in _plist(out).get("images", [])
+    )
+
+
 def installer_release(app: Path) -> tuple[str, str, int]:
     """Return (marketing name, macOS version, major) from the installer bundle."""
     info_path = app / "Contents" / "Info.plist"
@@ -175,29 +212,39 @@ def build(
             ],
             "create disk image",
         )
-        attached = False
+        attach_out = step(
+            [
+                "hdiutil",
+                "attach",
+                str(sparse),
+                "-plist",
+                "-nobrowse",
+                "-noverify",
+                "-mountpoint",
+                str(mount),
+            ],
+            "attach disk image",
+        )
+        # The detach target is the device hdiutil reported for this image (the
+        # only device path this tool ever names). If it cannot be read, fall
+        # back to the mount point and rely on the check below.
         try:
-            step(
-                [
-                    "hdiutil",
-                    "attach",
-                    str(sparse),
-                    "-nobrowse",
-                    "-noverify",
-                    "-mountpoint",
-                    str(mount),
-                ],
-                "attach disk image",
-            )
-            attached = True
+            device = attached_whole_disk(attach_out)
+        except InstallerError:
+            device = str(mount)
+        try:
             step(
                 [str(tool), "--volume", str(mount), "--nointeraction"],
                 "createinstallmedia",
             )
         finally:
-            if attached:
-                code, out = run(["hdiutil", "detach", str(mount), "-force"])
-                steps.append({"step": "detach disk image", "exit_code": code})
+            code, out = run(["hdiutil", "detach", device, "-force"])
+            steps.append({"step": "detach disk image", "exit_code": code})
+        # Never convert or delete an image that is still attached.
+        if code != 0 or image_still_attached(run, sparse):
+            raise InstallerError(
+                "the disk image is still attached; eject it in Disk Utility and try again"
+            )
         cdr = work / "installer.cdr"
         step(
             [
