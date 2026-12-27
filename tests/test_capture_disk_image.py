@@ -61,7 +61,11 @@ class FileSourceTests(unittest.TestCase):
         self.assertEqual(part.stat().st_size, 3 * CHUNK)
         with part.open("r+b") as handle:  # damage chunk 2 on disk
             handle.seek(2 * CHUNK + 10)
-            handle.write(b"X")
+            original = handle.read(1)[0]
+            handle.seek(2 * CHUNK + 10)
+            handle.write(
+                bytes([original ^ 0xFF])
+            )  # always differs (a fixed byte could match the random data)
         receipt = cap.capture(
             str(self.source), out, chunk_bytes=CHUNK, allow_file_source=True
         )
