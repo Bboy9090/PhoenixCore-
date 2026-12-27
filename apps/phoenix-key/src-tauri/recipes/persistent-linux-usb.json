@@ -5,7 +5,7 @@
   "title": "Linux live USB that keeps changes",
   "description": "Re-verify a Linux ISO from the library, build a persistent live USB image from it, and open that image in Media Builder. Writing the USB still needs your fresh scan and typed authorization.",
   "author": "ARCWYRE Drive",
-  "capabilities": ["read", "build_image", "propose_write"],
+  "capabilities": ["network", "build_image", "propose_write"],
   "inputs": [
     {"name": "image", "kind": "library_item", "label": "Verified Ubuntu or Debian live ISO"},
     {"name": "size_mb", "kind": "int", "label": "Space for saved changes (MB)"}
