@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card, H, Notice, P, Pill, Row, Screen } from '../../components/ui';
@@ -22,17 +22,32 @@ export default function LinkScreen() {
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Math.floor(Date.now() / 1000));
 
+  // A status answer belongs to the pairing it was asked through. When the
+  // pairing changes, drop it and ignore answers still on their way.
+  const sessionId = pairing?.sessionId ?? null;
+  const sessionRef = useRef(sessionId);
+  useEffect(() => {
+    sessionRef.current = sessionId;
+    setStatus(null);
+    setError(null);
+    setBusy(false);
+  }, [sessionId]);
+
   const refresh = useCallback(async () => {
     if (!pairing) return;
+    const asked = pairing.sessionId;
     setBusy(true);
     setError(null);
     try {
-      setStatus(await request<DesktopStatus>('GET', '/v1/status'));
+      const result = await request<DesktopStatus>('GET', '/v1/status');
+      if (sessionRef.current === asked) setStatus(result);
     } catch (e) {
-      setStatus(null);
-      setError(errorText(e));
+      if (sessionRef.current === asked) {
+        setStatus(null);
+        setError(errorText(e));
+      }
     } finally {
-      setBusy(false);
+      if (sessionRef.current === asked) setBusy(false);
     }
   }, [pairing, request]);
 
