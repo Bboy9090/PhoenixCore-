@@ -20,6 +20,7 @@ interface Report {
   platform: string;
   host: Record<string, string | number | null>;
   disks: Disk[];
+  drive_scan_error?: string | null;
   batteries: { name: string; charge_percent: number | null; cycle_count: number | null; health_percent: number | null; status: string | null }[];
   tools_missing: string[];
   serials_included: boolean;
@@ -50,7 +51,7 @@ export default function DiagnosticsDesk() {
       setReport(result);
       const failing = result.disks.filter((d) => d.verdict === "failing").length;
       const attention = result.disks.filter((d) => d.verdict === "attention").length;
-      setMessage(failing ? `${failing} drive${failing > 1 ? "s report" : " reports"} failure. Back up its files now and stop using it.` : attention ? `${attention} drive${attention > 1 ? "s need" : " needs"} attention.` : "No drive reported a problem.");
+      setMessage(result.drive_scan_error ? `The drive list could not be read (${result.drive_scan_error}), so drive health was not checked.` : failing ? `${failing} drive${failing > 1 ? "s report" : " reports"} failure. Back up its files now and stop using it.` : attention ? `${attention} drive${attention > 1 ? "s need" : " needs"} attention.` : "No drive reported a problem.");
     } catch (error) {
       setMessage(`Diagnostics did not complete: ${String(error)}`);
     } finally {
@@ -90,7 +91,7 @@ export default function DiagnosticsDesk() {
       </div>
     </section>
     <section className="details panel">
-      <div className="panel-heading"><div><p className="eyebrow">DRIVES</p><h3>{report ? `${report.disks.length} drive${report.disks.length === 1 ? "" : "s"}` : "Run diagnostics to list drives"}</h3></div></div>
+      <div className="panel-heading"><div><p className="eyebrow">DRIVES</p><h3>{report?.drive_scan_error ? "Drive scan failed" : report ? `${report.disks.length} drive${report.disks.length === 1 ? "" : "s"}` : "Run diagnostics to list drives"}</h3></div></div>
       <div className="detail-body">
         {report?.disks.map((disk) => <div className={disk.verdict === "failing" || disk.verdict === "attention" ? "warning-box" : "recommendation"} key={disk.device}>
           <strong>{disk.model ?? disk.device} · <b className={VERDICT[disk.verdict].className}>{VERDICT[disk.verdict].label}</b></strong>
