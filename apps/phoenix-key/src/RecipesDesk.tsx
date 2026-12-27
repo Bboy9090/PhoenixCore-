@@ -112,12 +112,15 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
         await invoke("library_start_download", { catalogEntryId: p.catalog_entry_id, url: p.url, manifestUrl: p.manifest_url ?? null, signatureUrl: p.signature_url ?? null, sha256: p.sha256 ?? null, board: p.board ?? null });
         for (;;) {
           await new Promise((r) => setTimeout(r, 1500));
-          const status = await invoke<{ active: boolean; finished?: boolean; result?: { ok?: boolean; error?: string; detail?: string } }>("library_download_status");
+          const status = await invoke<{ active: boolean; finished?: boolean; result?: { ok?: boolean; error?: string; detail?: string; item?: { status?: string; verification?: { error?: string } } } }>("library_download_status");
           if (!status.active) {
             // The outcome is inside the result envelope; an inactive job without
             // one was cancelled or lost, which is not a finished download.
             if (!status.finished || !status.result) throw new Error("the download stopped before it finished");
             if (status.result.ok !== true) throw new Error(status.result.detail || status.result.error || "the download failed");
+            // A finished download that did not verify is not usable.
+            const item = status.result.item;
+            if (item?.status !== "verified") throw new Error(`the download did not verify (status: ${item?.status ?? "unknown"}${item?.verification?.error ? `: ${item.verification.error}` : ""})`);
             return status;
           }
         }
@@ -125,7 +128,7 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
       case "image.persistent": return invoke("library_build_persistent_image", { itemId: p.item_id, sizeMb: num(p.size_mb) });
       case "image.multiboot": {
         const items = (p.items as string[]).map((id) => [id, library.find((i) => i.id === id)?.catalog_entry_name ?? library.find((i) => i.id === id)?.file_name ?? id]);
-        return invoke("library_build_multiboot_image", { items, legacyBios: p.legacy_bios === true, secureBoot: p.secure_boot === true });
+        return invoke("library_build_multiboot_image", { items, legacyBios: bool(p.legacy_bios), secureBoot: bool(p.secure_boot) });
       }
       case "firmware.samsung": return inspected(await invoke<{ valid: boolean; errors: string[]; warnings: string[] }>("inspect_samsung_firmware", { paths: [p.folder], verifyMd5: bool(p.verify_md5) }));
       case "firmware.fastboot": return inspected(await invoke<{ valid: boolean; errors: string[]; warnings: string[] }>("inspect_fastboot_factory", { folder: p.folder, computeHashes: bool(p.compute_hashes) }));
@@ -156,8 +159,22 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
         const result = await runStep(step, done);
         // Warnings (for example, that a firmware set erases the phone) are kept
         // in the step detail and the run receipt, not dropped.
-        const { warnings, wipes_userdata } = (result ?? {}) as { warnings?: unknown; wipes_userdata?: boolean };
-        const notes = [...(wipes_userdata ? ["this firmware set erases the phone's data"] : []), ...(Array.isArray(warnings) ? warnings.map(String) : [])];
+        const { warnings, wipes_userdata, disks, drive_scan_error, tools_missing } = (result ?? {}) as {
+          warnings?: unknown; wipes_userdata?: boolean; drive_scan_error?: string | null; tools_missing?: unknown;
+          disks?: { device?: string; model?: string | null; verdict?: string; verdict_reasons?: string[] }[];
+        };
+        // A diagnostics report that collected fine can still describe failing
+        // hardware or checks that could not run; those are findings, not "done".
+        const diskNotes = (Array.isArray(disks) ? disks : [])
+          .filter((d) => d.verdict === "failing" || d.verdict === "attention")
+          .map((d) => `${d.model ?? d.device}: ${d.verdict}${d.verdict_reasons?.length ? ` (${d.verdict_reasons.join(", ")})` : ""}`);
+        const notes = [
+          ...(wipes_userdata ? ["this firmware set erases the phone's data"] : []),
+          ...(drive_scan_error ? [`drive list could not be read (${drive_scan_error}); drive health was not checked`] : []),
+          ...diskNotes,
+          ...(Array.isArray(tools_missing) ? tools_missing.map((t) => `not available: ${String(t)}`) : []),
+          ...(Array.isArray(warnings) ? warnings.map(String) : []),
+        ];
         const detail = notes.length ? `done; warnings: ${notes.join("; ")}` : "done";
         done.push({ index: step.index, action: step.action, status: "ok", detail, result });
       } catch (e) {
@@ -227,7 +244,16 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
     <section className="details panel">
       <div className="panel-heading"><div><p className="eyebrow">TRUSTED AUTHORS</p><h3>Recipe signing keys</h3></div></div>
       <div className="detail-body">
-        {keys.length === 0 ? <p className="suite-muted">No keys trusted. Only built-in recipes can run.</p> : keys.map((k) => <div className="recommendation" key={k.key_id}><strong>{k.label} · {k.key_id}</strong><button className="suite-secondary" disabled={busy} onClick={() => invoke("remove_recipe_key", { keyId: k.key_id }).then(refreshKeys).catch((e) => setMessage(String(e)))}>Remove</button></div>)}
+        {keys.length === 0 ? <p className="suite-muted">No keys trusted. Only built-in recipes can run.</p> : keys.map((k) => <div className="recommendation" key={k.key_id}><strong>{k.label} · {k.key_id}</strong><button className="suite-secondary" disabled={busy} onClick={() => invoke("remove_recipe_key", { keyId: k.key_id }).then(() => {
+          refreshKeys();
+          // A signed recipe that was checked against the old key list must be
+          // checked again before it can run.
+          if (selected && selected.trust !== "built_in") {
+            setSelected(null);
+            setResults([]);
+            setMessage("Key removed. Open the recipe again to check its signature against the keys you still trust.");
+          }
+        }).catch((e) => setMessage(String(e)))}>Remove</button></div>)}
         <label className="path-field"><span>Author's public key (64 hex characters)</span><input value={newKey.hex} onChange={(e) => setNewKey({ ...newKey, hex: e.target.value.trim() })} /></label>
         <label className="path-field"><span>Name for this author</span><input value={newKey.label} onChange={(e) => setNewKey({ ...newKey, label: e.target.value })} /></label>
         <label className="path-field"><span>Type TRUST followed by the key id to confirm</span><input value={newKey.confirmation} onChange={(e) => setNewKey({ ...newKey, confirmation: e.target.value })} /></label>
