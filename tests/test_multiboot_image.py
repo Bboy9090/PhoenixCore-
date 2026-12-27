@@ -24,14 +24,26 @@ import build_fat32_media_image as fat  # noqa: E402
 import build_multiboot_image as mb  # noqa: E402
 
 HAVE_XORRISO = shutil.which("xorriso") is not None
-HAVE_GRUB = shutil.which("grub-mkstandalone") is not None and Path("/usr/lib/grub/x86_64-efi").is_dir()
+HAVE_GRUB = (
+    shutil.which("grub-mkstandalone") is not None
+    and Path("/usr/lib/grub/x86_64-efi").is_dir()
+)
 HAVE_E2FS = all(shutil.which(t) for t in ("mkfs.ext4", "debugfs", "e2fsck"))
 
 LAYOUTS = {
     "ubuntu-24.04-test.iso": ("Ubuntu", ["casper/vmlinuz", "casper/initrd"]),
-    "debian-live-test.iso": ("d-live", ["live/vmlinuz-6.1.0-18-amd64", "live/initrd.img-6.1.0-18-amd64"]),
-    "archlinux-test.iso": ("ARCH_202612", ["arch/boot/x86_64/vmlinuz-linux", "arch/boot/x86_64/initramfs-linux.img"]),
-    "fedora-test.iso": ("Fedora-WS-Live-41", ["images/pxeboot/vmlinuz", "images/pxeboot/initrd.img"]),
+    "debian-live-test.iso": (
+        "d-live",
+        ["live/vmlinuz-6.1.0-18-amd64", "live/initrd.img-6.1.0-18-amd64"],
+    ),
+    "archlinux-test.iso": (
+        "ARCH_202612",
+        ["arch/boot/x86_64/vmlinuz-linux", "arch/boot/x86_64/initramfs-linux.img"],
+    ),
+    "fedora-test.iso": (
+        "Fedora-WS-Live-41",
+        ["images/pxeboot/vmlinuz", "images/pxeboot/initrd.img"],
+    ),
     "other.iso": ("OTHER", ["boot/kernel"]),
 }
 
@@ -45,7 +57,21 @@ def make_isos(base: Path) -> dict[str, Path]:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(os.urandom(3000))
         iso = base / name
-        subprocess.run(["xorriso", "-as", "mkisofs", "-quiet", "-V", label, "-o", str(iso), str(tree)], check=True, capture_output=True)
+        subprocess.run(
+            [
+                "xorriso",
+                "-as",
+                "mkisofs",
+                "-quiet",
+                "-V",
+                label,
+                "-o",
+                str(iso),
+                str(tree),
+            ],
+            check=True,
+            capture_output=True,
+        )
         out[name] = iso
     return out
 
@@ -63,21 +89,49 @@ class PlanTests(unittest.TestCase):
 
     def test_each_flavor_reads_real_kernel_paths(self):
         expected = {
-            "ubuntu-24.04-test.iso": ("casper", "/casper/vmlinuz", "/casper/initrd", "iso-scan/filename=/iso/ubuntu-24.04-test.iso"),
-            "debian-live-test.iso": ("live-boot", "/live/vmlinuz-6.1.0-18-amd64", "/live/initrd.img-6.1.0-18-amd64", "findiso=/iso/debian-live-test.iso"),
-            "archlinux-test.iso": ("archiso", "/arch/boot/x86_64/vmlinuz-linux", "/arch/boot/x86_64/initramfs-linux.img", "img_loop=/iso/archlinux-test.iso"),
-            "fedora-test.iso": ("dracut", "/images/pxeboot/vmlinuz", "/images/pxeboot/initrd.img", "root=live:CDLABEL=Fedora-WS-Live-41"),
+            "ubuntu-24.04-test.iso": (
+                "casper",
+                "/casper/vmlinuz",
+                "/casper/initrd",
+                "iso-scan/filename=/iso/ubuntu-24.04-test.iso",
+            ),
+            "debian-live-test.iso": (
+                "live-boot",
+                "/live/vmlinuz-6.1.0-18-amd64",
+                "/live/initrd.img-6.1.0-18-amd64",
+                "findiso=/iso/debian-live-test.iso",
+            ),
+            "archlinux-test.iso": (
+                "archiso",
+                "/arch/boot/x86_64/vmlinuz-linux",
+                "/arch/boot/x86_64/initramfs-linux.img",
+                "img_loop=/iso/archlinux-test.iso",
+            ),
+            "fedora-test.iso": (
+                "dracut",
+                "/images/pxeboot/vmlinuz",
+                "/images/pxeboot/initrd.img",
+                "root=live:CDLABEL=Fedora-WS-Live-41",
+            ),
         }
         for name, (flavor, kernel, initrd, param) in expected.items():
             entry = mb.plan_entry(self.isos[name], name, name)
-            self.assertEqual((entry["flavor"], entry["kernel"], entry["initrd"]), (flavor, kernel, initrd), name)
+            self.assertEqual(
+                (entry["flavor"], entry["kernel"], entry["initrd"]),
+                (flavor, kernel, initrd),
+                name,
+            )
             self.assertIn(param, entry["kernel_params"])
 
     def test_menu_substitutes_fat_serial_and_rejects_unsafe_values(self):
-        entry = mb.plan_entry(self.isos["archlinux-test.iso"], "archlinux-test.iso", "Arch")
+        entry = mb.plan_entry(
+            self.isos["archlinux-test.iso"], "archlinux-test.iso", "Arch"
+        )
         menu = mb.render_menu([entry], "ABCD-1234", probe=False)
         self.assertIn("img_dev=/dev/disk/by-uuid/ABCD-1234", menu)
-        self.assertIn("search --no-floppy --file --set=root /arcwyre-multiboot.json", menu)
+        self.assertIn(
+            "search --no-floppy --file --set=root /arcwyre-multiboot.json", menu
+        )
         self.assertNotIn("ARCWYRE self-check", menu)
         bad = dict(entry, kernel="/arch/x;reboot")
         with self.assertRaises(mb.MultibootError):
@@ -92,25 +146,55 @@ class PlanTests(unittest.TestCase):
         with self.assertRaisesRegex(mb.MultibootError, "rename"):
             mb.build([(spaced, "x")], base / "a.img")
         with self.assertRaisesRegex(mb.MultibootError, "twice"):
-            mb.build([(self.isos["fedora-test.iso"], "a"), (self.isos["fedora-test.iso"], "b")], base / "b.img")
+            mb.build(
+                [
+                    (self.isos["fedora-test.iso"], "a"),
+                    (self.isos["fedora-test.iso"], "b"),
+                ],
+                base / "b.img",
+            )
         with self.assertRaisesRegex(mb.MultibootError, "at least one"):
             mb.build([], base / "d.img")
         with self.assertRaisesRegex(mb.MultibootError, "auto or ext4"):
-            mb.build([(self.isos["fedora-test.iso"], "a")], base / "e.img", iso_store="ntfs")
+            mb.build(
+                [(self.isos["fedora-test.iso"], "a")], base / "e.img", iso_store="ntfs"
+            )
 
     def test_ext4_store_needs_e2fsprogs_and_fails_before_copying(self):
         base = Path(self.tmp.name)
         real_which = shutil.which
-        with mock.patch.object(mb.shutil, "which", lambda name: None if name in ("mkfs.ext4", "debugfs", "e2fsck") else real_which(name)):
+        with mock.patch.object(
+            mb.shutil,
+            "which",
+            lambda name: (
+                None if name in ("mkfs.ext4", "debugfs", "e2fsck") else real_which(name)
+            ),
+        ):
             with self.assertRaisesRegex(mb.MultibootError, "e2fsprogs"):
-                mb.build([(self.isos["ubuntu-24.04-test.iso"], "u")], base / "f.img", iso_store="ext4")
+                mb.build(
+                    [(self.isos["ubuntu-24.04-test.iso"], "u")],
+                    base / "f.img",
+                    iso_store="ext4",
+                )
         self.assertFalse((base / "f.img").exists())
 
     def test_menu_uses_iso_partition_uuid_for_ext4_entries(self):
-        arch = dict(mb.plan_entry(self.isos["archlinux-test.iso"], "archlinux-test.iso", "Arch"), store="ext4")
-        ubuntu = dict(mb.plan_entry(self.isos["ubuntu-24.04-test.iso"], "ubuntu-24.04-test.iso", "Ubuntu"), store="fat32")
+        arch = dict(
+            mb.plan_entry(
+                self.isos["archlinux-test.iso"], "archlinux-test.iso", "Arch"
+            ),
+            store="ext4",
+        )
+        ubuntu = dict(
+            mb.plan_entry(
+                self.isos["ubuntu-24.04-test.iso"], "ubuntu-24.04-test.iso", "Ubuntu"
+            ),
+            store="fat32",
+        )
         fs_uuid = "0b9c8f1e-1111-4222-8333-944455556666"
-        menu = mb.render_menu([arch, ubuntu], "ABCD-1234", probe=False, iso_fs_uuid=fs_uuid)
+        menu = mb.render_menu(
+            [arch, ubuntu], "ABCD-1234", probe=False, iso_fs_uuid=fs_uuid
+        )
         self.assertIn(f"search --no-floppy --fs-uuid --set=isoroot {fs_uuid}", menu)
         self.assertIn("loopback loop ($isoroot)/iso/archlinux-test.iso", menu)
         self.assertIn(f"img_dev=/dev/disk/by-uuid/{fs_uuid}", menu)
@@ -121,17 +205,27 @@ class PlanTests(unittest.TestCase):
         self.assertNotIn("isoroot", plain)
 
 
-@unittest.skipUnless(HAVE_XORRISO and HAVE_GRUB, "xorriso and grub-efi-amd64-bin required")
+@unittest.skipUnless(
+    HAVE_XORRISO and HAVE_GRUB, "xorriso and grub-efi-amd64-bin required"
+)
 class BuildTests(unittest.TestCase):
     def test_image_contents_and_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             isos = make_isos(base)
-            chosen = [(isos[n], t) for n, t in (("ubuntu-24.04-test.iso", "Ubuntu"), ("debian-live-test.iso", "Debian"))]
+            chosen = [
+                (isos[n], t)
+                for n, t in (
+                    ("ubuntu-24.04-test.iso", "Ubuntu"),
+                    ("debian-live-test.iso", "Debian"),
+                )
+            ]
             out = base / "mb.img"
             receipt = mb.build(chosen, out)
             entries = receipt["manifest"]["entries"]
-            self.assertEqual([e["title"] for e in entries], ["Debian", "Ubuntu"])  # sorted
+            self.assertEqual(
+                [e["title"] for e in entries], ["Debian", "Ubuntu"]
+            )  # sorted
             files = fat.read_fat32_files(out, fat.PART_START_LBA * 512)
             for e in entries:
                 self.assertEqual(files[f"/iso/{e['file_name']}"][1], e["iso_sha256"])
@@ -152,18 +246,29 @@ class BuildTests(unittest.TestCase):
             out = base / "mb4.img"
             receipt = mb.build([(isos[n], n) for n in names], out, iso_store="ext4")
             part = receipt["iso_partition"]
-            self.assertEqual((part["filesystem"], part["label"], part["partition_number"]), ("ext4", "ARCWYREISO", 2))
+            self.assertEqual(
+                (part["filesystem"], part["label"], part["partition_number"]),
+                ("ext4", "ARCWYREISO", 2),
+            )
             self.assertTrue(part["readback_verified"])
             self.assertEqual(receipt["image_sha256"], fat.sha256_file(out))
             files = fat.read_fat32_files(out, fat.PART_START_LBA * 512)
             self.assertFalse(any(p.startswith("/iso/") for p in files))  # all on ext4
             spec = f"{out}?offset={part['start_bytes']}"
             for name in names:
-                data = subprocess.run(["debugfs", "-R", f"cat /iso/{name}", spec], capture_output=True, check=True).stdout
+                data = subprocess.run(
+                    ["debugfs", "-R", f"cat /iso/{name}", spec],
+                    capture_output=True,
+                    check=True,
+                ).stdout
                 self.assertEqual(data, isos[name].read_bytes())
-            subprocess.run(["e2fsck", "-f", "-n", spec], check=True, capture_output=True)
+            subprocess.run(
+                ["e2fsck", "-f", "-n", spec], check=True, capture_output=True
+            )
             if shutil.which("sgdisk"):
-                check = subprocess.run(["sgdisk", "-v", str(out)], capture_output=True, text=True)
+                check = subprocess.run(
+                    ["sgdisk", "-v", str(out)], capture_output=True, text=True
+                )
                 self.assertIn("No problems found", check.stdout)
             self.assertEqual(receipt["manifest"]["iso_partition_uuid"], part["uuid"])
 
@@ -171,7 +276,12 @@ class BuildTests(unittest.TestCase):
 def _ovmf_ready() -> bool:
     import verify_qemu_ovmf_boot as q
 
-    return HAVE_XORRISO and HAVE_GRUB and q.find_qemu_binary() is not None and q.find_ovmf_firmware() is not None
+    return (
+        HAVE_XORRISO
+        and HAVE_GRUB
+        and q.find_qemu_binary() is not None
+        and q.find_ovmf_firmware() is not None
+    )
 
 
 @unittest.skipUnless(_ovmf_ready(), "xorriso, GRUB, QEMU and OVMF required")
@@ -180,11 +290,29 @@ class OvmfGrubProbeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             isos = make_isos(base)
-            names = ["ubuntu-24.04-test.iso", "debian-live-test.iso", "archlinux-test.iso", "fedora-test.iso"]
+            names = [
+                "ubuntu-24.04-test.iso",
+                "debian-live-test.iso",
+                "archlinux-test.iso",
+                "fedora-test.iso",
+            ]
             out = base / "probe.img"
             mb.build([(isos[n], n) for n in names], out, probe=True)
             receipt_path = base / "receipt.json"
-            subprocess.run([sys.executable, str(ROOT / "scripts" / "hardware" / "verify_qemu_ovmf_boot.py"), "--image", str(out), "--timeout", "120", "--output", str(receipt_path)], check=True, capture_output=True)
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "hardware" / "verify_qemu_ovmf_boot.py"),
+                    "--image",
+                    str(out),
+                    "--timeout",
+                    "120",
+                    "--output",
+                    str(receipt_path),
+                ],
+                check=True,
+                capture_output=True,
+            )
             text = receipt_path.read_text()
             data = json.loads(text)
             self.assertEqual(data["status"], "passed")
@@ -203,11 +331,32 @@ class OvmfGrubProbeTest(unittest.TestCase):
             with big.open("r+b") as handle:
                 handle.truncate(fat.FAT32_MAX_FILE + 1)
             out = base / "probe-big.img"
-            receipt = mb.build([(big, "Arch"), (isos["ubuntu-24.04-test.iso"], "Ubuntu")], out, probe=True)
-            stores = {e["file_name"]: e["store"] for e in receipt["manifest"]["entries"]}
-            self.assertEqual(stores, {"archlinux-big.iso": "ext4", "ubuntu-24.04-test.iso": "fat32"})
+            receipt = mb.build(
+                [(big, "Arch"), (isos["ubuntu-24.04-test.iso"], "Ubuntu")],
+                out,
+                probe=True,
+            )
+            stores = {
+                e["file_name"]: e["store"] for e in receipt["manifest"]["entries"]
+            }
+            self.assertEqual(
+                stores, {"archlinux-big.iso": "ext4", "ubuntu-24.04-test.iso": "fat32"}
+            )
             receipt_path = base / "receipt-big.json"
-            subprocess.run([sys.executable, str(ROOT / "scripts" / "hardware" / "verify_qemu_ovmf_boot.py"), "--image", str(out), "--timeout", "180", "--output", str(receipt_path)], check=True, capture_output=True)
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "hardware" / "verify_qemu_ovmf_boot.py"),
+                    "--image",
+                    str(out),
+                    "--timeout",
+                    "180",
+                    "--output",
+                    str(receipt_path),
+                ],
+                check=True,
+                capture_output=True,
+            )
             text = receipt_path.read_text()
             self.assertEqual(json.loads(text)["status"], "passed")
             found = set(re.findall(r"ARCWYRE_PROBE_OK ([A-Za-z0-9._-]+\.iso)", text))
