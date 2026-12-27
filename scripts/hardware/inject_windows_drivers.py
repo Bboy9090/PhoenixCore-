@@ -243,8 +243,9 @@ def inject(
         mounted, committed = False, True
         steps.append("unmount-commit")
     finally:
+        discard_failed = None
         if mounted:
-            run(
+            proc = run(
                 [
                     "dism.exe",
                     "/English",
@@ -254,6 +255,16 @@ def inject(
                 ]
             )
             steps.append("unmount-discard")
+            if proc.returncode != 0:
+                discard_failed = (proc.stdout or "")[-300:].strip()
+        if discard_failed is not None:
+            # The image is still registered as mounted. Deleting its folder or
+            # backing file now would leave a damaged mount; keep both and say
+            # where they are.
+            raise DriverError(
+                f"DISM could not discard the mounted image at {mount} (backing file {part}); "
+                f"run 'dism /Cleanup-Mountpoints' as administrator. {discard_failed}".strip()
+            )
         shutil.rmtree(mount, ignore_errors=True)
         if not committed:
             part.unlink(missing_ok=True)
