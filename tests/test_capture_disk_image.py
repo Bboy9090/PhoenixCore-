@@ -101,6 +101,27 @@ class FileSourceTests(unittest.TestCase):
         self.assertEqual(receipt["resumed_from_chunk"], 2)
         self.assertEqual(out.read_bytes(), data)
 
+    def test_resume_recaptures_from_where_the_source_changed(self):
+        source = self.tmp / "changing.bin"
+        original = os.urandom(64)
+        source.write_bytes(original)
+        out = self.tmp / "changing.img"
+        with self.assertRaises(cap.CaptureError):
+            cap.capture(
+                str(source),
+                out,
+                chunk_bytes=16,
+                allow_file_source=True,
+                stop_after_chunks=3,
+            )
+        # Same size, different contents in the second chunk.
+        changed = bytearray(original)
+        changed[20] ^= 0xFF
+        source.write_bytes(bytes(changed))
+        receipt = cap.capture(str(source), out, chunk_bytes=16, allow_file_source=True)
+        self.assertEqual(receipt["resumed_from_chunk"], 1)
+        self.assertEqual(out.read_bytes(), bytes(changed))
+
     def test_resume_restarts_when_source_or_identity_differs(self):
         out = self.tmp / "capture.img"
         with self.assertRaises(cap.CaptureError):
