@@ -64,6 +64,10 @@ if [[ "$ADHOC" == "1" ]]; then
   echo "Ad-hoc test signing: PASS (not Developer ID; cannot be notarized or distributed)"
   echo "signing=adhoc"
 else
+  # Apple Development and Apple Distribution identities also carry a team, but
+  # only a Developer ID Application identity can be notarized and distributed.
+  printf '%s\n' "$DETAILS" | grep -q '^Authority=Developer ID Application' \
+    || fail "the identity is not a Developer ID Application identity; it cannot be notarized or distributed"
   TEAM_ID="$(printf '%s\n' "$DETAILS" | awk -F= '/^TeamIdentifier=/ {print $2; exit}')"
   [[ -n "$TEAM_ID" && "$TEAM_ID" != "not set" ]] || fail "signed app has no TeamIdentifier"
   if [[ -n "$EXPECTED_TEAM_ID" && "$TEAM_ID" != "$EXPECTED_TEAM_ID" ]]; then
