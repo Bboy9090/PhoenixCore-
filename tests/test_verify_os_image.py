@@ -159,9 +159,14 @@ class ChromeOSTests(Base):
         chosen = v.select_chromeos_entry("chromeos-recovery", "hatch", FEED)
         feed = [dict(e, filesize=4096) if e["url"] == chosen["url"] else e for e in FEED]
         r = v.verify(entry=entry, image=self.image("chromeos.bin", b"\0" * 4096), board="hatch", feed_loader=lambda u: feed)
-        self.assertTrue(r["verified"])
+        # Same length but no content digest: never verified, never an authenticity claim.
+        self.assertFalse(r["verified"])
+        self.assertTrue(r["size_matches_feed"])
+        self.assertEqual(r["authenticity_claim"], "not-verified")
         self.assertEqual(r["method"], "chromeos_feed_extracted_size_only")
-        self.assertIn("Only the size", r["trust_note"])
+        self.assertIn("Not verified", r["trust_note"])
+        corrupted = v.verify(entry=entry, image=self.image("chromeos2.bin", b"\1" * 4096), board="hatch", feed_loader=lambda u: feed)
+        self.assertFalse(corrupted["verified"])
 
     def test_ambiguous_unverifiable_and_foreign_host_refused(self):
         a = {"file": "chromeos_1.0.0_foo_recovery_stable-channel_k.bin", "channel": "STABLE", "version": "1.0.0",
