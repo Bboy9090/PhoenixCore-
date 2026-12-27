@@ -176,6 +176,31 @@ class ImageLibraryTests(unittest.TestCase):
         )  # old version untouched
         self.assertEqual((self.library / item["path"]).read_bytes(), State.payload)
 
+    def test_reverified_new_contents_stay_verified_in_the_listing(self):
+        code, result = self.download("--sha256", PAYLOAD_SHA)
+        self.assertEqual(result["item"]["status"], "verified")
+        path = self.library / result["item"]["path"]
+        new = PAYLOAD + b"changed"
+        path.write_bytes(new)
+        new_sha = hashlib.sha256(new).hexdigest()
+        code, listed = self.run_cli("list", "--library", str(self.library))
+        self.assertEqual(listed["items"][0]["status"], "modified")
+        code, again = self.run_cli(
+            "verify",
+            "--library",
+            str(self.library),
+            "--item",
+            result["item"]["id"],
+            "--sha256",
+            new_sha,
+        )
+        self.assertEqual(again["item"]["status"], "verified")
+        self.assertEqual(again["item"]["sha256"], new_sha)
+        code, listed = self.run_cli("list", "--library", str(self.library))
+        self.assertEqual(len(listed["items"]), 1)
+        self.assertEqual(listed["items"][0]["status"], "verified")
+        self.assertEqual(listed["items"][0]["id"], again["item"]["id"])
+
     def test_download_without_checksum_stays_unverified(self):
         code, result = self.download()
         self.assertEqual(code, 0, result)
