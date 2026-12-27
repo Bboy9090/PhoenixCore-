@@ -629,6 +629,21 @@ def _sha256_stream(handle) -> str:
     return h.hexdigest()
 
 
+def _fsync_path(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _fsync_dir(path: Path) -> None:
+    """Make a rename in this folder durable (no-op where folders cannot be opened)."""
+    if os.name == "nt":
+        return
+    _fsync_path(path)
+
+
 def compress_image(raw: Path, fmt: str, expected_sha256: str) -> dict[str, Any]:
     """Compress a verified raw image, prove the result decompresses to it, then remove the raw image."""
     if fmt not in COMPRESSORS:
@@ -638,18 +653,25 @@ def compress_image(raw: Path, fmt: str, expected_sha256: str) -> dict[str, Any]:
     part = final.with_name(final.name + ".part")
     if final.exists():
         raise CaptureError(f"{final.name} already exists; choose a new file name")
-    with raw.open("rb") as src, opener(str(part), "wb") as dst:
-        for block in iter(lambda: src.read(READ_BLOCK), b""):
-            dst.write(block)
-    with opener(str(part), "rb") as check:
-        if _sha256_stream(check) != expected_sha256:
-            part.unlink(missing_ok=True)
-            raise CaptureError(
-                "the compressed image does not decompress to the captured data; the raw image was kept"
-            )
-    with part.open("rb") as handle:
-        compressed_sha256 = _sha256_stream(handle)
+    try:
+        with raw.open("rb") as src, opener(str(part), "wb") as dst:
+            for block in iter(lambda: src.read(READ_BLOCK), b""):
+                dst.write(block)
+        # The archive must be on disk, not only in the cache, before the raw
+        # image (the only other copy) is removed.
+        _fsync_path(part)
+        with opener(str(part), "rb") as check:
+            if _sha256_stream(check) != expected_sha256:
+                raise CaptureError(
+                    "the compressed image does not decompress to the captured data; the raw image was kept"
+                )
+        with part.open("rb") as handle:
+            compressed_sha256 = _sha256_stream(handle)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
     os.replace(part, final)
+    _fsync_dir(final.parent)
     raw.unlink()
     return {
         "format": fmt,
@@ -676,23 +698,28 @@ def expand_image(source: Path, output: Path, expected_sha256: str) -> dict[str, 
     part = output.with_name(output.name + ".part")
     digest = hashlib.sha256()
     offset = skipped = 0
-    with COMPRESSORS[fmt][1](str(source), "rb") as src, part.open("w+b") as out:
-        sparse = mark_sparse(out)
-        for block in iter(lambda: src.read(READ_BLOCK), b""):
-            digest.update(block)
-            if sparse:
-                skipped += write_sparse(out, offset, block)
-            else:
-                out.seek(offset)
-                out.write(block)
-            offset += len(block)
-        out.flush()
-        os.fsync(out.fileno())
-    if digest.hexdigest() != expected_sha256:
+    try:
+        with COMPRESSORS[fmt][1](str(source), "rb") as src, part.open("w+b") as out:
+            sparse = mark_sparse(out)
+            for block in iter(lambda: src.read(READ_BLOCK), b""):
+                digest.update(block)
+                if sparse:
+                    skipped += write_sparse(out, offset, block)
+                else:
+                    out.seek(offset)
+                    out.write(block)
+                offset += len(block)
+            out.flush()
+            os.fsync(out.fileno())
+        if digest.hexdigest() != expected_sha256:
+            raise CaptureError(
+                "the expanded image does not match the capture receipt's SHA-256; nothing was produced"
+            )
+    except BaseException:
+        # A truncated or corrupt archive, or a full disk, must not leave a
+        # drive-sized partial file behind.
         part.unlink(missing_ok=True)
-        raise CaptureError(
-            "the expanded image does not match the capture receipt's SHA-256; nothing was produced"
-        )
+        raise
     os.replace(part, output)
     return {
         "schema": SCHEMA + "-expand",

@@ -201,6 +201,37 @@ class ImageLibraryTests(unittest.TestCase):
         self.assertEqual(listed["items"][0]["status"], "verified")
         self.assertEqual(listed["items"][0]["id"], again["item"]["id"])
 
+    def test_download_is_listed_even_if_its_verification_feed_is_unreachable(self):
+        from unittest import mock
+
+        with mock.patch.object(
+            lib.verify_os_image, "verify", side_effect=OSError("feed unreachable")
+        ):
+            code, result = self.download("--sha256", PAYLOAD_SHA, "--board", "octopus")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["item"]["status"], "failed")
+        self.assertIn("feed unreachable", result["item"]["verification"]["error"])
+        code, listed = self.run_cli("list", "--library", str(self.library))
+        self.assertEqual([i["id"] for i in listed["items"]], [result["item"]["id"]])
+        self.assertEqual(listed["items"][0]["board"], "octopus")
+
+    def test_verify_again_reuses_the_board_given_at_download(self):
+        from unittest import mock
+
+        code, result = self.download("--sha256", PAYLOAD_SHA, "--board", "octopus")
+        seen = {}
+
+        def fake_verify(**kwargs):
+            seen["board"] = kwargs.get("board")
+            return {"verified": True, "image_sha256": PAYLOAD_SHA}
+
+        with mock.patch.object(lib.verify_os_image, "verify", side_effect=fake_verify):
+            code, again = self.run_cli(
+                "verify", "--library", str(self.library), "--item", result["item"]["id"]
+            )
+        self.assertEqual(code, 0, again)
+        self.assertEqual(seen["board"], "octopus")
+
     def test_download_without_checksum_stays_unverified(self):
         code, result = self.download()
         self.assertEqual(code, 0, result)

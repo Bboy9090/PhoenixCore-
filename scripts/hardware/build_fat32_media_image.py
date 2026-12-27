@@ -718,7 +718,9 @@ def read_fat32_files(image: Path, part_off: int) -> dict[str, tuple[int, str]]:
 
         def walk(cluster: int, rel: str) -> None:
             raw = read_clusters(cluster)
-            lfn: dict[int, str] = {}
+            # Raw UTF-16 code units per entry, decoded only once the whole name
+            # is assembled: a surrogate pair can straddle two entries.
+            lfn: dict[int, bytes] = {}
             for i in range(0, len(raw), 32):
                 e = raw[i : i + 32]
                 if e[0] == 0x00:
@@ -729,9 +731,7 @@ def read_fat32_files(image: Path, part_off: int) -> dict[str, tuple[int, str]]:
                 attr = e[11]
                 if attr == 0x0F:
                     order = e[0] & 0x3F
-                    units = e[1:11] + e[14:26] + e[28:32]
-                    text = units.decode("utf-16-le", errors="replace")
-                    lfn[order] = text.split("\x00")[0].replace("\uffff", "")
+                    lfn[order] = e[1:11] + e[14:26] + e[28:32]
                     continue
                 if attr & 0x08:
                     lfn = {}
@@ -741,7 +741,9 @@ def read_fat32_files(image: Path, part_off: int) -> dict[str, tuple[int, str]]:
                     lfn = {}
                     continue
                 if lfn:
-                    name = "".join(lfn[k] for k in sorted(lfn))
+                    units = b"".join(lfn[k] for k in sorted(lfn))
+                    name = units.decode("utf-16-le", errors="replace")
+                    name = name.split("\x00")[0].replace("\uffff", "")
                 else:
                     base, ext = (
                         short[:8].decode("ascii").rstrip(),
