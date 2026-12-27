@@ -41,7 +41,10 @@ MAX_MANIFEST_BYTES = 1024 * 1024
 CHUNK = 1024 * 1024
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$")
 ITEM_RE = re.compile(r"^img-[0-9a-f]{16}$")
-EXTRA_SUFFIXES = {"chromeos_recovery_manifest": {"zip", "bin"}, "apple_signed_installer_bundle": {"pkg"}}
+EXTRA_SUFFIXES = {
+    "chromeos_recovery_manifest": {"zip", "bin"},
+    "apple_signed_installer_bundle": {"pkg"},
+}
 LOCAL_HTTP_ENV = "ARCWYRE_LIBRARY_ALLOW_LOCAL_HTTP"
 
 
@@ -59,6 +62,7 @@ def now_iso() -> str:
 
 # ─── URL policy ──────────────────────────────────────────────────────────────
 
+
 def check_url(url: str) -> str:
     parsed = urllib.parse.urlparse(url.strip())
     local_http = (
@@ -67,9 +71,13 @@ def check_url(url: str) -> str:
         and parsed.hostname in {"127.0.0.1", "localhost"}
     )
     if parsed.scheme != "https" and not local_http:
-        raise LibraryError("insecure_url", f"Only https:// downloads are allowed ({url!r}).")
+        raise LibraryError(
+            "insecure_url", f"Only https:// downloads are allowed ({url!r})."
+        )
     if not parsed.hostname or parsed.username or parsed.password:
-        raise LibraryError("bad_url", "The download URL must name a host and contain no credentials.")
+        raise LibraryError(
+            "bad_url", "The download URL must name a host and contain no credentials."
+        )
     return url.strip()
 
 
@@ -90,16 +98,23 @@ def safe_file_name(name: str, entry: dict[str, Any], explicit: bool = False) -> 
         raise LibraryError("bad_file_name", "The file name must not contain folders.")
     base = decoded.rsplit("/", 1)[-1].strip()
     if not NAME_RE.match(base) or ".." in base:
-        raise LibraryError("bad_file_name", f"Unsafe or unsupported file name {base!r}. Use letters, digits, dots, dashes and underscores.")
+        raise LibraryError(
+            "bad_file_name",
+            f"Unsafe or unsupported file name {base!r}. Use letters, digits, dots, dashes and underscores.",
+        )
     suffix = base.rsplit(".", 1)[-1].lower() if "." in base else ""
     allowed = {str(c).lower() for c in entry.get("expected_container_types", [])}
     allowed |= EXTRA_SUFFIXES.get(str(entry.get("checksum_verification_mode")), set())
     if suffix not in allowed:
-        raise LibraryError("unexpected_file_type", f".{suffix or '?'} is not an expected file type for {entry.get('name')} ({', '.join(sorted(allowed))}).")
+        raise LibraryError(
+            "unexpected_file_type",
+            f".{suffix or '?'} is not an expected file type for {entry.get('name')} ({', '.join(sorted(allowed))}).",
+        )
     return base
 
 
 # ─── Library storage ─────────────────────────────────────────────────────────
+
 
 class Library:
     def __init__(self, root: Path):
@@ -114,7 +129,9 @@ class Library:
     def contained(self, path: Path) -> Path:
         resolved = path.resolve()
         if resolved != self.root and self.root not in resolved.parents:
-            raise LibraryError("outside_library", "Path escapes the image library folder.")
+            raise LibraryError(
+                "outside_library", "Path escapes the image library folder."
+            )
         return resolved
 
     def load(self) -> dict[str, Any]:
@@ -122,7 +139,9 @@ class Library:
             return {"schema": SCHEMA, "items": []}
         data = json.loads(self.index_path.read_text(encoding="utf-8"))
         if data.get("schema") != SCHEMA or not isinstance(data.get("items"), list):
-            raise LibraryError("bad_index", "The image library index is not recognised.")
+            raise LibraryError(
+                "bad_index", "The image library index is not recognised."
+            )
         return data
 
     def save(self, data: dict[str, Any]) -> None:
@@ -158,7 +177,9 @@ class _Lock:
                     self.path.unlink(missing_ok=True)  # stale lock from a crashed run
                     continue
                 if time.time() > deadline:
-                    raise LibraryError("library_busy", "The image library is busy; try again.")
+                    raise LibraryError(
+                        "library_busy", "The image library is busy; try again."
+                    )
                 time.sleep(0.2)
 
     def __exit__(self, *exc):
@@ -168,11 +189,18 @@ class _Lock:
 
 # ─── Download ────────────────────────────────────────────────────────────────
 
+
 class Progress:
     def __init__(self, path: Path | None):
         self.path = path
         self.last = 0.0
-        self.state: dict[str, Any] = {"schema": "bws.image-library-progress/v1", "state": "starting", "downloaded_bytes": 0, "total_bytes": None, "started_at": now_iso()}
+        self.state: dict[str, Any] = {
+            "schema": "bws.image-library-progress/v1",
+            "state": "starting",
+            "downloaded_bytes": 0,
+            "total_bytes": None,
+            "started_at": now_iso(),
+        }
 
     def update(self, force: bool = False, **fields: Any) -> None:
         self.state.update(fields)
@@ -194,14 +222,23 @@ def _parse_content_range(value: str | None) -> tuple[int, int, int | None] | Non
 
 def fetch_small(url: str, limit: int = MAX_MANIFEST_BYTES) -> str:
     check_url(url)
-    with OPENER.open(urllib.request.Request(url, headers={"User-Agent": "ARCWYRE-Drive-ImageLibrary/1"}), timeout=60) as response:
+    with OPENER.open(
+        urllib.request.Request(
+            url, headers={"User-Agent": "ARCWYRE-Drive-ImageLibrary/1"}
+        ),
+        timeout=60,
+    ) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
-        raise LibraryError("manifest_too_large", "The checksum manifest is larger than 1 MiB.")
+        raise LibraryError(
+            "manifest_too_large", "The checksum manifest is larger than 1 MiB."
+        )
     return data.decode("utf-8", errors="replace")
 
 
-def download_to_partial(url: str, part: Path, meta_path: Path, max_bytes: int, progress: Progress) -> tuple[str, int, str]:
+def download_to_partial(
+    url: str, part: Path, meta_path: Path, max_bytes: int, progress: Progress
+) -> tuple[str, int, str]:
     """Download or resume into ``part``. Returns (final_url, size, sha256)."""
     meta: dict[str, Any] = {}
     if part.exists() and meta_path.exists():
@@ -215,7 +252,10 @@ def download_to_partial(url: str, part: Path, meta_path: Path, max_bytes: int, p
         part.unlink(missing_ok=True)
     existing = part.stat().st_size if part.exists() else 0
 
-    headers = {"User-Agent": "ARCWYRE-Drive-ImageLibrary/1", "Accept-Encoding": "identity"}
+    headers = {
+        "User-Agent": "ARCWYRE-Drive-ImageLibrary/1",
+        "Accept-Encoding": "identity",
+    }
     if existing:
         headers["Range"] = f"bytes={existing}-"
         validator = meta.get("etag") or meta.get("last_modified")
@@ -230,8 +270,13 @@ def download_to_partial(url: str, part: Path, meta_path: Path, max_bytes: int, p
         if error.code == 416:
             part.unlink(missing_ok=True)
             meta_path.unlink(missing_ok=True)
-            raise LibraryError("resume_rejected", "The server refused to resume; start the download again.") from error
-        raise LibraryError("http_error", f"The server answered HTTP {error.code}.") from error
+            raise LibraryError(
+                "resume_rejected",
+                "The server refused to resume; start the download again.",
+            ) from error
+        raise LibraryError(
+            "http_error", f"The server answered HTTP {error.code}."
+        ) from error
 
     with response:
         final_url = response.geturl()
@@ -241,10 +286,15 @@ def download_to_partial(url: str, part: Path, meta_path: Path, max_bytes: int, p
         if status == 206 and existing:
             content_range = _parse_content_range(response.headers.get("Content-Range"))
             if not content_range or content_range[0] != existing:
-                raise LibraryError("bad_range", "The server resumed from the wrong position.")
+                raise LibraryError(
+                    "bad_range", "The server resumed from the wrong position."
+                )
             total = content_range[2]
             if meta.get("total") and total and meta["total"] != total:
-                raise LibraryError("file_changed", "The file on the server changed size since the download started; start again.")
+                raise LibraryError(
+                    "file_changed",
+                    "The file on the server changed size since the download started; start again.",
+                )
             with part.open("rb") as handle:
                 for block in iter(lambda: handle.read(CHUNK), b""):
                     hasher.update(block)
@@ -258,7 +308,10 @@ def download_to_partial(url: str, part: Path, meta_path: Path, max_bytes: int, p
             raise LibraryError("http_error", f"Unexpected HTTP {status}.")
 
         if total is not None and total > max_bytes:
-            raise LibraryError("too_large", f"The file is {total} bytes, larger than the {max_bytes}-byte limit.")
+            raise LibraryError(
+                "too_large",
+                f"The file is {total} bytes, larger than the {max_bytes}-byte limit.",
+            )
         meta = {
             "url": url,
             "final_url": final_url,
@@ -268,23 +321,37 @@ def download_to_partial(url: str, part: Path, meta_path: Path, max_bytes: int, p
         }
         meta_path.write_text(json.dumps(meta), encoding="utf-8")
         received = existing
-        progress.update(force=True, state="downloading", downloaded_bytes=received, total_bytes=total, final_url=final_url)
+        progress.update(
+            force=True,
+            state="downloading",
+            downloaded_bytes=received,
+            total_bytes=total,
+            final_url=final_url,
+        )
         with part.open(mode) as out:
             while True:
                 try:
                     block = response.read(CHUNK)
                 except (OSError, urllib.error.URLError) as error:
-                    raise LibraryError("interrupted", f"Download interrupted after {received} bytes; it can resume. ({error})") from error
+                    raise LibraryError(
+                        "interrupted",
+                        f"Download interrupted after {received} bytes; it can resume. ({error})",
+                    ) from error
                 if not block:
                     break
                 received += len(block)
                 if received > max_bytes or (total is not None and received > total):
-                    raise LibraryError("too_large", "The server sent more data than announced.")
+                    raise LibraryError(
+                        "too_large", "The server sent more data than announced."
+                    )
                 out.write(block)
                 hasher.update(block)
                 progress.update(downloaded_bytes=received)
         if total is not None and received != total:
-            raise LibraryError("interrupted", f"Download stopped at {received} of {total} bytes; it can resume.")
+            raise LibraryError(
+                "interrupted",
+                f"Download stopped at {received} of {total} bytes; it can resume.",
+            )
         return final_url, received, hasher.hexdigest()
 
 
@@ -300,13 +367,30 @@ def _item_id(entry_id: str, sha256: str) -> str:
     return "img-" + hashlib.sha256(f"{entry_id}|{sha256}".encode()).hexdigest()[:16]
 
 
-def _verify_item(lib: Library, item: dict[str, Any], entry: dict[str, Any], sha256: str | None, manifest_text: str | None, board: str | None) -> dict[str, Any]:
+def _verify_item(
+    lib: Library,
+    item: dict[str, Any],
+    entry: dict[str, Any],
+    sha256: str | None,
+    manifest_text: str | None,
+    board: str | None,
+) -> dict[str, Any]:
     image = lib.contained(lib.root / item["path"])
     try:
-        receipt = verify_os_image.verify(entry=entry, image=image, sha256=sha256, manifest_text=manifest_text, board=board)
+        receipt = verify_os_image.verify(
+            entry=entry,
+            image=image,
+            sha256=sha256,
+            manifest_text=manifest_text,
+            board=board,
+        )
     except verify_os_image.VerificationError as error:
         item["status"] = "failed"
-        item["verification"] = {"verified": False, "error": str(error), "checked_at": now_iso()}
+        item["verification"] = {
+            "verified": False,
+            "error": str(error),
+            "checked_at": now_iso(),
+        }
         return item
     item["status"] = "verified" if receipt.get("verified") else "failed"
     item["verification"] = receipt
@@ -325,11 +409,19 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
     part = lib.partial / f"{key}.part"
     meta_path = lib.partial / f"{key}.json"
     progress = Progress(args.progress_file)
-    progress.update(force=True, state="starting", catalog_entry_id=entry["id"], file_name=name)
+    progress.update(
+        force=True, state="starting", catalog_entry_id=entry["id"], file_name=name
+    )
     try:
-        final_url, size, sha = download_to_partial(url, part, meta_path, args.max_bytes, progress)
+        final_url, size, sha = download_to_partial(
+            url, part, meta_path, args.max_bytes, progress
+        )
     except LibraryError as error:
-        progress.update(force=True, state="interrupted" if error.code == "interrupted" else "failed", error=str(error))
+        progress.update(
+            force=True,
+            state="interrupted" if error.code == "interrupted" else "failed",
+            error=str(error),
+        )
         raise
 
     manifest_text = None
@@ -385,9 +477,13 @@ def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
         entry = verify_os_image.load_entry(args.catalog, item["catalog_entry_id"])
         manifest_text = None
         if args.manifest:
-            manifest_text = Path(args.manifest).read_text(encoding="utf-8", errors="replace")
+            manifest_text = Path(args.manifest).read_text(
+                encoding="utf-8", errors="replace"
+            )
         elif item.get("manifest_path"):
-            manifest_text = lib.contained(lib.root / item["manifest_path"]).read_text(encoding="utf-8", errors="replace")
+            manifest_text = lib.contained(lib.root / item["manifest_path"]).read_text(
+                encoding="utf-8", errors="replace"
+            )
         _verify_item(lib, item, entry, args.sha256, manifest_text, args.board)
         lib.save(data)
     return {"ok": True, "item": item}
@@ -404,7 +500,9 @@ def _refresh_status(lib: Library, item: dict[str, Any], rehash: bool) -> dict[st
         view["status"] = "missing"
         return view
     stat = path.stat()
-    changed = stat.st_size != item.get("size_bytes") or stat.st_mtime_ns != item.get("mtime_ns")
+    changed = stat.st_size != item.get("size_bytes") or stat.st_mtime_ns != item.get(
+        "mtime_ns"
+    )
     if rehash or changed:
         if _hash_file(path) != item.get("sha256"):
             view["status"] = "modified"
@@ -423,8 +521,20 @@ def cmd_list(args: argparse.Namespace) -> dict[str, Any]:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
         except ValueError:
             continue
-        partials.append({"url": meta.get("url"), "downloaded_bytes": part.stat().st_size if part.exists() else 0, "total_bytes": meta.get("total")})
-    return {"ok": True, "schema": SCHEMA, "library": str(lib.root), "items": items, "partial_downloads": partials}
+        partials.append(
+            {
+                "url": meta.get("url"),
+                "downloaded_bytes": part.stat().st_size if part.exists() else 0,
+                "total_bytes": meta.get("total"),
+            }
+        )
+    return {
+        "ok": True,
+        "schema": SCHEMA,
+        "library": str(lib.root),
+        "items": items,
+        "partial_downloads": partials,
+    }
 
 
 def cmd_remove(args: argparse.Namespace) -> dict[str, Any]:
@@ -441,7 +551,9 @@ def cmd_remove(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--catalog", type=Path, default=verify_os_image.DEFAULT_CATALOG)
     sub = parser.add_subparsers(dest="command", required=True)
     d = sub.add_parser("download")
@@ -468,14 +580,23 @@ def main(argv: list[str] | None = None) -> int:
     rm.add_argument("--library", type=Path, required=True)
     rm.add_argument("--item", required=True)
     args = parser.parse_args(argv)
-    handlers = {"download": cmd_download, "verify": cmd_verify, "list": cmd_list, "remove": cmd_remove}
+    handlers = {
+        "download": cmd_download,
+        "verify": cmd_verify,
+        "list": cmd_list,
+        "remove": cmd_remove,
+    }
     try:
         result = handlers[args.command](args)
     except LibraryError as error:
         print(json.dumps({"ok": False, "error": error.code, "detail": str(error)}))
         return 3 if error.code == "interrupted" else 2
     except verify_os_image.VerificationError as error:
-        print(json.dumps({"ok": False, "error": "verification_error", "detail": str(error)}))
+        print(
+            json.dumps(
+                {"ok": False, "error": "verification_error", "detail": str(error)}
+            )
+        )
         return 2
     print(json.dumps(result))
     return 0
