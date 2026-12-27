@@ -401,6 +401,7 @@ const TRUSTED_HELPERS: &[(&str, &str)] = &[
     ("capture_windows_restore_target_boot_metadata.py", RESTORE_TARGET_BOOT_METADATA_SOURCE),
     ("write_windows_sacrificial_drive.py", SACRIFICIAL_WRITER_SOURCE),
     ("write_posix_sacrificial_drive.py", POSIX_WRITER_SOURCE),
+    ("capture_disk_image.py", DISK_CAPTURE_SOURCE),
     ("verify_os_image.py", OS_IMAGE_VERIFIER_SOURCE),
     ("os_image_catalog.json", os_catalog::EMBEDDED_CATALOG_JSON),
 ];
