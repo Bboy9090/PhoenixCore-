@@ -409,6 +409,7 @@ const TRUSTED_HELPERS: &[(&str, &str)] = &[
     ("build_macos_installer_image.py", MACOS_INSTALLER_SOURCE),
     ("verify_os_image.py", OS_IMAGE_VERIFIER_SOURCE),
     ("os_image_catalog.json", os_catalog::EMBEDDED_CATALOG_JSON),
+    ("collect_diagnostics.py", diagnostics::COLLECTOR_SOURCE),
 ];
 
 #[cfg(not(feature = "store-safe"))]
@@ -536,6 +537,8 @@ fn bridge_directory() -> Result<PathBuf, String> {
         os_catalog::EMBEDDED_CATALOG_JSON,
     )
     .map_err(|error| format!("cannot stage embedded OS image catalog: {error}"))?;
+    fs::write(directory.join("collect_diagnostics.py"), diagnostics::COLLECTOR_SOURCE)
+        .map_err(|error| format!("cannot stage the diagnostics collector: {error}"))?;
     Ok(directory)
 }
 
