@@ -50,6 +50,15 @@ LABEL_PATTERNS = [
     re.compile(r"search\s+[^\n]*--label\s+['\"]?([^\s'\"]+)"),
 ]
 MAX_FILES = 200_000
+WINDOWS_FORBIDDEN = set('<>:"|?*')
+WINDOWS_DEVICE_NAMES = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{n}" for n in range(1, 10)),
+    *(f"LPT{n}" for n in range(1, 10)),
+}
 
 
 class FileCopyError(RuntimeError):
@@ -200,6 +209,17 @@ def extract(iso_path: Path, dest: Path) -> dict[str, Any]:
                         f"the ISO contains an unsafe file name: {name!r}"
                     )
                 path = f"{rel}/{name}" if rel else name
+                # Names Windows rewrites or refuses (and FAT32 cannot store) would
+                # alias another file or fail part-way through on a Windows host.
+                stem = name.split(".")[0].upper()
+                if (
+                    name[-1] in ". "
+                    or any(c in WINDOWS_FORBIDDEN or ord(c) < 32 for c in name)
+                    or stem in WINDOWS_DEVICE_NAMES
+                ):
+                    raise FileCopyError(
+                        f'{path} is not a name FAT32 and Windows can store (trailing dot or space, a reserved device name, or one of <>:"|?*)'
+                    )
                 if entry["multi_extent"] or (name in seen_exact and not entry["dir"]):
                     # A file stored in several extents repeats its record.
                     raise FileCopyError(
