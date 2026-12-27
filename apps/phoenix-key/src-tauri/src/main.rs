@@ -3653,7 +3653,6 @@ mod tests {
     };
     use serde_json::json;
 
-    #[cfg(not(feature = "store-safe"))]
     #[test]
     fn helper_error_envelopes_are_passed_on() {
         assert_eq!(super::helper_error_envelope(b"noise\n{\"ok\": false, \"error\": \"bad index\"}\n").as_deref(), Some("bad index"));
@@ -3662,6 +3661,7 @@ mod tests {
         assert_eq!(super::helper_error_envelope(b"Traceback"), None);
     }
 
+    #[cfg(not(feature = "store-safe"))]
     #[test]
     fn interrupted_capture_of_the_same_drive_is_reused() {
         let dir = std::env::temp_dir().join(format!("arcwyre-pending-capture-{}", std::process::id()));
