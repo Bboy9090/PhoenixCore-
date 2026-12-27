@@ -6,6 +6,7 @@ signs it ad-hoc through sign-developer-id.sh's test mode, and checks that
 notarize.sh refuses anything that is not Developer ID signed. No Apple
 credentials are used and nothing is submitted to Apple.
 """
+
 from __future__ import annotations
 
 import json
@@ -23,13 +24,19 @@ APP_DIR = ROOT / "apps" / "phoenix-key"
 MACOS = APP_DIR / "scripts" / "macos"
 CHECK = MACOS / "check-release-config.py"
 SCRIPTS = sorted(MACOS.glob("*.sh"))
-CONF = json.loads((APP_DIR / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+CONF = json.loads(
+    (APP_DIR / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")
+)
 
 
 def run(args, env=None, cwd=APP_DIR):
-    full_env = {k: v for k, v in os.environ.items() if not k.startswith(("ARCWYRE_", "APPLE_"))}
+    full_env = {
+        k: v for k, v in os.environ.items() if not k.startswith(("ARCWYRE_", "APPLE_"))
+    }
     full_env.update(env or {})
-    return subprocess.run(args, cwd=cwd, env=full_env, capture_output=True, text=True, timeout=300)
+    return subprocess.run(
+        args, cwd=cwd, env=full_env, capture_output=True, text=True, timeout=300
+    )
 
 
 class StaticTests(unittest.TestCase):
@@ -50,13 +57,21 @@ class StaticTests(unittest.TestCase):
         self.assertEqual(report["identifier"], CONF["tauri"]["bundle"]["identifier"])
 
     def test_policy_rejects_weakened_configs(self):
-        base = json.loads((APP_DIR / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+        base = json.loads(
+            (APP_DIR / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")
+        )
         cases = {
             "allow-jit": ({"com.apple.security.cs.allow-jit": True}, {}),
-            "library validation": ({"com.apple.security.cs.disable-library-validation": True}, {}),
+            "library validation": (
+                {"com.apple.security.cs.disable-library-validation": True},
+                {},
+            ),
             "sandboxed": ({"com.apple.security.app-sandbox": True}, {}),
             "no runtime": ({}, {"hardenedRuntime": False}),
-            "committed identity": ({}, {"signingIdentity": "Developer ID Application: Someone (ABCDE12345)"}),
+            "committed identity": (
+                {},
+                {"signingIdentity": "Developer ID Application: Someone (ABCDE12345)"},
+            ),
             "no entitlements": (None, {}),
         }
         for label, (entitlements, macos_overrides) in cases.items():
@@ -70,18 +85,41 @@ class StaticTests(unittest.TestCase):
                     (Path(tmp) / "ent.plist").write_bytes(plistlib.dumps(entitlements))
                     macos["entitlements"] = "ent.plist"
                 (Path(tmp) / "tauri.conf.json").write_text(json.dumps(conf))
-                result = run([sys.executable, str(CHECK), "--config", str(Path(tmp) / "tauri.conf.json")])
-                self.assertEqual(result.returncode, 1, f"{label} should fail: {result.stdout}")
+                result = run(
+                    [
+                        sys.executable,
+                        str(CHECK),
+                        "--config",
+                        str(Path(tmp) / "tauri.conf.json"),
+                    ]
+                )
+                self.assertEqual(
+                    result.returncode, 1, f"{label} should fail: {result.stdout}"
+                )
                 self.assertTrue(json.loads(result.stdout)["problems"])
 
     def test_refusals_without_credentials(self):
         with tempfile.TemporaryDirectory() as tmp:
             app = Path(tmp) / "Fake.app"
             app.mkdir()
-            sign = run(["bash", str(MACOS / "sign-developer-id.sh"), str(app), str(Path(tmp) / "Out.app")])
+            sign = run(
+                [
+                    "bash",
+                    str(MACOS / "sign-developer-id.sh"),
+                    str(app),
+                    str(Path(tmp) / "Out.app"),
+                ]
+            )
             self.assertNotEqual(sign.returncode, 0)
             self.assertFalse((Path(tmp) / "Out.app").exists())
-            notarize = run(["bash", str(MACOS / "notarize.sh"), str(app), str(Path(tmp) / "r.json")])
+            notarize = run(
+                [
+                    "bash",
+                    str(MACOS / "notarize.sh"),
+                    str(app),
+                    str(Path(tmp) / "r.json"),
+                ]
+            )
             self.assertNotEqual(notarize.returncode, 0)
             self.assertFalse((Path(tmp) / "r.json").exists())
             if sys.platform == "darwin":
@@ -92,7 +130,9 @@ class StaticTests(unittest.TestCase):
                 self.assertIn("needs macOS", notarize.stderr)
 
 
-@unittest.skipUnless(sys.platform == "darwin" and shutil.which("clang"), "needs macOS with clang")
+@unittest.skipUnless(
+    sys.platform == "darwin" and shutil.which("clang"), "needs macOS with clang"
+)
 class AdhocSigningOnMacTest(unittest.TestCase):
     def make_app(self, tmp: Path) -> Path:
         app = tmp / "ARCWYRE Drive.app"
@@ -100,15 +140,44 @@ class AdhocSigningOnMacTest(unittest.TestCase):
         (app / "Contents" / "Frameworks").mkdir()
         source = tmp / "main.c"
         source.write_text("int main(void){return 0;}\n")
-        subprocess.run(["clang", "-arch", "arm64", "-arch", "x86_64", "-o", str(app / "Contents/MacOS/arcwyre-drive"), str(source)], check=True)
-        subprocess.run(["clang", "-arch", "arm64", "-arch", "x86_64", "-dynamiclib", "-o", str(app / "Contents/Frameworks/libhelper.dylib"), str(source)], check=True)
-        (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps({
-            "CFBundleIdentifier": CONF["tauri"]["bundle"]["identifier"],
-            "CFBundleShortVersionString": CONF["package"]["version"],
-            "CFBundleVersion": CONF["package"]["version"],
-            "CFBundleExecutable": "arcwyre-drive",
-            "CFBundlePackageType": "APPL",
-        }))
+        subprocess.run(
+            [
+                "clang",
+                "-arch",
+                "arm64",
+                "-arch",
+                "x86_64",
+                "-o",
+                str(app / "Contents/MacOS/arcwyre-drive"),
+                str(source),
+            ],
+            check=True,
+        )
+        subprocess.run(
+            [
+                "clang",
+                "-arch",
+                "arm64",
+                "-arch",
+                "x86_64",
+                "-dynamiclib",
+                "-o",
+                str(app / "Contents/Frameworks/libhelper.dylib"),
+                str(source),
+            ],
+            check=True,
+        )
+        (app / "Contents" / "Info.plist").write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleIdentifier": CONF["tauri"]["bundle"]["identifier"],
+                    "CFBundleShortVersionString": CONF["package"]["version"],
+                    "CFBundleVersion": CONF["package"]["version"],
+                    "CFBundleExecutable": "arcwyre-drive",
+                    "CFBundlePackageType": "APPL",
+                }
+            )
+        )
         return app
 
     def test_verify_sign_adhoc_and_notarize_refusal(self):
@@ -116,27 +185,47 @@ class AdhocSigningOnMacTest(unittest.TestCase):
             tmp = Path(raw)
             app = self.make_app(tmp)
 
-            unsigned = run(["bash", str(MACOS / "release-preflight.sh"), str(app)], env={"ARCWYRE_REQUIRE_UNIVERSAL": "1"})
+            unsigned = run(
+                ["bash", str(MACOS / "release-preflight.sh"), str(app)],
+                env={"ARCWYRE_REQUIRE_UNIVERSAL": "1"},
+            )
             self.assertEqual(unsigned.returncode, 0, unsigned.stderr + unsigned.stdout)
             self.assertIn("architectures=", unsigned.stdout)
             self.assertRegex(unsigned.stdout, r"signing=(unsigned|adhoc)")
 
             out = tmp / "ARCWYRE Drive (Developer ID).app"
-            signed = run(["bash", str(MACOS / "sign-developer-id.sh"), str(app), str(out)], env={"ARCWYRE_SIGNING_TEST_ADHOC": "1"})
+            signed = run(
+                ["bash", str(MACOS / "sign-developer-id.sh"), str(app), str(out)],
+                env={"ARCWYRE_SIGNING_TEST_ADHOC": "1"},
+            )
             self.assertEqual(signed.returncode, 0, signed.stderr + signed.stdout)
             self.assertIn("signing=adhoc", signed.stdout)
             self.assertIn("hardened_runtime=true", signed.stdout)
-            nested = run(["codesign", "-dv", "--verbose=4", str(out / "Contents/Frameworks/libhelper.dylib")])
+            nested = run(
+                [
+                    "codesign",
+                    "-dv",
+                    "--verbose=4",
+                    str(out / "Contents/Frameworks/libhelper.dylib"),
+                ]
+            )
             self.assertIn("Signature=adhoc", nested.stderr)
 
-            again = run(["bash", str(MACOS / "sign-developer-id.sh"), str(app), str(out)], env={"ARCWYRE_SIGNING_TEST_ADHOC": "1"})
+            again = run(
+                ["bash", str(MACOS / "sign-developer-id.sh"), str(app), str(out)],
+                env={"ARCWYRE_SIGNING_TEST_ADHOC": "1"},
+            )
             self.assertNotEqual(again.returncode, 0)
             self.assertIn("already exists", again.stderr)
 
-            refused = run(["bash", str(MACOS / "notarize.sh"), str(out), str(tmp / "r.json")],
-                          env={"ARCWYRE_NOTARY_KEYCHAIN_PROFILE": "unused-test-profile"})
+            refused = run(
+                ["bash", str(MACOS / "notarize.sh"), str(out), str(tmp / "r.json")],
+                env={"ARCWYRE_NOTARY_KEYCHAIN_PROFILE": "unused-test-profile"},
+            )
             self.assertNotEqual(refused.returncode, 0)
-            self.assertIn("not signed with a Developer ID Application identity", refused.stderr)
+            self.assertIn(
+                "not signed with a Developer ID Application identity", refused.stderr
+            )
             self.assertFalse((tmp / "r.json").exists())
 
 

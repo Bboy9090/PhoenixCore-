@@ -94,7 +94,9 @@ class Fat32ImageTests(unittest.TestCase):
         with self.image.open("rb") as src, part.open("wb") as dst:
             src.seek(self.receipt["partition_start_bytes"])
             shutil.copyfileobj(src, dst)
-        result = subprocess.run(["fsck.fat", "-n", "-v", str(part)], capture_output=True, text=True)
+        result = subprocess.run(
+            ["fsck.fat", "-n", "-v", str(part)], capture_output=True, text=True
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         part.unlink()
 
@@ -103,7 +105,9 @@ class Fat32ImageTests(unittest.TestCase):
         env = {**os.environ, "LC_ALL": "C.UTF-8", "MTOOLS_SKIP_CHECK": "1"}
         target = f"{self.image}@@{self.receipt['partition_start_bytes']}"
         for rel, digest in self.expected.items():
-            out = subprocess.run(["mcopy", "-i", target, f"::{rel}", "-"], capture_output=True, env=env)
+            out = subprocess.run(
+                ["mcopy", "-i", target, f"::{rel}", "-"], capture_output=True, env=env
+            )
             self.assertEqual(out.returncode, 0, (rel, out.stderr))
             self.assertEqual(hashlib.sha256(out.stdout).hexdigest(), digest, rel)
 
@@ -116,7 +120,19 @@ class Fat32ImageTests(unittest.TestCase):
         "needs root, losetup and a kernel with vfat",
     )
     def test_linux_kernel_parses_gpt_and_mounts_read_only(self):
-        loop = subprocess.run(["losetup", "--find", "--show", "--partscan", "--read-only", str(self.image)], capture_output=True, text=True, check=True).stdout.strip()
+        loop = subprocess.run(
+            [
+                "losetup",
+                "--find",
+                "--show",
+                "--partscan",
+                "--read-only",
+                str(self.image),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
         if not Path(f"{loop}p1").exists():
             subprocess.run(["losetup", "-d", loop], check=True)
             self.skipTest("kernel did not create loop partition devices")
@@ -125,7 +141,11 @@ class Fat32ImageTests(unittest.TestCase):
         try:
             if shutil.which("udevadm"):
                 subprocess.run(["udevadm", "settle"], capture_output=True)
-            subprocess.run(["mount", "-o", "ro,utf8", "-t", "vfat", f"{loop}p1", str(mount)], check=True, capture_output=True)
+            subprocess.run(
+                ["mount", "-o", "ro,utf8", "-t", "vfat", f"{loop}p1", str(mount)],
+                check=True,
+                capture_output=True,
+            )
             try:
                 for rel, digest in self.expected.items():
                     self.assertEqual(sha(mount / rel.lstrip("/")), digest, rel)
@@ -197,7 +217,11 @@ def _qemu_ready() -> bool:
     import verify_qemu_ovmf_boot as q
 
     tools, missing = q.find_self_test_toolchain()
-    return not missing and q.find_qemu_binary() is not None and q.find_ovmf_firmware() is not None
+    return (
+        not missing
+        and q.find_qemu_binary() is not None
+        and q.find_ovmf_firmware() is not None
+    )
 
 
 @unittest.skipUnless(_qemu_ready(), "clang, lld-link, QEMU and OVMF required")
@@ -210,15 +234,56 @@ class OvmfBootTest(unittest.TestCase):
             efi_dir = base / "src" / "efi" / "boot"
             efi_dir.mkdir(parents=True)
             (base / "boot.c").write_text(q.UEFI_MARKER_C)
-            subprocess.run(["clang", "-target", "x86_64-windows-msvc", "-ffreestanding", "-fno-stack-protector", "-fno-builtin", "-fshort-wchar", "-c", str(base / "boot.c"), "-o", str(base / "boot.obj")], check=True)
+            subprocess.run(
+                [
+                    "clang",
+                    "-target",
+                    "x86_64-windows-msvc",
+                    "-ffreestanding",
+                    "-fno-stack-protector",
+                    "-fno-builtin",
+                    "-fshort-wchar",
+                    "-c",
+                    str(base / "boot.c"),
+                    "-o",
+                    str(base / "boot.obj"),
+                ],
+                check=True,
+            )
             tools, _ = q.find_self_test_toolchain()
-            subprocess.run([str(tools["lld-link"]), "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib", "/machine:x64", f"/out:{efi_dir / 'bootx64.efi'}", str(base / "boot.obj")], check=True)
+            subprocess.run(
+                [
+                    str(tools["lld-link"]),
+                    "/subsystem:efi_application",
+                    "/entry:efi_main",
+                    "/nodefaultlib",
+                    "/machine:x64",
+                    f"/out:{efi_dir / 'bootx64.efi'}",
+                    str(base / "boot.obj"),
+                ],
+                check=True,
+            )
             (base / "src" / "sources").mkdir()
-            (base / "src" / "sources" / "install.swm").write_bytes(os.urandom(2_000_000))
+            (base / "src" / "sources" / "install.swm").write_bytes(
+                os.urandom(2_000_000)
+            )
             image = base / "boot.img"
             fat.build_image(base / "src", image)
             receipt_path = base / "receipt.json"
-            subprocess.run([sys.executable, str(ROOT / "scripts" / "hardware" / "verify_qemu_ovmf_boot.py"), "--image", str(image), "--timeout", "90", "--output", str(receipt_path)], check=True, capture_output=True)
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "hardware" / "verify_qemu_ovmf_boot.py"),
+                    "--image",
+                    str(image),
+                    "--timeout",
+                    "90",
+                    "--output",
+                    str(receipt_path),
+                ],
+                check=True,
+                capture_output=True,
+            )
             receipt = json.loads(receipt_path.read_text())
             self.assertEqual(receipt["status"], "passed")
             self.assertTrue(receipt["boot_verified"])

@@ -49,7 +49,10 @@ def now_iso() -> str:
 # ─── Source ──────────────────────────────────────────────────────────────────
 
 WIN_DISK = re.compile(r"^\\\\\.\\PHYSICALDRIVE(\d{1,3})$", re.IGNORECASE)
-WIN_PART = re.compile(r"^\\\\\?\\GLOBALROOT\\Device\\Harddisk(\d{1,3})\\Partition([1-9]\d{0,2})$", re.IGNORECASE)
+WIN_PART = re.compile(
+    r"^\\\\\?\\GLOBALROOT\\Device\\Harddisk(\d{1,3})\\Partition([1-9]\d{0,2})$",
+    re.IGNORECASE,
+)
 MAC_DEV = re.compile(r"^/dev/r?disk(\d+)(s\d+)?$")
 IOCTL_DISK_GET_LENGTH_INFO = 0x0007405C
 READ_BLOCK = 8 * 1024 * 1024
@@ -114,9 +117,16 @@ def source_whole_disk(path: str, sys_root: Path = Path("/sys")) -> str:
 
 
 def _powershell_json(script: str, run: Callable[..., Any] = subprocess.run) -> Any:
-    proc = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=60)
+    proc = run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
     if proc.returncode != 0:
-        raise CaptureError(f"Windows storage query failed: {(proc.stderr or proc.stdout).strip()[:300]}")
+        raise CaptureError(
+            f"Windows storage query failed: {(proc.stderr or proc.stdout).strip()[:300]}"
+        )
     text = (proc.stdout or "").strip()
     return json.loads(text) if text else None
 
@@ -133,17 +143,25 @@ def windows_mount_points(partition: dict[str, Any]) -> list[str]:
     if isinstance(letter, str) and len(letter) == 1 and letter.isalpha():
         points.append(f"{letter.upper()}:\\")
     for access in _as_list(partition.get("AccessPaths")):
-        if isinstance(access, str) and not access.startswith("\\\\?\\Volume{") and f"{access[:3].upper()}" not in points:
+        if (
+            isinstance(access, str)
+            and not access.startswith("\\\\?\\Volume{")
+            and f"{access[:3].upper()}" not in points
+        ):
             points.append(access)
     return points
 
 
-def windows_source_check(path: str, query: Callable[[str], Any] | None = None) -> dict[str, Any]:
+def windows_source_check(
+    path: str, query: Callable[[str], Any] | None = None
+) -> dict[str, Any]:
     """Refuse the boot/system disk and anything mounted. Returns the disk facts."""
     query = query or _powershell_json
     m = WIN_PART.match(path) or WIN_DISK.match(path)
     if not m:
-        raise CaptureError("source must be a drive or partition such as \\\\.\\PHYSICALDRIVE2 or \\\\?\\GLOBALROOT\\Device\\Harddisk2\\Partition1")
+        raise CaptureError(
+            "source must be a drive or partition such as \\\\.\\PHYSICALDRIVE2 or \\\\?\\GLOBALROOT\\Device\\Harddisk2\\Partition1"
+        )
     disk = int(m.group(1))
     partition_number = int(m.group(2)) if WIN_PART.match(path) else None
     facts = query(
@@ -154,7 +172,9 @@ def windows_source_check(path: str, query: Callable[[str], Any] | None = None) -
     if not isinstance(facts, dict):
         raise CaptureError(f"disk {disk} was not found")
     if facts.get("IsBoot") or facts.get("IsSystem"):
-        raise CaptureError(f"disk {disk} is the Windows boot or system disk; it cannot be captured while Windows runs from it")
+        raise CaptureError(
+            f"disk {disk} is the Windows boot or system disk; it cannot be captured while Windows runs from it"
+        )
     partitions = [p for p in _as_list(facts.get("Partitions")) if isinstance(p, dict)]
     if partition_number is not None:
         chosen = [p for p in partitions if p.get("PartitionNumber") == partition_number]
@@ -163,7 +183,9 @@ def windows_source_check(path: str, query: Callable[[str], Any] | None = None) -
         partitions = chosen
     mounted = [point for p in partitions for point in windows_mount_points(p)]
     if mounted:
-        raise CaptureError(f"remove the drive letter or mount point first ({', '.join(mounted)}); a mounted volume can change during capture")
+        raise CaptureError(
+            f"remove the drive letter or mount point first ({', '.join(mounted)}); a mounted volume can change during capture"
+        )
     return facts
 
 
@@ -184,13 +206,26 @@ def _windows_length(fd: int) -> int:
     handle = wintypes.HANDLE(msvcrt.get_osfhandle(fd))
     length = ctypes.c_longlong(0)
     returned = wintypes.DWORD(0)
-    ok = ctypes.windll.kernel32.DeviceIoControl(handle, IOCTL_DISK_GET_LENGTH_INFO, None, 0, ctypes.byref(length), 8, ctypes.byref(returned), None)
+    ok = ctypes.windll.kernel32.DeviceIoControl(
+        handle,
+        IOCTL_DISK_GET_LENGTH_INFO,
+        None,
+        0,
+        ctypes.byref(length),
+        8,
+        ctypes.byref(returned),
+        None,
+    )
     if not ok:
-        raise CaptureError(f"cannot read the source size (Windows error {ctypes.GetLastError()})")
+        raise CaptureError(
+            f"cannot read the source size (Windows error {ctypes.GetLastError()})"
+        )
     return int(length.value)
 
 
-def mac_mounted_on_source(source: str, mount_output: str, info_of: Callable[[str], dict[str, Any]]) -> list[str]:
+def mac_mounted_on_source(
+    source: str, mount_output: str, info_of: Callable[[str], dict[str, Any]]
+) -> list[str]:
     """Mounted devices that live on `source` (a whole disk or a partition), APFS volumes included."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import write_posix_sacrificial_drive as writer
@@ -207,7 +242,11 @@ def mac_mounted_on_source(source: str, mount_output: str, info_of: Callable[[str
             hits.append(device)
             continue
         info = info_of(device)
-        stores = [s.get("APFSPhysicalStore") for s in (info.get("APFSPhysicalStores") or []) if isinstance(s, dict)]
+        stores = [
+            s.get("APFSPhysicalStore")
+            for s in (info.get("APFSPhysicalStores") or [])
+            if isinstance(s, dict)
+        ]
         if is_partition:
             if any(f"/dev/{store}" == src for store in stores if store):
                 hits.append(device)
@@ -223,18 +262,24 @@ def mac_mounted_on_source(source: str, mount_output: str, info_of: Callable[[str
 def _mac_info(ident: str) -> dict[str, Any]:
     import plistlib
 
-    out = subprocess.run(["diskutil", "info", "-plist", ident], capture_output=True).stdout
+    out = subprocess.run(
+        ["diskutil", "info", "-plist", ident], capture_output=True
+    ).stdout
     return plistlib.loads(out) if out else {}
 
 
 def open_source(path: str, allow_file: bool) -> DriveReader:
     """Open the source read-only (refusing mounted/busy sources)."""
     if allow_file and Path(path).is_file():
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_CLOEXEC", 0))
+        fd = os.open(
+            path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_CLOEXEC", 0)
+        )
         return DriveReader(fd, os.fstat(fd).st_size, windows=os.name == "nt")
     if sys.platform == "win32":
         if not _windows_admin():
-            raise CaptureError("Windows drive capture needs ARCWYRE Drive to run as administrator")
+            raise CaptureError(
+                "Windows drive capture needs ARCWYRE Drive to run as administrator"
+            )
         windows_source_check(path)
         try:
             fd = os.open(path, os.O_RDONLY | os.O_BINARY)
@@ -248,23 +293,37 @@ def open_source(path: str, allow_file: bool) -> DriveReader:
         reader = DriveReader(fd, size, windows=True)
     elif sys.platform.startswith("linux"):
         if not path.startswith("/dev/"):
-            raise CaptureError("source must be a drive or partition such as /dev/sdb or /dev/sdb1")
+            raise CaptureError(
+                "source must be a drive or partition such as /dev/sdb or /dev/sdb1"
+            )
         try:
             fd = os.open(path, os.O_RDONLY | os.O_EXCL | getattr(os, "O_CLOEXEC", 0))
         except OSError as error:
-            raise CaptureError(f"cannot open {path} exclusively; unmount it (and every partition on it) first ({error})") from error
+            raise CaptureError(
+                f"cannot open {path} exclusively; unmount it (and every partition on it) first ({error})"
+            ) from error
         size = os.lseek(fd, 0, os.SEEK_END)
         os.lseek(fd, 0, os.SEEK_SET)
         reader = DriveReader(fd, size)
     elif sys.platform == "darwin":
         if not MAC_DEV.match(path):
-            raise CaptureError("source must be a drive or partition such as /dev/disk4 or /dev/disk4s1")
+            raise CaptureError(
+                "source must be a drive or partition such as /dev/disk4 or /dev/disk4s1"
+            )
         import fcntl
 
-        mounted = mac_mounted_on_source(path, subprocess.run(["mount"], capture_output=True, text=True).stdout, _mac_info)
+        mounted = mac_mounted_on_source(
+            path,
+            subprocess.run(["mount"], capture_output=True, text=True).stdout,
+            _mac_info,
+        )
         if mounted:
-            raise CaptureError(f"{path} has mounted volumes ({', '.join(mounted)}); unmount them first (diskutil unmountDisk {source_whole_disk(path)})")
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_SHLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
+            raise CaptureError(
+                f"{path} has mounted volumes ({', '.join(mounted)}); unmount them first (diskutil unmountDisk {source_whole_disk(path)})"
+            )
+        fd = os.open(
+            path, os.O_RDONLY | getattr(os, "O_SHLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+        )
         size_buf = bytearray(4)
         fcntl.ioctl(fd, DKIOCGETBLOCKSIZE, size_buf, True)
         block = struct.unpack("<I", bytes(size_buf))[0]
@@ -279,7 +338,9 @@ def open_source(path: str, allow_file: bool) -> DriveReader:
     return reader
 
 
-def linux_disks_for_dev(st_dev: int, sys_root: Path = Path("/sys"), depth: int = 0) -> set[str]:
+def linux_disks_for_dev(
+    st_dev: int, sys_root: Path = Path("/sys"), depth: int = 0
+) -> set[str]:
     """Physical disks under a filesystem's device: partitions, dm/md members and loop backing files."""
     if depth > 8:
         raise CaptureError("block device stack too deep to resolve")
@@ -289,7 +350,9 @@ def linux_disks_for_dev(st_dev: int, sys_root: Path = Path("/sys"), depth: int =
     try:
         node = (sys_root / "dev" / "block" / f"{major}:{minor}").resolve(strict=True)
     except OSError as error:
-        raise CaptureError(f"cannot resolve the output folder's block device: {error}") from error
+        raise CaptureError(
+            f"cannot resolve the output folder's block device: {error}"
+        ) from error
     if (node / "partition").exists():
         node = node.parent
     name = node.name
@@ -298,24 +361,36 @@ def linux_disks_for_dev(st_dev: int, sys_root: Path = Path("/sys"), depth: int =
         disks: set[str] = set()
         for slave in slaves.iterdir():
             dev_numbers = (slave / "dev").read_text().strip().split(":")
-            disks |= linux_disks_for_dev(os.makedev(int(dev_numbers[0]), int(dev_numbers[1])), sys_root, depth + 1)
+            disks |= linux_disks_for_dev(
+                os.makedev(int(dev_numbers[0]), int(dev_numbers[1])),
+                sys_root,
+                depth + 1,
+            )
         return disks
     backing = node / "loop" / "backing_file"
     if backing.exists():
         target = backing.read_text().strip()
-        return linux_disks_for_dev(os.stat(target).st_dev, sys_root, depth + 1) | {f"/dev/{name}"}
+        return linux_disks_for_dev(os.stat(target).st_dev, sys_root, depth + 1) | {
+            f"/dev/{name}"
+        }
     return {f"/dev/{name}"}
 
 
 def macos_disks_for_path(path: Path) -> set[str]:
-    device = subprocess.run(["df", str(path)], capture_output=True, text=True).stdout.splitlines()[-1].split()[0]
+    device = (
+        subprocess.run(["df", str(path)], capture_output=True, text=True)
+        .stdout.splitlines()[-1]
+        .split()[0]
+    )
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import write_posix_sacrificial_drive as writer
 
     return writer.macos_whole_disks_for_device(device, _mac_info)
 
 
-def windows_disks_for_path(path: Path, query: Callable[[str], Any] | None = None) -> set[str]:
+def windows_disks_for_path(
+    path: Path, query: Callable[[str], Any] | None = None
+) -> set[str]:
     """PHYSICALDRIVE numbers that hold the folder (empty for a network share)."""
     import ctypes
 
@@ -331,11 +406,15 @@ def windows_disks_for_path(path: Path, query: Callable[[str], Any] | None = None
     )
     disks = {f"\\\\.\\PHYSICALDRIVE{int(n)}" for n in _as_list(numbers)}
     if not disks:
-        raise CaptureError(f"cannot prove which disk holds {mount}; choose a folder on a local drive")
+        raise CaptureError(
+            f"cannot prove which disk holds {mount}; choose a folder on a local drive"
+        )
     return disks
 
 
-def assert_output_not_on_source(output: Path, source: str, disks_of: Callable[[Path], set[str]] | None = None) -> set[str]:
+def assert_output_not_on_source(
+    output: Path, source: str, disks_of: Callable[[Path], set[str]] | None = None
+) -> set[str]:
     folder = output.parent.resolve()
     if disks_of is None:
         if sys.platform == "win32":
@@ -348,11 +427,14 @@ def assert_output_not_on_source(output: Path, source: str, disks_of: Callable[[P
     whole = source_whole_disk(source)
     whole = whole.upper() if whole.startswith("\\\\") else whole
     if whole in disks or whole.replace("/dev/disk", "/dev/rdisk") in disks:
-        raise CaptureError("the output folder is on the drive being captured; choose a folder on another drive")
+        raise CaptureError(
+            "the output folder is on the drive being captured; choose a folder on another drive"
+        )
     return disks
 
 
 # ─── Capture ─────────────────────────────────────────────────────────────────
+
 
 def _save_sidecar(path: Path, data: dict[str, Any]) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -387,16 +469,28 @@ def capture(
 ) -> dict[str, Any]:
     if output.exists():
         raise CaptureError("output already exists; choose a new file name")
-    if str(output).startswith("/dev/") or str(output).startswith("\\\\.\\") or WIN_PART.match(str(output)):
+    if (
+        str(output).startswith("/dev/")
+        or str(output).startswith("\\\\.\\")
+        or WIN_PART.match(str(output))
+    ):
         raise CaptureError("output must be a regular file")
     output.parent.mkdir(parents=True, exist_ok=True)
-    output_disks = set() if (allow_file_source and Path(source).is_file()) else assert_output_not_on_source(output, source, disks_of)
+    output_disks = (
+        set()
+        if (allow_file_source and Path(source).is_file())
+        else assert_output_not_on_source(output, source, disks_of)
+    )
     part = output.with_name(output.name + ".part")
     sidecar = output.with_name(output.name + ".capture.json")
 
     reader = open_source(source, allow_file_source)
     size = reader.size
-    kind = "file" if (allow_file_source and Path(source).is_file()) else source_kind(source)
+    kind = (
+        "file"
+        if (allow_file_source and Path(source).is_file())
+        else source_kind(source)
+    )
     try:
         chunks = (size + chunk_bytes - 1) // chunk_bytes
         state: dict[str, Any] = {}
@@ -405,11 +499,24 @@ def capture(
                 state = json.loads(sidecar.read_text(encoding="utf-8"))
             except ValueError:
                 state = {}
-            if (state.get("source"), state.get("size"), state.get("chunk_bytes"), state.get("identity_sha256")) != (source, size, chunk_bytes, identity_sha256):
+            if (
+                state.get("source"),
+                state.get("size"),
+                state.get("chunk_bytes"),
+                state.get("identity_sha256"),
+            ) != (source, size, chunk_bytes, identity_sha256):
                 state = {}
         if not state:
             part.unlink(missing_ok=True)
-            state = {"schema": SCHEMA + "-sidecar", "source": source, "size": size, "chunk_bytes": chunk_bytes, "identity_sha256": identity_sha256, "chunks": [], "started_at": now_iso()}
+            state = {
+                "schema": SCHEMA + "-sidecar",
+                "source": source,
+                "size": size,
+                "chunk_bytes": chunk_bytes,
+                "identity_sha256": identity_sha256,
+                "chunks": [],
+                "started_at": now_iso(),
+            }
         resumed_from = 0
         with part.open("r+b" if part.exists() else "w+b") as out:
             # Re-check chunks already captured; keep only the verified prefix.
@@ -428,8 +535,13 @@ def capture(
             out.truncate(resumed_from * chunk_bytes)
             _save_sidecar(sidecar, state)
             for index in range(resumed_from, chunks):
-                if stop_after_chunks is not None and index - resumed_from >= stop_after_chunks:
-                    raise CaptureError(f"interrupted after chunk {index} of {chunks}; run again to resume")
+                if (
+                    stop_after_chunks is not None
+                    and index - resumed_from >= stop_after_chunks
+                ):
+                    raise CaptureError(
+                        f"interrupted after chunk {index} of {chunks}; run again to resume"
+                    )
                 offset = index * chunk_bytes
                 length = min(chunk_bytes, size - offset)
                 data = reader.read_exact(offset, length)
@@ -450,10 +562,18 @@ def capture(
                 image.seek(offset)
                 data = image.read(length)
                 if len(data) != length or hashlib.sha256(data).hexdigest() != recorded:
-                    raise CaptureError(f"image chunk {index} does not match what was read from the drive")
+                    raise CaptureError(
+                        f"image chunk {index} does not match what was read from the drive"
+                    )
                 total.update(data)
-                if verify_source and hashlib.sha256(reader.read_exact(offset, length)).hexdigest() != recorded:
-                    raise CaptureError(f"the drive changed during capture (chunk {index} differs on re-read)")
+                if (
+                    verify_source
+                    and hashlib.sha256(reader.read_exact(offset, length)).hexdigest()
+                    != recorded
+                ):
+                    raise CaptureError(
+                        f"the drive changed during capture (chunk {index} differs on re-read)"
+                    )
         if part.stat().st_size != size:
             raise CaptureError("image size does not match the drive")
     finally:
@@ -478,27 +598,56 @@ def capture(
         "source_opened_read_only": True,
         "output_disks": sorted(output_disks),
         "restore_policy": "write back only through the guarded writer (fresh scan + typed authorization)"
-        + ("; a partition image has no partition table, so the guarded writer will not put it on a whole drive" if kind == "partition" else ""),
+        + (
+            "; a partition image has no partition table, so the guarded writer will not put it on a whole drive"
+            if kind == "partition"
+            else ""
+        ),
     }
-    receipt["receipt_sha256"] = hashlib.sha256(json.dumps(receipt, sort_keys=True).encode()).hexdigest()
+    receipt["receipt_sha256"] = hashlib.sha256(
+        json.dumps(receipt, sort_keys=True).encode()
+    ).hexdigest()
     return receipt
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--source", required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--identity-sha256", help="stable identity from the live drive evidence receipt")
+    parser.add_argument(
+        "--identity-sha256", help="stable identity from the live drive evidence receipt"
+    )
     parser.add_argument("--chunk-mb", type=int, default=64)
     parser.add_argument("--verify-source", action="store_true")
-    parser.add_argument("--chown", help="UID:GID to own the finished image (when run with administrator rights)")
+    parser.add_argument(
+        "--chown",
+        help="UID:GID to own the finished image (when run with administrator rights)",
+    )
     args = parser.parse_args(argv)
-    if args.identity_sha256 and (len(args.identity_sha256) != 64 or any(c not in "0123456789abcdef" for c in args.identity_sha256)):
-        print(json.dumps({"ok": False, "error": "identity must be a lowercase SHA-256"}))
+    if args.identity_sha256 and (
+        len(args.identity_sha256) != 64
+        or any(c not in "0123456789abcdef" for c in args.identity_sha256)
+    ):
+        print(
+            json.dumps({"ok": False, "error": "identity must be a lowercase SHA-256"})
+        )
         return 2
     try:
-        receipt = capture(args.source, args.output, identity_sha256=args.identity_sha256, chunk_bytes=args.chunk_mb * 1024 * 1024, verify_source=args.verify_source)
-        if args.chown and hasattr(os, "geteuid") and hasattr(os, "chown") and os.geteuid() == 0:
+        receipt = capture(
+            args.source,
+            args.output,
+            identity_sha256=args.identity_sha256,
+            chunk_bytes=args.chunk_mb * 1024 * 1024,
+            verify_source=args.verify_source,
+        )
+        if (
+            args.chown
+            and hasattr(os, "geteuid")
+            and hasattr(os, "chown")
+            and os.geteuid() == 0
+        ):
             uid, gid = (int(x) for x in args.chown.split(":", 1))
             os.chown(args.output, uid, gid)
     except (CaptureError, OSError, ValueError) as error:
