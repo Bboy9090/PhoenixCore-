@@ -177,14 +177,22 @@ def linux_host(root: Path) -> dict[str, Any]:
     }
 
 
+class DriveScanError(Exception):
+    """The drive list could not be read, so drive health was not checked."""
+
+
 def linux_disks(run: Runner) -> list[dict[str, Any]]:
     code, out = run(
         ["lsblk", "-J", "-b", "-d", "-o", "NAME,SIZE,TYPE,MODEL,SERIAL,TRAN,ROTA,RM"]
     )
     if code != 0:
-        return []
+        raise DriveScanError(f"lsblk failed (exit {code})")
+    try:
+        devices = json.loads(out).get("blockdevices", [])
+    except (ValueError, AttributeError) as error:
+        raise DriveScanError(f"lsblk returned unreadable output: {error}") from error
     disks = []
-    for dev in json.loads(out).get("blockdevices", []):
+    for dev in devices:
         if dev.get("type") != "disk" or str(dev.get("name", "")).startswith(
             ("loop", "ram", "zram")
         ):
@@ -262,9 +270,13 @@ def macos_host(run: Runner) -> dict[str, Any]:
 def macos_disks(run: Runner) -> list[dict[str, Any]]:
     code, out = run(["diskutil", "list", "-plist", "physical"])
     if code != 0:
-        return []
+        raise DriveScanError(f"diskutil list failed (exit {code})")
+    try:
+        whole_disks = plistlib.loads(out.encode()).get("WholeDisks", [])
+    except (plistlib.InvalidFileException, ValueError, AttributeError) as error:
+        raise DriveScanError(f"diskutil returned unreadable output: {error}") from error
     disks = []
-    for ident in plistlib.loads(out.encode()).get("WholeDisks", []):
+    for ident in whole_disks:
         code, info_text = run(["diskutil", "info", "-plist", ident])
         if code != 0:
             continue
@@ -353,7 +365,7 @@ def windows_disks(run: Runner) -> list[dict[str, Any]]:
         "Get-PhysicalDisk | ForEach-Object { $r = $_ | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue; [pscustomobject]@{DeviceId=$_.DeviceId; FriendlyName=$_.FriendlyName; SerialNumber=$_.SerialNumber; Size=$_.Size; BusType=[string]$_.BusType; MediaType=[string]$_.MediaType; HealthStatus=[string]$_.HealthStatus; Wear=$r.Wear; Temperature=$r.Temperature; PowerOnHours=$r.PowerOnHours; ReadErrorsUncorrected=$r.ReadErrorsUncorrected} }",
     )
     if rows is None:
-        return []
+        raise DriveScanError("Get-PhysicalDisk failed")
     if isinstance(rows, dict):
         rows = [rows]
     disks = []
@@ -399,16 +411,21 @@ def collect(
         else "windows" if os.name == "nt" else "linux"
     )
     tools_missing: list[str] = []
+    scan_disks = {"linux": linux_disks, "macos": macos_disks}.get(
+        platform_name, windows_disks
+    )
     if platform_name == "linux":
-        host, disks, batteries = (
-            linux_host(root),
-            linux_disks(run),
-            linux_batteries(root),
-        )
+        host, batteries = linux_host(root), linux_batteries(root)
     elif platform_name == "macos":
-        host, disks, batteries = macos_host(run), macos_disks(run), []
+        host, batteries = macos_host(run), []
     else:
-        host, disks, batteries = windows_host(run), windows_disks(run), []
+        host, batteries = windows_host(run), []
+    # A failed scan is reported as such, never as an empty, healthy drive list.
+    drive_scan_error = None
+    try:
+        disks = scan_disks(run)
+    except DriveScanError as error:
+        disks, drive_scan_error = [], str(error)
 
     smartctl = smartctl if smartctl is not None else shutil.which("smartctl")
     if not smartctl:
@@ -456,6 +473,7 @@ def collect(
         "platform": platform_name,
         "host": host,
         "disks": disks,
+        "drive_scan_error": drive_scan_error,
         "batteries": batteries,
         "tools_missing": tools_missing,
         "serials_included": include_serials,
