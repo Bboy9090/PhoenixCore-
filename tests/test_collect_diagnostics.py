@@ -206,6 +206,23 @@ class LinuxTests(unittest.TestCase):
         report = diag.collect("linux", run, self.root, smartctl="")
         self.assertIsNone(report["drive_scan_error"])
 
+    def test_a_structured_smart_error_is_reported_per_drive(self):
+        reply = json.dumps(
+            {
+                "smartctl": {
+                    "exit_status": 2,
+                    "messages": [
+                        {"string": "Smartctl open device: failed", "severity": "error"}
+                    ],
+                }
+            }
+        )
+        run = fake_runner({"lsblk": (0, LSBLK), "smartctl": (2, reply)})
+        report = diag.collect("linux", run, self.root, smartctl="/usr/sbin/smartctl")
+        for disk in report["disks"]:
+            self.assertIn("open device", disk["smart_error"])
+            self.assertIn("detailed SMART check failed", disk["verdict_reasons"][0])
+
     def test_a_failed_smart_check_is_reported_per_drive(self):
         run = fake_runner(
             {

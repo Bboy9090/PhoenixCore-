@@ -466,6 +466,25 @@ def collect(
                 data = {}
                 detail = " ".join(out.split())[:200] or "no output"
                 smart_error = f"smartctl exit {code}: {detail}"
+            else:
+                # Readable JSON can still report a failed check: smartctl's
+                # error messages, or exit bits 0-2 (bad command line, device
+                # could not be opened, a command to the drive failed).
+                meta = (
+                    data.get("smartctl")
+                    if isinstance(data.get("smartctl"), dict)
+                    else {}
+                )
+                errors = [
+                    str(m.get("string", "")).strip()
+                    for m in meta.get("messages") or []
+                    if isinstance(m, dict) and m.get("severity") == "error"
+                ]
+                status = meta.get("exit_status", code)
+                bits = status & 0b111 if isinstance(status, int) else 0
+                if errors or bits:
+                    detail = "; ".join(e for e in errors if e)[:200] or "check failed"
+                    smart_error = f"smartctl exit {status}: {detail}"
             if data:
                 summary = smart_summary(data)
                 health.update(
