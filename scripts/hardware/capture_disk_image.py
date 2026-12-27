@@ -500,7 +500,21 @@ def list_partitions(
             capture_output=True,
             timeout=30,
         )
-        data = plistlib.loads(proc.stdout) if proc.stdout else {}
+        if proc.returncode != 0 or not proc.stdout:
+            err = proc.stderr or b""
+            detail = (
+                err.decode("utf-8", "replace") if isinstance(err, bytes) else err
+            ).strip()
+            raise CaptureError(
+                f"cannot list the partitions of {disk}: diskutil exited {proc.returncode}"
+                + (f" ({detail[-300:]})" if detail else "")
+            )
+        try:
+            data = plistlib.loads(proc.stdout)
+        except (plistlib.InvalidFileException, ValueError) as error:
+            raise CaptureError(
+                f"diskutil returned an unreadable partition list: {error}"
+            ) from error
         entries = (data.get("AllDisksAndPartitions") or [{}])[0].get("Partitions") or []
         out = []
         for index, part in enumerate(entries, start=1):
@@ -630,7 +644,8 @@ def _sha256_stream(handle) -> str:
 
 
 def _fsync_path(path: Path) -> None:
-    fd = os.open(path, os.O_RDONLY)
+    # Windows flushes a file only through a handle opened for writing.
+    fd = os.open(path, os.O_RDWR if os.name == "nt" else os.O_RDONLY)
     try:
         os.fsync(fd)
     finally:

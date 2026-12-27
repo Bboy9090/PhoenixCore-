@@ -98,6 +98,37 @@ class TargetWriter:
         os.close(self.fd)
 
 
+FSCTL_LOCK_VOLUME = 0x00090018
+FSCTL_DISMOUNT_VOLUME = 0x00090020
+
+
+def _windows_lock_volume(fd: int, path: str) -> None:
+    """Lock and dismount the partition's volume for the life of the handle.
+
+    With its drive letters removed a formatted partition can still have a
+    mounted filesystem, and Windows refuses raw writes into mounted filesystem
+    space. The lock is held until the handle is closed; dismounting makes
+    Windows read the restored filesystem afresh afterwards."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    handle = wintypes.HANDLE(msvcrt.get_osfhandle(fd))
+    returned = wintypes.DWORD(0)
+    for code, what in (
+        (FSCTL_LOCK_VOLUME, "lock"),
+        (FSCTL_DISMOUNT_VOLUME, "dismount"),
+    ):
+        ok = ctypes.windll.kernel32.DeviceIoControl(
+            handle, code, None, 0, None, 0, ctypes.byref(returned), None
+        )
+        if not ok:
+            raise RestoreError(
+                f"cannot {what} the volume on {path} (Windows error {ctypes.GetLastError()}); "
+                "close programs and windows that use it, then try again"
+            )
+
+
 def open_target(path: str, platform: str = sys.platform) -> TargetWriter:
     if platform == "win32":
         cap.windows_source_check(path)
@@ -107,7 +138,8 @@ def open_target(path: str, platform: str = sys.platform) -> TargetWriter:
             raise RestoreError(f"cannot open {path} for writing ({error})") from error
         try:
             size = cap._windows_length(fd)
-        except cap.CaptureError:
+            _windows_lock_volume(fd, path)
+        except (cap.CaptureError, RestoreError):
             os.close(fd)
             raise
         return TargetWriter(fd, size, True)

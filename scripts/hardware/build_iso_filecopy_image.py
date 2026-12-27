@@ -59,8 +59,15 @@ class FileCopyError(RuntimeError):
 def _entries(iso: Iso, extent: tuple[int, int]) -> list[dict[str, Any]]:
     """Directory records with Rock Ridge names, symlink flag and multi-extent detection."""
     lba, length = extent
+    if length > 16 * 1024 * 1024:
+        # Never read part of a directory and carry on with the rest missing.
+        raise FileCopyError(
+            "an ISO directory is larger than 16 MiB; it is not supported"
+        )
     iso.f.seek(lba * 2048)
-    data = iso.f.read(min(length, 16 * 1024 * 1024))
+    data = iso.f.read(length)
+    if len(data) != length:
+        raise FileCopyError("an ISO directory is truncated")
     out: list[dict[str, Any]] = []
     i = 0
     while i < len(data):
@@ -145,7 +152,21 @@ def extract(iso_path: Path, dest: Path) -> dict[str, Any]:
                 raise FileCopyError("ISO directory tree is deeper than 32 levels")
             seen: set[str] = set()
             for entry in _entries(iso, extent):
-                path = f"{rel}/{entry['name']}" if rel else entry["name"]
+                name = entry["name"]
+                # A name comes from the ISO, so it must be one plain path
+                # component: nothing it says may reach outside the staging folder.
+                if (
+                    not name
+                    or name in (".", "..")
+                    or "/" in name
+                    or "\\" in name
+                    or "\x00" in name
+                    or (len(name) > 1 and name[1] == ":")
+                ):
+                    raise FileCopyError(
+                        f"the ISO contains an unsafe file name: {name!r}"
+                    )
+                path = f"{rel}/{name}" if rel else name
                 if (
                     entry["multi_extent"]
                     or entry["name"].lower() in seen
@@ -159,6 +180,10 @@ def extract(iso_path: Path, dest: Path) -> dict[str, Any]:
                     skipped_links.append(path)
                     continue
                 target = dest / path
+                if not target.resolve().is_relative_to(dest.resolve()):
+                    raise FileCopyError(
+                        f"{path} would be written outside the staging folder"
+                    )
                 if entry["dir"]:
                     target.mkdir(parents=True, exist_ok=True)
                     walk((entry["lba"], entry["size"]), path, depth + 1)
