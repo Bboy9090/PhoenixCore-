@@ -458,6 +458,8 @@ pub struct ZipEntryInfo {
     pub uncompressed_bytes: u64,
     pub method: u16,
     #[serde(skip)]
+    crc32: u32,
+    #[serde(skip)]
     local_header_offset: u64,
 }
 
@@ -514,6 +516,7 @@ pub fn list_zip(path: &Path) -> Result<Vec<ZipEntryInfo>, String> {
             return Err("zip central directory entry is damaged".to_string());
         }
         let method = le16(&cd, at + 10);
+        let crc32 = le32(&cd, at + 16);
         let mut compressed = le32(&cd, at + 20) as u64;
         let mut uncompressed = le32(&cd, at + 24) as u64;
         let name_len = le16(&cd, at + 28) as usize;
@@ -550,7 +553,7 @@ pub fn list_zip(path: &Path) -> Result<Vec<ZipEntryInfo>, String> {
             }
             x = body + size;
         }
-        entries.push(ZipEntryInfo { name, compressed_bytes: compressed, uncompressed_bytes: uncompressed, method, local_header_offset: local });
+        entries.push(ZipEntryInfo { name, compressed_bytes: compressed, uncompressed_bytes: uncompressed, method, crc32, local_header_offset: local });
         at = extra_end + comment_len;
     }
     Ok(entries)
@@ -608,6 +611,31 @@ pub fn check_zip_member(path: &Path, entry: &ZipEntryInfo) -> Result<(), String>
     let data_start = entry.local_header_offset + 30 + le16(&local, 26) as u64 + le16(&local, 28) as u64;
     if data_start.saturating_add(entry.compressed_bytes) > len {
         return Err(format!("the data of '{}' runs past the end of the zip", entry.name));
+    }
+    // Read the whole payload and compare it with the archive's own record:
+    // a damaged image with intact headers must not pass as a good one.
+    file.seek(SeekFrom::Start(data_start)).map_err(|e| e.to_string())?;
+    let raw = BufReader::new(file).take(entry.compressed_bytes);
+    let mut reader: Box<dyn Read> = if entry.method == 8 { Box::new(DeflateDecoder::new(raw)) } else { Box::new(raw) };
+    let mut crc = flate2::Crc::new();
+    let mut total: u64 = 0;
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| format!("the data of '{}' cannot be decompressed: {e}", entry.name))?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        if total > entry.uncompressed_bytes {
+            return Err(format!("'{}' expands past its recorded size", entry.name));
+        }
+        crc.update(&buf[..n]);
+    }
+    if total != entry.uncompressed_bytes {
+        return Err(format!("'{}' expands to {total} bytes, not the recorded {}", entry.name, entry.uncompressed_bytes));
+    }
+    if crc.sum() != entry.crc32 {
+        return Err(format!("'{}' does not match its recorded CRC-32; the image zip is damaged", entry.name));
     }
     Ok(())
 }
@@ -1051,7 +1079,11 @@ mod tests {
         let mut out = Vec::new();
         let mut central = Vec::new();
         for (name, data, deflate) in entries {
-            let crc = 0u32; // not checked by the reader
+            let crc = {
+                let mut c = flate2::Crc::new();
+                c.update(data);
+                c.sum()
+            };
             let payload = if *deflate {
                 let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
                 enc.write_all(data).unwrap();
@@ -1117,6 +1149,19 @@ mod tests {
         assert!(!report.valid);
         assert!(report.errors.iter().any(|e| e.contains("is empty")), "{:?}", report.errors);
         assert!(report.errors.iter().any(|e| e.contains("local header")), "{:?}", report.errors);
+    }
+
+    #[test]
+    fn a_corrupted_partition_payload_fails_its_crc_check() {
+        let tmp = TempDir::new("fastboot-crc");
+        fs::write(tmp.0.join("bootloader-panther-cloudripper-1.0.img"), b"bl").unwrap();
+        let mut zip = zip_with(&[("boot.img", b"kernel", false)]);
+        let at = 30 + "boot.img".len();
+        zip[at] ^= 0xFF; // same length, same headers, different bytes
+        fs::write(tmp.0.join("image-panther-x.zip"), zip).unwrap();
+        let report = inspect_fastboot_factory(&tmp.0, false);
+        assert!(!report.valid);
+        assert!(report.errors.iter().any(|e| e.contains("CRC-32")), "{:?}", report.errors);
     }
 
     #[test]

@@ -493,14 +493,32 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
         item_id = _item_id(entry["id"], sha)
         dest_dir = lib.images / entry["id"]
         dest_dir.mkdir(parents=True, exist_ok=True)
+        # Paths that other library items point at. A file one of them owns is
+        # never reused, even when its bytes now match this download, so
+        # removing that item can never delete this one's image.
+        owned = {i.get("path") for i in data["items"] if i.get("id") != item_id}
+
+        def taken(candidate: Path) -> bool:
+            rel = str(candidate.relative_to(lib.root))
+            if rel in owned:
+                return True
+            return candidate.exists() and _hash_file(candidate) != sha
+
         dest = lib.contained(dest_dir / name)
-        if dest.exists() and _hash_file(dest) != sha:
+        if taken(dest):
             # Another version with the same publisher file name is cached. Keep
             # the original name (publisher checksum lists match on it) and put
             # this version in a folder named after its own hash.
-            version_dir = lib.contained(dest_dir / sha[:12])
-            version_dir.mkdir(exist_ok=True)
-            dest = lib.contained(version_dir / name)
+            folder = sha[:12]
+            attempt = 1
+            while True:
+                version_dir = lib.contained(dest_dir / folder)
+                version_dir.mkdir(exist_ok=True)
+                dest = lib.contained(version_dir / name)
+                if not taken(dest):
+                    break
+                attempt += 1
+                folder = f"{sha[:12]}-{attempt}"
         os.replace(part, dest)
         meta_path.unlink(missing_ok=True)
         if manifest_text is not None:
@@ -712,8 +730,15 @@ def cmd_remove(args: argparse.Namespace) -> dict[str, Any]:
     with lib.lock():
         data = lib.load()
         item = lib.find(data, args.item)
+        # Never delete a file another listed item still points at.
+        in_use = {
+            i.get(key)
+            for i in data["items"]
+            if i.get("id") != args.item
+            for key in ("path", "manifest_path")
+        }
         for key in ("path", "manifest_path"):
-            if item.get(key):
+            if item.get(key) and item[key] not in in_use:
                 lib.contained(lib.root / item[key]).unlink(missing_ok=True)
         data["items"] = [i for i in data["items"] if i.get("id") != args.item]
         lib.save(data)
