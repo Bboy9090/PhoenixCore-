@@ -92,17 +92,32 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
   async function runStep(step: StepPlan, done: StepResult[]): Promise<unknown> {
     const p = Object.fromEntries(Object.entries(step.params).map(([k, v]) => [k, resolve(v, inputs, done)])) as Record<string, any>;
     const num = (v: unknown) => Number(v);
+    // Inputs arrive as text; a requested check must never be skipped because
+    // "true" was typed rather than passed as a boolean.
+    const bool = (v: unknown) => v === true || (typeof v === "string" && v.trim().toLowerCase() === "true");
+    // Firmware checks report problems in the result instead of failing.
+    const inspected = <T extends { valid: boolean; errors: string[] }>(report: T): T => {
+      if (!report.valid) throw new Error(`problems found: ${report.errors.join("; ") || "see the firmware check"}`);
+      return report;
+    };
     switch (step.action) {
-      case "diagnostics.run": return invoke("run_host_diagnostics", { elevated: false, includeSerials: p.include_serials === true || p.include_serials === "true" });
+      case "diagnostics.run": return invoke("run_host_diagnostics", { elevated: false, includeSerials: bool(p.include_serials) });
       case "library.list": return invoke("library_list");
-      case "library.verify": return invoke("library_verify", { itemId: p.item_id, sha256: null, manifestPath: null, board: null });
+      case "library.verify": {
+        const verified = await invoke<{ item?: { status?: string } }>("library_verify", { itemId: p.item_id, sha256: null, manifestPath: null, board: null });
+        if (verified.item?.status !== "verified") throw new Error(`the image did not verify (status: ${verified.item?.status ?? "unknown"})`);
+        return verified;
+      }
       case "library.download": {
         await invoke("library_start_download", { catalogEntryId: p.catalog_entry_id, url: p.url, manifestUrl: p.manifest_url ?? null, sha256: p.sha256 ?? null, board: p.board ?? null });
         for (;;) {
           await new Promise((r) => setTimeout(r, 1500));
-          const status = await invoke<{ active: boolean; error?: string | null }>("library_download_status");
+          const status = await invoke<{ active: boolean; finished?: boolean; result?: { ok?: boolean; error?: string; detail?: string } }>("library_download_status");
           if (!status.active) {
-            if (status.error) throw new Error(status.error);
+            // The outcome is inside the result envelope; an inactive job without
+            // one was cancelled or lost, which is not a finished download.
+            if (!status.finished || !status.result) throw new Error("the download stopped before it finished");
+            if (status.result.ok !== true) throw new Error(status.result.detail || status.result.error || "the download failed");
             return status;
           }
         }
@@ -112,8 +127,8 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
         const items = (p.items as string[]).map((id) => [id, library.find((i) => i.id === id)?.catalog_entry_name ?? library.find((i) => i.id === id)?.file_name ?? id]);
         return invoke("library_build_multiboot_image", { items });
       }
-      case "firmware.samsung": return invoke("inspect_samsung_firmware", { paths: [p.folder], verifyMd5: p.verify_md5 === true });
-      case "firmware.fastboot": return invoke("inspect_fastboot_factory", { folder: p.folder, computeHashes: p.compute_hashes === true });
+      case "firmware.samsung": return inspected(await invoke<{ valid: boolean; errors: string[]; warnings: string[] }>("inspect_samsung_firmware", { paths: [p.folder], verifyMd5: bool(p.verify_md5) }));
+      case "firmware.fastboot": return inspected(await invoke<{ valid: boolean; errors: string[]; warnings: string[] }>("inspect_fastboot_factory", { folder: p.folder, computeHashes: bool(p.compute_hashes) }));
       case "media.propose_write": {
         const path = String(p.image_from_step);
         onProposeImage(path, `Recipe "${selected?.title}" prepared ${path}. Scan media targets, pick the drive and authorize the write yourself.`);
@@ -133,7 +148,12 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
       setMessage(`Step ${step.index + 1} of ${selected.steps.length}: ${step.summary}…`);
       try {
         const result = await runStep(step, done);
-        done.push({ index: step.index, action: step.action, status: "ok", detail: "done", result });
+        // Warnings (for example, that a firmware set erases the phone) are kept
+        // in the step detail and the run receipt, not dropped.
+        const { warnings, wipes_userdata } = (result ?? {}) as { warnings?: unknown; wipes_userdata?: boolean };
+        const notes = [...(wipes_userdata ? ["this firmware set erases the phone's data"] : []), ...(Array.isArray(warnings) ? warnings.map(String) : [])];
+        const detail = notes.length ? `done; warnings: ${notes.join("; ")}` : "done";
+        done.push({ index: step.index, action: step.action, status: "ok", detail, result });
       } catch (e) {
         done.push({ index: step.index, action: step.action, status: "failed", detail: String(e) });
         outcome = "failed";
@@ -182,7 +202,7 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
         {selected.errors.map((e) => <div className="warning-box" key={e}><strong>Refused</strong><p>{e}</p></div>)}
         {selected.warnings.map((w) => <p className="suite-muted" key={w}>⚠ {w}</p>)}
         <p><strong>This recipe:</strong> {selected.capabilities.map((c) => CAPABILITY_LABEL[c] ?? c).join("; ")}</p>
-        <ol>{selected.steps.map((s) => <li key={s.index}>{s.summary}{s.command && !manifest.has(s.command) ? " (not in this edition)" : ""}{results[s.index] ? ` · ${results[s.index].status === "ok" ? "done" : `failed: ${results[s.index].detail}`}` : ""}</li>)}</ol>
+        <ol>{selected.steps.map((s) => <li key={s.index}>{s.summary}{s.command && !manifest.has(s.command) ? " (not in this edition)" : ""}{results[s.index] ? ` · ${results[s.index].status === "ok" ? results[s.index].detail : `failed: ${results[s.index].detail}`}` : ""}</li>)}</ol>
         {selected.inputs.map((input) => <label className="path-field" key={input.name}><span>{input.label ?? input.name}</span>
           {input.kind === "library_item"
             ? <select value={inputs[input.name] ?? ""} onChange={(e) => setInputs({ ...inputs, [input.name]: e.target.value })}><option value="">Choose a verified image…</option>{library.map((i) => <option key={i.id} value={i.id}>{i.catalog_entry_name ?? i.file_name}</option>)}</select>
