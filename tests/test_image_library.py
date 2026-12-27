@@ -12,7 +12,10 @@ import json
 import os
 import sys
 import tempfile
+import subprocess
 import threading
+import time
+from unittest import mock
 import unittest
 from pathlib import Path
 
@@ -243,6 +246,33 @@ class ImageLibraryTests(unittest.TestCase):
         self.assertEqual(len(listed["items"]), 1)
         self.assertFalse(second_file.exists())
         self.assertTrue((self.library / listed["items"][0]["path"]).exists())
+
+    def test_an_old_lock_held_by_a_live_process_is_not_broken(self):
+        self.library.mkdir(parents=True)
+        lock = self.library / ".lock"
+        lock.write_text(f"{os.getpid()} other-run")
+        old = time.time() - 3600
+        os.utime(lock, (old, old))
+        with mock.patch.object(lib.time, "sleep"), mock.patch.object(
+            lib.time, "time", side_effect=[0.0] + [100.0] * 10
+        ):
+            with self.assertRaises(lib.LibraryError):
+                with lib._Lock(lock):
+                    pass
+        self.assertEqual(lock.read_text(), f"{os.getpid()} other-run")
+
+    def test_a_lock_left_by_an_exited_process_is_taken_over(self):
+        self.library.mkdir(parents=True)
+        lock = self.library / ".lock"
+        proc = subprocess.run(
+            [sys.executable, "-c", "import os; print(os.getpid())"],
+            capture_output=True,
+            text=True,
+        )
+        lock.write_text(f"{proc.stdout.strip()} crashed-run")
+        with lib._Lock(lock):
+            self.assertTrue(lock.read_text().startswith(str(os.getpid())))
+        self.assertFalse(lock.exists())
 
     def test_reverified_new_contents_stay_verified_in_the_listing(self):
         code, result = self.download("--sha256", PAYLOAD_SHA)
