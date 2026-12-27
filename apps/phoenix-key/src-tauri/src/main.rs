@@ -163,6 +163,9 @@ const RESTORE_TARGET_BOOT_METADATA_SOURCE: &str =
 #[cfg(not(feature = "store-safe"))]
 const SACRIFICIAL_WRITER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/write_windows_sacrificial_drive.py");
+#[cfg(not(feature = "store-safe"))]
+const MANIFEST_SIGNATURE_SOURCE: &str =
+    include_str!("../../../../scripts/hardware/verify_manifest_signature.py");
 const OS_IMAGE_VERIFIER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/verify_os_image.py");
 const PARTITION_RESTORE_SOURCE: &str =
@@ -417,6 +420,7 @@ const TRUSTED_HELPERS: &[(&str, &str)] = &[
     ("inject_windows_drivers.py", DRIVER_INJECTION_SOURCE),
     ("restore_partition_image.py", PARTITION_RESTORE_SOURCE),
     ("verify_os_image.py", OS_IMAGE_VERIFIER_SOURCE),
+    ("verify_manifest_signature.py", MANIFEST_SIGNATURE_SOURCE),
     ("os_image_catalog.json", os_catalog::EMBEDDED_CATALOG_JSON),
     ("collect_diagnostics.py", diagnostics::COLLECTOR_SOURCE),
 ];
@@ -545,6 +549,8 @@ fn bridge_directory() -> Result<PathBuf, String> {
         .map_err(|error| format!("cannot stage the partition restorer: {error}"))?;
     fs::write(directory.join("verify_os_image.py"), OS_IMAGE_VERIFIER_SOURCE)
         .map_err(|error| format!("cannot stage embedded OS image verifier: {error}"))?;
+    fs::write(directory.join("verify_manifest_signature.py"), MANIFEST_SIGNATURE_SOURCE)
+        .map_err(|error| format!("cannot stage the manifest signature checker: {error}"))?;
     fs::write(
         directory.join("os_image_catalog.json"),
         os_catalog::EMBEDDED_CATALOG_JSON,

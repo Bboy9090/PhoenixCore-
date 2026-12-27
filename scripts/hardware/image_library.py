@@ -248,10 +248,6 @@ def fetch_small_bytes(url: str, limit: int = MAX_MANIFEST_BYTES) -> bytes:
     return data
 
 
-def fetch_small(url: str, limit: int = MAX_MANIFEST_BYTES) -> str:
-    return fetch_small_bytes(url, limit).decode("utf-8", errors="replace")
-
-
 def trusted_keys(lib: "Library") -> list[dict[str, Any]]:
     index = lib.root / "publisher-keys" / "index.json"
     if not index.exists():
@@ -398,7 +394,7 @@ def _verify_item(
     item: dict[str, Any],
     entry: dict[str, Any],
     sha256: str | None,
-    manifest_text: str | None,
+    manifest_text: str | bytes | None,
     board: str | None,
     signature: bytes | None = None,
 ) -> dict[str, Any]:
@@ -480,7 +476,8 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
     signature = None
     signature_rel = None
     if args.manifest_url:
-        manifest_text = fetch_small(args.manifest_url)
+        # Bytes, exactly as published: a detached signature covers them.
+        manifest_text = fetch_small_bytes(args.manifest_url)
     if args.signature_url:
         if not args.manifest_url:
             raise LibraryError(
@@ -507,7 +504,7 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
         meta_path.unlink(missing_ok=True)
         if manifest_text is not None:
             manifest_path = lib.manifests / f"{item_id}.txt"
-            manifest_path.write_text(manifest_text, encoding="utf-8")
+            manifest_path.write_bytes(manifest_text)
             manifest_rel = str(manifest_path.relative_to(lib.root))
         if signature is not None:
             signature_path = lib.manifests / f"{item_id}.sig"
@@ -624,15 +621,11 @@ def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
         entry = verify_os_image.load_entry(args.catalog, item["catalog_entry_id"])
         manifest_text = None
         if args.manifest:
-            manifest_text = Path(args.manifest).read_text(
-                encoding="utf-8", errors="replace"
-            )
+            manifest_text = Path(args.manifest).read_bytes()
         elif item.get("manifest_path") and not args.sha256:
             # An explicitly supplied SHA-256 replaces the cached checksum list
             # (verify_publisher accepts exactly one of the two).
-            manifest_text = lib.contained(lib.root / item["manifest_path"]).read_text(
-                encoding="utf-8", errors="replace"
-            )
+            manifest_text = lib.contained(lib.root / item["manifest_path"]).read_bytes()
         signature = None
         if args.signature:
             signature = Path(args.signature).read_bytes()
