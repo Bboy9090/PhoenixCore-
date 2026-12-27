@@ -682,7 +682,10 @@ def capture(
         sparse_skipped = 0
         with part.open("r+b" if part.exists() else "w+b") as out:
             sparse_active = sparse and mark_sparse(out)
-            # Re-check chunks already captured; keep only the verified prefix.
+            # Re-check chunks already captured, against both the partial image
+            # and the drive as it is now; keep only the prefix where all three
+            # agree, so a drive that changed between attempts is captured again
+            # from the first difference rather than mixed old and new.
             good: list[str] = []
             for index, recorded in enumerate(state["chunks"]):
                 offset = index * chunk_bytes
@@ -691,6 +694,9 @@ def capture(
                     if _hash_range(out, offset, length) != recorded:
                         break
                 except CaptureError:
+                    break
+                live = reader.read_exact(offset, length)
+                if hashlib.sha256(live).hexdigest() != recorded:
                     break
                 good.append(recorded)
             resumed_from = len(good)
