@@ -31,6 +31,8 @@ export default function PartitionPicker({ drivePath, busy, onCapture }: { driveP
     try {
       const result = await invoke<{ partitions: PartitionRow[] }>("list_drive_partitions", { targetDrive: drivePath });
       setRows(result.partitions);
+      // A choice that is no longer listed, or is now mounted, is dropped.
+      setChosen((current) => (result.partitions.some((p) => p.path === current && !p.mounted) ? current : ""));
     } catch (e) {
       setError(String(e));
     }
@@ -44,6 +46,7 @@ export default function PartitionPicker({ drivePath, busy, onCapture }: { driveP
         <span>#{row.number} · {size(row.size_bytes)} · {row.description}{row.mounted ? ` · in use (${row.mount_points.join(", ")}): unmount it first` : ""}</span>
       </label>)}
       <button className="suite-secondary" disabled={busy || !chosen} onClick={() => onCapture(chosen)}>Capture Selected Partition</button>
+      <button className="suite-secondary" disabled={busy} onClick={load}>Refresh Partitions</button>
       <p className="suite-muted">A partition image has no partition table, so it can be inspected or restored to a partition later, but Media Builder will not write it over a whole drive.</p>
     </>}
     {error && <p className="suite-muted">{error}</p>}
