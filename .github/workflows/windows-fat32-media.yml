@@ -5,14 +5,22 @@ on:
     branches: ["main"]
     paths:
       - "scripts/hardware/plan_fat32_windows_media.py"
+      - "scripts/hardware/stage_windows_install_media.py"
+      - "scripts/hardware/prepare_windows_install_media.py"
       - "tests/test_fat32_windows_media_plan.py"
+      - "tests/test_windows_install_media_staging.py"
+      - "tests/test_windows_install_media_preparation.py"
       - ".github/workflows/windows-fat32-media.yml"
   push:
     branches:
       - "convergence/windows-recovery-forge-macos-v2"
     paths:
       - "scripts/hardware/plan_fat32_windows_media.py"
+      - "scripts/hardware/stage_windows_install_media.py"
+      - "scripts/hardware/prepare_windows_install_media.py"
       - "tests/test_fat32_windows_media_plan.py"
+      - "tests/test_windows_install_media_staging.py"
+      - "tests/test_windows_install_media_preparation.py"
       - ".github/workflows/windows-fat32-media.yml"
 
 permissions:
@@ -36,14 +44,30 @@ jobs:
         run: >-
           black --check --diff
           scripts/hardware/plan_fat32_windows_media.py
+          scripts/hardware/stage_windows_install_media.py
+          scripts/hardware/prepare_windows_install_media.py
           tests/test_fat32_windows_media_plan.py
+          tests/test_windows_install_media_staging.py
+          tests/test_windows_install_media_preparation.py
       - name: Compile
         run: >-
           python -m compileall -q
           scripts/hardware/plan_fat32_windows_media.py
+          scripts/hardware/stage_windows_install_media.py
+          scripts/hardware/prepare_windows_install_media.py
           tests/test_fat32_windows_media_plan.py
+          tests/test_windows_install_media_staging.py
+          tests/test_windows_install_media_preparation.py
       - name: Run FAT32 media plan tests
         run: python -m unittest tests/test_fat32_windows_media_plan.py -v
+      # Includes the Windows-only extended-length (over MAX_PATH) staging and
+      # preparation tests; they are skipped on ubuntu-latest.
+      - name: Run install media staging and preparation tests
+        run: >-
+          python -m unittest
+          tests/test_windows_install_media_staging.py
+          tests/test_windows_install_media_preparation.py
+          -v
       - name: Confirm planner is non-destructive
         shell: python
         run: |
