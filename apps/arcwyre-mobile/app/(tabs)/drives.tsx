@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card, H, Notice, P, Pill, Row, Screen } from '../../components/ui';
@@ -36,22 +36,41 @@ export default function DrivesScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // One computer's drives must never be shown as another's: drop the inventory
+  // when the pairing changes and ignore answers that belong to an older session.
+  const session = pairing?.sessionId ?? null;
+  const sessionRef = useRef(session);
+  useEffect(() => {
+    sessionRef.current = session;
+    setTargets(null);
+    setPeripherals(null);
+    setError(null);
+  }, [session]);
+
   const scan = useCallback(async () => {
     if (!pairing) return;
+    const asked = pairing.sessionId;
+    const current = () => sessionRef.current === asked;
     setBusy(true);
     setError(null);
     try {
       const media = await request<{ devices: MediaTarget[] }>('GET', '/v1/media-targets');
+      if (!current()) return;
       setTargets(media.devices ?? []);
       try {
-        setPeripherals(await request<Peripheral[]>('GET', '/v1/peripherals'));
+        const found = await request<Peripheral[]>('GET', '/v1/peripherals');
+        if (current()) setPeripherals(found);
       } catch {
-        setPeripherals(null);
+        if (current()) setPeripherals(null);
       }
     } catch (e) {
-      setError(errorText(e));
+      if (current()) {
+        setTargets(null);
+        setPeripherals(null);
+        setError(errorText(e));
+      }
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   }, [pairing, request]);
 
