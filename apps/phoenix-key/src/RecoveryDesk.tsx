@@ -142,6 +142,21 @@ const label = (d: UsbRecord) => d.product_name || d.vendor_name || "USB endpoint
 const isDesktopRuntime = () => typeof window !== "undefined" && "__TAURI__" in window;
 type ScanState = "idle" | "reading" | "complete" | "failed";
 
+/** Success headings say what was actually compared: only methods that check
+ *  an official reference (Google's feed, Apple's signature, a publisher list
+ *  whose signature was verified) may claim an official match. */
+function verificationHeading(r: { verified: boolean; method?: string; manifest_signature_verified?: boolean | null }): string {
+  if (!r.verified) return "Not verified";
+  switch (r.method) {
+    case "operator_supplied_sha256": return "Matches the SHA-256 you entered (not an official reference)";
+    case "publisher_manifest_sha256": return r.manifest_signature_verified === true
+      ? "Verified: matches the publisher's signed checksum list"
+      : "Matches the checksum file you supplied (its signature was not checked)";
+    case "chromeos_feed_zip_sha1_and_size": return "Verified: matches Google's published SHA-1 and size";
+    default: return "Verified: matches the official reference";
+  }
+}
+
 export default function RecoveryDesk({ available }: { available: boolean }) {
   const [devices, setDevices] = useState<UsbRecord[]>([]);
   const [phase, setPhase] = useState<ScanState>("idle");
@@ -475,7 +490,7 @@ export default function RecoveryDesk({ available }: { available: boolean }) {
               <p className="suite-muted">Checks Apple's own signature on a .pkg, .app or .dmg with the macOS tools. Runs on a Mac only.</p>}
             <button className="suite-secondary" disabled={!available||activeBusy||!filePath.trim()||!expectedValid} onClick={verifyAgainstCatalog}>{verifying?"Verifying…":"Verify image"}</button>
             {shownVerification && <div role="status">
-              <strong className={shownVerification.verified?"suite-match":"suite-error"}>{shownVerification.verified?"Verified: matches the official reference":"Not verified"}</strong>
+              <strong className={shownVerification.verified?"suite-match":"suite-error"}>{verificationHeading(shownVerification)}</strong>
               <p>{shownVerification.trust_note}</p>
               {shownVerification.container_warning && <p className="suite-error">{shownVerification.container_warning}</p>}
               <p className="suite-muted">Method: {shownVerification.method}{shownVerification.feed_file ? " · " + shownVerification.feed_file : ""}. A verified checksum does not prove the image boots on your hardware.</p>

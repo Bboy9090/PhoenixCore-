@@ -59,7 +59,9 @@ class VerificationError(RuntimeError):
 
 
 def canonical_json(payload: dict[str, Any]) -> bytes:
-    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
 
 
 def file_digests(path: Path) -> dict[str, Any]:
@@ -97,9 +99,13 @@ def parse_manifest(text: str) -> list[tuple[str, str]]:
     return pairs
 
 
-def verify_publisher(image: Path, digests: dict[str, Any], sha256: str | None, manifest_text: str | None) -> dict[str, Any]:
+def verify_publisher(
+    image: Path, digests: dict[str, Any], sha256: str | None, manifest_text: str | None
+) -> dict[str, Any]:
     if bool(sha256) == bool(manifest_text):
-        raise VerificationError("give exactly one of --sha256 or --manifest for this catalog entry")
+        raise VerificationError(
+            "give exactly one of --sha256 or --manifest for this catalog entry"
+        )
     if sha256:
         expected = sha256.strip().lower()
         if not HEX64.fullmatch(expected):
@@ -111,11 +117,17 @@ def verify_publisher(image: Path, digests: dict[str, Any], sha256: str | None, m
             "manifest_signature_verified": None,
             "trust_note": "Matches only the hash the operator supplied; its source is the operator's responsibility.",
         }
-    matches = {h for name, h in parse_manifest(manifest_text or "") if Path(name).name == image.name}
+    matches = {
+        h
+        for name, h in parse_manifest(manifest_text or "")
+        if Path(name).name == image.name
+    }
     if not matches:
         raise VerificationError(f"manifest has no SHA-256 entry for {image.name!r}")
     if len(matches) > 1:
-        raise VerificationError(f"manifest lists conflicting SHA-256 values for {image.name!r}")
+        raise VerificationError(
+            f"manifest lists conflicting SHA-256 values for {image.name!r}"
+        )
     expected = matches.pop()
     return {
         "method": "publisher_manifest_sha256",
@@ -138,25 +150,43 @@ def version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) if part.isdigit() else 0 for part in str(version).split("."))
 
 
-def select_chromeos_entry(entry_id: str, board: str | None, feed: list[dict[str, Any]]) -> dict[str, Any]:
+def select_chromeos_entry(
+    entry_id: str, board: str | None, feed: list[dict[str, Any]]
+) -> dict[str, Any]:
     if entry_id == "chromeos-flex":
         wanted = "reven"
     else:
         wanted = (board or "").strip().lower()
         if not BOARD_RE.fullmatch(wanted):
-            raise VerificationError("an exact Chromebook board name is required (e.g. hatch, dedede, octopus)")
-    candidates = [e for e in feed if board_of(str(e.get("file", ""))) == wanted and str(e.get("channel", "")).lower() == "stable"]
+            raise VerificationError(
+                "an exact Chromebook board name is required (e.g. hatch, dedede, octopus)"
+            )
+    candidates = [
+        e
+        for e in feed
+        if board_of(str(e.get("file", ""))) == wanted
+        and str(e.get("channel", "")).lower() == "stable"
+    ]
     if not candidates:
-        raise VerificationError(f"no Stable-channel image for board {wanted!r} in Google's recovery feed")
+        raise VerificationError(
+            f"no Stable-channel image for board {wanted!r} in Google's recovery feed"
+        )
     newest = max(version_key(e.get("version", "0")) for e in candidates)
     top = [e for e in candidates if version_key(e.get("version", "0")) == newest]
     if len({(e.get("url"), str(e.get("sha1", "")).lower()) for e in top}) != 1:
-        raise VerificationError(f"ambiguous: several different Stable images for board {wanted!r}; refusing to guess")
+        raise VerificationError(
+            f"ambiguous: several different Stable images for board {wanted!r}; refusing to guess"
+        )
     chosen = top[0]
-    if not HEX40.fullmatch(str(chosen.get("sha1", "")).lower()) or int(chosen.get("zipfilesize") or 0) <= 0:
+    if (
+        not HEX40.fullmatch(str(chosen.get("sha1", "")).lower())
+        or int(chosen.get("zipfilesize") or 0) <= 0
+    ):
         raise VerificationError("feed entry has no usable SHA-1/size")
     if not str(chosen.get("url", "")).startswith("https://dl.google.com/"):
-        raise VerificationError(f"unexpected download host in feed: {chosen.get('url')}")
+        raise VerificationError(
+            f"unexpected download host in feed: {chosen.get('url')}"
+        )
     return chosen
 
 
@@ -165,7 +195,9 @@ def fetch_feed(url: str) -> list[dict[str, Any]]:
         return json.loads(response.read())
 
 
-def verify_chromeos(image: Path, digests: dict[str, Any], chosen: dict[str, Any]) -> dict[str, Any]:
+def verify_chromeos(
+    image: Path, digests: dict[str, Any], chosen: dict[str, Any]
+) -> dict[str, Any]:
     base = {
         "feed_file": chosen.get("file"),
         "feed_channel": chosen.get("channel"),
@@ -181,12 +213,15 @@ def verify_chromeos(image: Path, digests: dict[str, Any], chosen: dict[str, Any]
             "method": "chromeos_feed_zip_sha1_and_size",
             "expected_sha1": expected_sha1,
             "expected_size_bytes": expected_size,
-            "verified": digests["sha1"] == expected_sha1 and digests["size_bytes"] == expected_size,
+            "verified": digests["sha1"] == expected_sha1
+            and digests["size_bytes"] == expected_size,
             "trust_note": "Archive matches Google's published size and SHA-1 over HTTPS from dl.google.com.",
         }
     expected_size = int(chosen.get("filesize") or 0)
     if expected_size <= 0:
-        raise VerificationError("feed entry has no uncompressed size to compare an extracted image against")
+        raise VerificationError(
+            "feed entry has no uncompressed size to compare an extracted image against"
+        )
     return {
         **base,
         "method": "chromeos_feed_extracted_size_only",
@@ -195,9 +230,15 @@ def verify_chromeos(image: Path, digests: dict[str, Any], chosen: dict[str, Any]
         # size. Without a content digest from the feed it is never "verified".
         "size_matches_feed": digests["size_bytes"] == expected_size,
         "verified": False,
-        "trust_note": ("Not verified: the feed publishes no checksum for an extracted image, only its size"
-                       + (" (which matches)." if digests["size_bytes"] == expected_size else " (which does not match).")
-                       + " Verify the downloaded .zip instead for a cryptographic match."),
+        "trust_note": (
+            "Not verified: the feed publishes no checksum for an extracted image, only its size"
+            + (
+                " (which matches)."
+                if digests["size_bytes"] == expected_size
+                else " (which does not match)."
+            )
+            + " Verify the downloaded .zip instead for a cryptographic match."
+        ),
     }
 
 
@@ -210,12 +251,20 @@ def run_tool(cmd: list[str]) -> tuple[int, str]:
 
 
 def _apple_first_party(details: str) -> bool:
-    return "Authority=Software Signing" in details and "Authority=Apple Root CA" in details
+    return (
+        "Authority=Software Signing" in details and "Authority=Apple Root CA" in details
+    )
 
 
-def verify_apple(image: Path, run: Callable[[list[str]], tuple[int, str]], platform: str = sys.platform) -> dict[str, Any]:
+def verify_apple(
+    image: Path,
+    run: Callable[[list[str]], tuple[int, str]],
+    platform: str = sys.platform,
+) -> dict[str, Any]:
     if platform != "darwin":
-        raise VerificationError("Apple installer signature verification requires macOS (pkgutil/codesign/spctl)")
+        raise VerificationError(
+            "Apple installer signature verification requires macOS (pkgutil/codesign/spctl)"
+        )
     suffix = image.suffix.lower()
     checks: list[dict[str, Any]] = []
 
@@ -229,15 +278,23 @@ def verify_apple(image: Path, run: Callable[[list[str]], tuple[int, str]], platf
         verified = code == 0 and "signed Apple Software" in out
         method = "apple_pkgutil_signature"
     elif suffix in {".app", ".dmg"}:
-        code, _ = record(["codesign", "--verify", "--strict", "--deep", str(image)] if suffix == ".app" else ["codesign", "--verify", "--strict", str(image)])
+        code, _ = record(
+            ["codesign", "--verify", "--strict", "--deep", str(image)]
+            if suffix == ".app"
+            else ["codesign", "--verify", "--strict", str(image)]
+        )
         _, details = record(["codesign", "-dvv", str(image)])
         verified = code == 0 and _apple_first_party(details)
         if suffix == ".app" and verified:
-            spctl_code, _ = record(["spctl", "--assess", "--type", "execute", str(image)])
+            spctl_code, _ = record(
+                ["spctl", "--assess", "--type", "execute", str(image)]
+            )
             verified = spctl_code == 0
         method = "apple_codesign_first_party"
     else:
-        raise VerificationError("Apple installer verification accepts .pkg, .app or .dmg")
+        raise VerificationError(
+            "Apple installer verification accepts .pkg, .app or .dmg"
+        )
     return {
         "method": method,
         "verified": verified,
@@ -266,19 +323,29 @@ def verify(
     platform: str = sys.platform,
 ) -> dict[str, Any]:
     mode = entry.get("checksum_verification_mode")
-    is_app_bundle = mode == "apple_signed_installer_bundle" and image.is_dir() and image.suffix.lower() == ".app"
+    is_app_bundle = (
+        mode == "apple_signed_installer_bundle"
+        and image.is_dir()
+        and image.suffix.lower() == ".app"
+    )
     if not (image.is_file() or is_app_bundle):
         raise VerificationError("image does not exist or is not a regular file")
     containers = {str(c).upper() for c in entry.get("expected_container_types", [])}
     suffix = image.suffix.lower().lstrip(".").upper()
-    digests = {"size_bytes": None, "sha256": None, "sha1": None} if is_app_bundle else file_digests(image)
+    digests = (
+        {"size_bytes": None, "sha256": None, "sha1": None}
+        if is_app_bundle
+        else file_digests(image)
+    )
 
     if mode == "official_publisher_manifest_or_user_supplied":
         result = verify_publisher(image, digests, sha256, manifest_text)
     elif mode == "chromeos_recovery_manifest":
         feed_url = CHROMEOS_FEEDS.get(str(entry.get("id")))
         if not feed_url:
-            raise VerificationError(f"no ChromeOS feed known for catalog entry {entry.get('id')!r}")
+            raise VerificationError(
+                f"no ChromeOS feed known for catalog entry {entry.get('id')!r}"
+            )
         chosen = select_chromeos_entry(str(entry["id"]), board, feed_loader(feed_url))
         result = verify_chromeos(image, digests, chosen)
     elif mode == "apple_signed_installer_bundle":
@@ -287,12 +354,19 @@ def verify(
         raise VerificationError(f"unsupported checksum_verification_mode {mode!r}")
 
     published = entry.get("published_sha256")
-    if published and result.get("method") != "operator_supplied_sha256" and digests["sha256"] != published:
+    if (
+        published
+        and result.get("method") != "operator_supplied_sha256"
+        and digests["sha256"] != published
+    ):
         result["verified"] = False
         result["trust_note"] += " The catalog's pinned SHA-256 does not match."
 
     container_note = None
-    allowed_extra = {"chromeos_recovery_manifest": {"ZIP", "BIN"}, "apple_signed_installer_bundle": {"PKG", "APP"}}
+    allowed_extra = {
+        "chromeos_recovery_manifest": {"ZIP", "BIN"},
+        "apple_signed_installer_bundle": {"PKG", "APP"},
+    }
     if suffix not in containers and suffix not in allowed_extra.get(str(mode), set()):
         container_note = f"file type .{suffix.lower()} is not one of the entry's expected containers {sorted(containers)}"
 
@@ -307,7 +381,9 @@ def verify(
         "image_size_bytes": digests["size_bytes"],
         "image_sha256": digests["sha256"],
         "container_warning": container_note,
-        "authenticity_claim": "checksum-match-only" if result["verified"] else "not-verified",
+        "authenticity_claim": (
+            "checksum-match-only" if result["verified"] else "not-verified"
+        ),
         "bootability_claim": "none",
         **result,
     }
@@ -316,24 +392,40 @@ def verify(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--catalog-entry", required=True)
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--sha256")
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--board")
-    parser.add_argument("--feed-json", type=Path, help="use a saved copy of the ChromeOS feed instead of fetching")
+    parser.add_argument(
+        "--feed-json",
+        type=Path,
+        help="use a saved copy of the ChromeOS feed instead of fetching",
+    )
     parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
-    parser.add_argument("--receipt-only", action="store_true", help="exit 0 whenever a receipt is produced (for the desktop bridge)")
+    parser.add_argument(
+        "--receipt-only",
+        action="store_true",
+        help="exit 0 whenever a receipt is produced (for the desktop bridge)",
+    )
     args = parser.parse_args()
 
     entry = load_entry(args.catalog, args.catalog_entry)
-    loader = (lambda _url: json.loads(args.feed_json.read_text(encoding="utf-8"))) if args.feed_json else fetch_feed
+    loader = (
+        (lambda _url: json.loads(args.feed_json.read_text(encoding="utf-8")))
+        if args.feed_json
+        else fetch_feed
+    )
     receipt = verify(
         entry=entry,
         image=args.image,
         sha256=args.sha256,
-        manifest_text=args.manifest.read_text(encoding="utf-8") if args.manifest else None,
+        manifest_text=(
+            args.manifest.read_text(encoding="utf-8") if args.manifest else None
+        ),
         board=args.board,
         feed_loader=loader,
     )

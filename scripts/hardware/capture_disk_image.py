@@ -43,26 +43,37 @@ def now_iso() -> str:
 
 # ─── Source ──────────────────────────────────────────────────────────────────
 
+
 def open_source(path: str, allow_file: bool) -> tuple[int, int]:
     """Open the source read-only and exclusively; return (fd, size_bytes)."""
     if allow_file and Path(path).is_file():
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
         return fd, os.fstat(fd).st_size
     if not path.startswith("/dev/"):
-        raise CaptureError("source must be a whole-drive device path such as /dev/sdb or /dev/disk4")
+        raise CaptureError(
+            "source must be a whole-drive device path such as /dev/sdb or /dev/disk4"
+        )
     if sys.platform.startswith("linux"):
         try:
             fd = os.open(path, os.O_RDONLY | os.O_EXCL | getattr(os, "O_CLOEXEC", 0))
         except OSError as error:
-            raise CaptureError(f"cannot open {path} exclusively; unmount every partition on it first ({error})") from error
+            raise CaptureError(
+                f"cannot open {path} exclusively; unmount every partition on it first ({error})"
+            ) from error
         size = os.lseek(fd, 0, os.SEEK_END)
         os.lseek(fd, 0, os.SEEK_SET)
     elif sys.platform == "darwin":
         mounted = subprocess.run(["mount"], capture_output=True, text=True).stdout
         base = path.replace("/dev/rdisk", "/dev/disk")
-        if any(line.startswith((base + " ", base + "s")) for line in mounted.splitlines()):
-            raise CaptureError(f"{base} has mounted volumes; unmount them first (diskutil unmountDisk {base})")
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_SHLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
+        if any(
+            line.startswith((base + " ", base + "s")) for line in mounted.splitlines()
+        ):
+            raise CaptureError(
+                f"{base} has mounted volumes; unmount them first (diskutil unmountDisk {base})"
+            )
+        fd = os.open(
+            path, os.O_RDONLY | getattr(os, "O_SHLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+        )
         size_buf = bytearray(4)
         fcntl.ioctl(fd, DKIOCGETBLOCKSIZE, size_buf, True)
         block = struct.unpack("<I", bytes(size_buf))[0]
@@ -81,7 +92,9 @@ def source_whole_disk(path: str) -> str:
     return path.replace("/dev/rdisk", "/dev/disk")
 
 
-def linux_disks_for_dev(st_dev: int, sys_root: Path = Path("/sys"), depth: int = 0) -> set[str]:
+def linux_disks_for_dev(
+    st_dev: int, sys_root: Path = Path("/sys"), depth: int = 0
+) -> set[str]:
     """Physical disks under a filesystem's device: partitions, dm/md members and loop backing files."""
     if depth > 8:
         raise CaptureError("block device stack too deep to resolve")
@@ -91,7 +104,9 @@ def linux_disks_for_dev(st_dev: int, sys_root: Path = Path("/sys"), depth: int =
     try:
         node = (sys_root / "dev" / "block" / f"{major}:{minor}").resolve(strict=True)
     except OSError as error:
-        raise CaptureError(f"cannot resolve the output folder's block device: {error}") from error
+        raise CaptureError(
+            f"cannot resolve the output folder's block device: {error}"
+        ) from error
     if (node / "partition").exists():
         node = node.parent
     name = node.name
@@ -100,41 +115,62 @@ def linux_disks_for_dev(st_dev: int, sys_root: Path = Path("/sys"), depth: int =
         disks: set[str] = set()
         for slave in slaves.iterdir():
             dev_numbers = (slave / "dev").read_text().strip().split(":")
-            disks |= linux_disks_for_dev(os.makedev(int(dev_numbers[0]), int(dev_numbers[1])), sys_root, depth + 1)
+            disks |= linux_disks_for_dev(
+                os.makedev(int(dev_numbers[0]), int(dev_numbers[1])),
+                sys_root,
+                depth + 1,
+            )
         return disks
     backing = node / "loop" / "backing_file"
     if backing.exists():
         target = backing.read_text().strip()
-        return linux_disks_for_dev(os.stat(target).st_dev, sys_root, depth + 1) | {f"/dev/{name}"}
+        return linux_disks_for_dev(os.stat(target).st_dev, sys_root, depth + 1) | {
+            f"/dev/{name}"
+        }
     return {f"/dev/{name}"}
 
 
 def macos_disks_for_path(path: Path) -> set[str]:
-    device = subprocess.run(["df", str(path)], capture_output=True, text=True).stdout.splitlines()[-1].split()[0]
+    device = (
+        subprocess.run(["df", str(path)], capture_output=True, text=True)
+        .stdout.splitlines()[-1]
+        .split()[0]
+    )
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import write_posix_sacrificial_drive as writer
 
     def info_of(ident: str) -> dict[str, Any]:
         import plistlib
 
-        out = subprocess.run(["diskutil", "info", "-plist", ident], capture_output=True).stdout
+        out = subprocess.run(
+            ["diskutil", "info", "-plist", ident], capture_output=True
+        ).stdout
         return plistlib.loads(out) if out else {}
 
     return writer.macos_whole_disks_for_device(device, info_of)
 
 
-def assert_output_not_on_source(output: Path, source: str, disks_of: Callable[[Path], set[str]] | None = None) -> set[str]:
+def assert_output_not_on_source(
+    output: Path, source: str, disks_of: Callable[[Path], set[str]] | None = None
+) -> set[str]:
     folder = output.parent.resolve()
     if disks_of is None:
-        disks_of = macos_disks_for_path if sys.platform == "darwin" else (lambda p: linux_disks_for_dev(os.stat(p).st_dev))
+        disks_of = (
+            macos_disks_for_path
+            if sys.platform == "darwin"
+            else (lambda p: linux_disks_for_dev(os.stat(p).st_dev))
+        )
     disks = disks_of(folder)
     whole = source_whole_disk(source)
     if whole in disks or whole.replace("/dev/disk", "/dev/rdisk") in disks:
-        raise CaptureError("the output folder is on the drive being captured; choose a folder on another drive")
+        raise CaptureError(
+            "the output folder is on the drive being captured; choose a folder on another drive"
+        )
     return disks
 
 
 # ─── Capture ─────────────────────────────────────────────────────────────────
+
 
 def _save_sidecar(path: Path, data: dict[str, Any]) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -182,7 +218,11 @@ def capture(
     if str(output).startswith("/dev/"):
         raise CaptureError("output must be a regular file")
     output.parent.mkdir(parents=True, exist_ok=True)
-    output_disks = set() if (allow_file_source and Path(source).is_file()) else assert_output_not_on_source(output, source, disks_of)
+    output_disks = (
+        set()
+        if (allow_file_source and Path(source).is_file())
+        else assert_output_not_on_source(output, source, disks_of)
+    )
     part = output.with_name(output.name + ".part")
     sidecar = output.with_name(output.name + ".capture.json")
 
@@ -195,11 +235,24 @@ def capture(
                 state = json.loads(sidecar.read_text(encoding="utf-8"))
             except ValueError:
                 state = {}
-            if (state.get("source"), state.get("size"), state.get("chunk_bytes"), state.get("identity_sha256")) != (source, size, chunk_bytes, identity_sha256):
+            if (
+                state.get("source"),
+                state.get("size"),
+                state.get("chunk_bytes"),
+                state.get("identity_sha256"),
+            ) != (source, size, chunk_bytes, identity_sha256):
                 state = {}
         if not state:
             part.unlink(missing_ok=True)
-            state = {"schema": SCHEMA + "-sidecar", "source": source, "size": size, "chunk_bytes": chunk_bytes, "identity_sha256": identity_sha256, "chunks": [], "started_at": now_iso()}
+            state = {
+                "schema": SCHEMA + "-sidecar",
+                "source": source,
+                "size": size,
+                "chunk_bytes": chunk_bytes,
+                "identity_sha256": identity_sha256,
+                "chunks": [],
+                "started_at": now_iso(),
+            }
         resumed_from = 0
         with part.open("r+b" if part.exists() else "w+b") as out:
             # Re-check chunks already captured; keep only the verified prefix.
@@ -218,8 +271,13 @@ def capture(
             out.truncate(resumed_from * chunk_bytes)
             _save_sidecar(sidecar, state)
             for index in range(resumed_from, chunks):
-                if stop_after_chunks is not None and index - resumed_from >= stop_after_chunks:
-                    raise CaptureError(f"interrupted after chunk {index} of {chunks}; run again to resume")
+                if (
+                    stop_after_chunks is not None
+                    and index - resumed_from >= stop_after_chunks
+                ):
+                    raise CaptureError(
+                        f"interrupted after chunk {index} of {chunks}; run again to resume"
+                    )
                 offset = index * chunk_bytes
                 length = min(chunk_bytes, size - offset)
                 data = _read_exact(fd, offset, length)
@@ -240,10 +298,18 @@ def capture(
                 image.seek(offset)
                 data = image.read(length)
                 if len(data) != length or hashlib.sha256(data).hexdigest() != recorded:
-                    raise CaptureError(f"image chunk {index} does not match what was read from the drive")
+                    raise CaptureError(
+                        f"image chunk {index} does not match what was read from the drive"
+                    )
                 total.update(data)
-                if verify_source and hashlib.sha256(_read_exact(fd, offset, length)).hexdigest() != recorded:
-                    raise CaptureError(f"the drive changed during capture (chunk {index} differs on re-read)")
+                if (
+                    verify_source
+                    and hashlib.sha256(_read_exact(fd, offset, length)).hexdigest()
+                    != recorded
+                ):
+                    raise CaptureError(
+                        f"the drive changed during capture (chunk {index} differs on re-read)"
+                    )
         if part.stat().st_size != size:
             raise CaptureError("image size does not match the drive")
     finally:
@@ -267,24 +333,44 @@ def capture(
         "output_disks": sorted(output_disks),
         "restore_policy": "write back only through the guarded writer (fresh scan + typed authorization)",
     }
-    receipt["receipt_sha256"] = hashlib.sha256(json.dumps(receipt, sort_keys=True).encode()).hexdigest()
+    receipt["receipt_sha256"] = hashlib.sha256(
+        json.dumps(receipt, sort_keys=True).encode()
+    ).hexdigest()
     return receipt
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--source", required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--identity-sha256", help="stable identity from the live drive evidence receipt")
+    parser.add_argument(
+        "--identity-sha256", help="stable identity from the live drive evidence receipt"
+    )
     parser.add_argument("--chunk-mb", type=int, default=64)
     parser.add_argument("--verify-source", action="store_true")
-    parser.add_argument("--chown", help="UID:GID to own the finished image (when run with administrator rights)")
+    parser.add_argument(
+        "--chown",
+        help="UID:GID to own the finished image (when run with administrator rights)",
+    )
     args = parser.parse_args(argv)
-    if args.identity_sha256 and (len(args.identity_sha256) != 64 or any(c not in "0123456789abcdef" for c in args.identity_sha256)):
-        print(json.dumps({"ok": False, "error": "identity must be a lowercase SHA-256"}))
+    if args.identity_sha256 and (
+        len(args.identity_sha256) != 64
+        or any(c not in "0123456789abcdef" for c in args.identity_sha256)
+    ):
+        print(
+            json.dumps({"ok": False, "error": "identity must be a lowercase SHA-256"})
+        )
         return 2
     try:
-        receipt = capture(args.source, args.output, identity_sha256=args.identity_sha256, chunk_bytes=args.chunk_mb * 1024 * 1024, verify_source=args.verify_source)
+        receipt = capture(
+            args.source,
+            args.output,
+            identity_sha256=args.identity_sha256,
+            chunk_bytes=args.chunk_mb * 1024 * 1024,
+            verify_source=args.verify_source,
+        )
         if args.chown and hasattr(os, "geteuid") and os.geteuid() == 0:
             uid, gid = (int(x) for x in args.chown.split(":", 1))
             os.chown(args.output, uid, gid)
