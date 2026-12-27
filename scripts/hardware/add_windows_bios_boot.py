@@ -103,18 +103,45 @@ def add(image: Path) -> dict[str, Any]:
     return receipt
 
 
+def combined_receipt(media: dict[str, Any], bios: dict[str, Any]) -> dict[str, Any]:
+    """The FAT32 media receipt with the BIOS step added, re-hashed so its
+    receipt_sha256 covers what it now says (the same scheme as the builder)."""
+    out = {k: v for k, v in media.items() if k != "receipt_sha256"}
+    out["fat32_image_sha256"] = media.get("image_sha256")
+    out["fat32_receipt_sha256"] = media.get("receipt_sha256")
+    out["image_sha256"] = bios["image_sha256"]
+    out["legacy_bios_boot"] = bios
+    out["receipt_sha256"] = hashlib.sha256(
+        json.dumps(out, sort_keys=True).encode()
+    ).hexdigest()
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--image", type=Path, required=True)
+    parser.add_argument(
+        "--media-receipt",
+        type=Path,
+        help="the FAT32 builder's receipt; a combined, re-hashed receipt is returned too",
+    )
     args = parser.parse_args(argv)
     try:
+        media = (
+            json.loads(args.media_receipt.read_text(encoding="utf-8"))
+            if args.media_receipt
+            else None
+        )
         receipt = add(args.image)
-    except (WindowsBiosError, fat.BuildError, OSError) as error:
+    except (WindowsBiosError, fat.BuildError, OSError, ValueError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))
         return 2
-    print(json.dumps({"ok": True, "receipt": receipt}))
+    result: dict[str, Any] = {"ok": True, "receipt": receipt}
+    if media is not None:
+        result["media_receipt"] = combined_receipt(media, receipt)
+    print(json.dumps(result))
     return 0
 
 
