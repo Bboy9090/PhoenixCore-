@@ -42,10 +42,20 @@ def lsblk_payload(*, serial="USB123", size=16 * 1024**2, mounts=None, rm=1):
     return {
         "blockdevices": [
             {
-                "name": "sdb", "kname": "sdb", "path": TARGET, "type": "disk",
-                "size": size, "rm": rm, "ro": 0, "tran": "usb", "serial": serial,
-                "wwn": None, "model": "Sacrificial USB",
-                "mountpoint": None, "mountpoints": mounts or [], "children": [],
+                "name": "sdb",
+                "kname": "sdb",
+                "path": TARGET,
+                "type": "disk",
+                "size": size,
+                "rm": rm,
+                "ro": 0,
+                "tran": "usb",
+                "serial": serial,
+                "wwn": None,
+                "model": "Sacrificial USB",
+                "mountpoint": None,
+                "mountpoints": mounts or [],
+                "children": [],
             }
         ]
     }
@@ -53,12 +63,17 @@ def lsblk_payload(*, serial="USB123", size=16 * 1024**2, mounts=None, rm=1):
 
 def linux_receipt(**kwargs):
     return linux_evidence.build_receipt(
-        target=TARGET, lsblk_payload=lsblk_payload(**kwargs), source_commit=COMMIT, evidence_source="live"
+        target=TARGET,
+        lsblk_payload=lsblk_payload(**kwargs),
+        source_commit=COMMIT,
+        evidence_source="live",
     )
 
 
 def fresh_from(payload):
-    return lambda target: linux_evidence.normalize(linux_evidence.find_node(payload, target), target)
+    return lambda target: linux_evidence.normalize(
+        linux_evidence.find_node(payload, target), target
+    )
 
 
 class MemoryDevice(io.BytesIO):
@@ -93,12 +108,16 @@ class PosixWriterTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
         self.image = self.tmp / "arcwyre.iso"
-        self.image.write_bytes(os.urandom(512 * 1000 + 512 * 7))  # 2 chunks, block aligned
+        self.image.write_bytes(
+            os.urandom(512 * 1000 + 512 * 7)
+        )  # 2 chunks, block aligned
         self.sha = hashlib.sha256(self.image.read_bytes()).hexdigest()
         self.receipt = linux_receipt()
         self.platform = writer.PLATFORMS[linux_evidence.SCHEMA_VERSION]
         disk = self.receipt["disk"]
-        self.auth = expected_authorization(TARGET, disk["identity_sha256"], disk["size_bytes"], self.sha)
+        self.auth = expected_authorization(
+            TARGET, disk["identity_sha256"], disk["size_bytes"], self.sha
+        )
         self.output = self.tmp / "receipt.json"
 
     def run_write(self, **overrides):
@@ -113,10 +132,19 @@ class PosixWriterTests(unittest.TestCase):
                 return False
 
         args = dict(
-            evidence=self.receipt, platform=self.platform, image_path=self.image, target=TARGET,
-            authorization=self.auth, source_commit=COMMIT, output=self.output, execute=True,
-            environment=UNLOCKED, is_root=True, fresh_disk=fresh_from(lsblk_payload()),
-            source_disks=lambda p: {"/dev/sda"}, block_size=lambda d: 512,
+            evidence=self.receipt,
+            platform=self.platform,
+            image_path=self.image,
+            target=TARGET,
+            authorization=self.auth,
+            source_commit=COMMIT,
+            output=self.output,
+            execute=True,
+            environment=UNLOCKED,
+            is_root=True,
+            fresh_disk=fresh_from(lsblk_payload()),
+            source_disks=lambda p: {"/dev/sda"},
+            block_size=lambda d: 512,
             open_device=lambda t, n: Ctx(),
         )
         args.update(overrides)
@@ -131,9 +159,15 @@ class PosixWriterTests(unittest.TestCase):
         self.assertEqual(receipt["readback_sha256"], self.sha)
         self.assertEqual(receipt["platform"], "linux")
         self.assertFalse(receipt["hardware_validated"])
-        self.assertEqual(json.loads(self.output.read_text())["receipt_sha256"], receipt["receipt_sha256"])
+        self.assertEqual(
+            json.loads(self.output.read_text())["receipt_sha256"],
+            receipt["receipt_sha256"],
+        )
         self.assertDigestCoversWholeReceipt(json.loads(self.output.read_text()))
-        self.assertEqual(self.device.getvalue()[: len(self.image.read_bytes())], self.image.read_bytes())
+        self.assertEqual(
+            self.device.getvalue()[: len(self.image.read_bytes())],
+            self.image.read_bytes(),
+        )
         # Never writes past the byte cap.
         self.assertEqual(self.device.written, self.image.stat().st_size)
 
@@ -156,7 +190,9 @@ class PosixWriterTests(unittest.TestCase):
         cases = {
             "tampered digest": lambda r: r["disk"].update(size_bytes=1),
             "fixture": lambda r: r.update(evidence_source="fixture"),
-            "unknown schema": lambda r: r.update(schema_version="bws.physical-drive-evidence/v1"),
+            "unknown schema": lambda r: r.update(
+                schema_version="bws.physical-drive-evidence/v1"
+            ),
         }
         for name, mutate in cases.items():
             with self.subTest(name), self.assertRaises(WriteGateError):
@@ -169,7 +205,10 @@ class PosixWriterTests(unittest.TestCase):
 
     def test_fixture_receipt_with_valid_digest_is_rejected(self):
         fixture = linux_evidence.build_receipt(
-            target=TARGET, lsblk_payload=lsblk_payload(), source_commit=COMMIT, evidence_source="fixture"
+            target=TARGET,
+            lsblk_payload=lsblk_payload(),
+            source_commit=COMMIT,
+            evidence_source="fixture",
         )
         path = self.tmp / "fixture.json"
         path.write_text(json.dumps(fixture))
@@ -181,7 +220,9 @@ class PosixWriterTests(unittest.TestCase):
     def assert_blocked(self, pattern, **overrides):
         with self.assertRaisesRegex(WriteGateError, pattern):
             self.run_write(**overrides)
-        self.assertFalse(self.output.exists(), "no write receipt may exist for a refused request")
+        self.assertFalse(
+            self.output.exists(), "no write receipt may exist for a refused request"
+        )
 
     def test_request_gates(self):
         self.assert_blocked("does not match the evidence", target="/dev/sdc")
@@ -193,16 +234,25 @@ class PosixWriterTests(unittest.TestCase):
         self.assert_blocked("block size", block_size=lambda d: 4096 * 1024)
 
     def test_identity_capacity_and_mount_changes_on_rescan_block(self):
-        self.assert_blocked("identity does not match", fresh_disk=fresh_from(lsblk_payload(serial="OTHER")))
-        self.assert_blocked("identity", fresh_disk=fresh_from(lsblk_payload(size=32 * 1024**2)))
-        self.assert_blocked("blocks writing", fresh_disk=fresh_from(lsblk_payload(mounts=["/mnt"])))
+        self.assert_blocked(
+            "identity does not match",
+            fresh_disk=fresh_from(lsblk_payload(serial="OTHER")),
+        )
+        self.assert_blocked(
+            "identity", fresh_disk=fresh_from(lsblk_payload(size=32 * 1024**2))
+        )
+        self.assert_blocked(
+            "blocks writing", fresh_disk=fresh_from(lsblk_payload(mounts=["/mnt"]))
+        )
 
     def test_source_on_target_or_unproven_blocks(self):
         self.assert_blocked("same physical device", source_disks=lambda p: {TARGET})
         self.assert_blocked("not proven", source_disks=lambda p: set())
 
         def unknown(p):
-            raise WriteGateError("Cannot prove which physical disk holds the source image.")
+            raise WriteGateError(
+                "Cannot prove which physical disk holds the source image."
+            )
 
         self.assert_blocked("Cannot prove", source_disks=unknown)
 
@@ -210,8 +260,12 @@ class PosixWriterTests(unittest.TestCase):
         big = linux_receipt(size=1024)
         self.receipt = big
         disk = big["disk"]
-        self.auth = expected_authorization(TARGET, disk["identity_sha256"], disk["size_bytes"], self.sha)
-        self.assert_blocked("larger than the target", fresh_disk=fresh_from(lsblk_payload(size=1024)))
+        self.auth = expected_authorization(
+            TARGET, disk["identity_sha256"], disk["size_bytes"], self.sha
+        )
+        self.assert_blocked(
+            "larger than the target", fresh_disk=fresh_from(lsblk_payload(size=1024))
+        )
 
     def test_image_changed_after_authorization_blocks_before_raw_open(self):
         opened = []
@@ -224,7 +278,9 @@ class PosixWriterTests(unittest.TestCase):
             return {"/dev/sda"}
 
         with self.assertRaisesRegex(WriteGateError, "changed after authorization"):
-            self.run_write(source_disks=swapping_sources, open_device=lambda t, n: opened.append(t))
+            self.run_write(
+                source_disks=swapping_sources, open_device=lambda t, n: opened.append(t)
+            )
         self.assertEqual(opened, [])
 
     def test_image_swapped_during_write_is_not_reported_verified(self):
@@ -269,7 +325,9 @@ class PosixWriterTests(unittest.TestCase):
     def test_corrupted_readback_fails_verification(self):
         with self.assertRaisesRegex(WriteInterruptedError, "read-back SHA-256"):
             self.run_write(device=MemoryDevice(16 * 1024**2, corrupt_at=1000))
-        self.assertEqual(json.loads(self.output.read_text())["failure_stage"], "readback-verify")
+        self.assertEqual(
+            json.loads(self.output.read_text())["failure_stage"], "readback-verify"
+        )
 
 
 class SourceLocationTests(unittest.TestCase):
@@ -281,11 +339,15 @@ class SourceLocationTests(unittest.TestCase):
             (part / "partition").write_text("1\n")
             (sys_root / "dev" / "block").mkdir(parents=True)
             os.symlink(part, sys_root / "dev" / "block" / "8:17")
-            self.assertEqual(writer.linux_whole_disk_for_dev(os.makedev(8, 17), sys_root), "/dev/sdb")
+            self.assertEqual(
+                writer.linux_whole_disk_for_dev(os.makedev(8, 17), sys_root), "/dev/sdb"
+            )
             whole = sys_root / "devices" / "pci0" / "block" / "sdc"
             whole.mkdir(parents=True)
             os.symlink(whole, sys_root / "dev" / "block" / "8:32")
-            self.assertEqual(writer.linux_whole_disk_for_dev(os.makedev(8, 32), sys_root), "/dev/sdc")
+            self.assertEqual(
+                writer.linux_whole_disk_for_dev(os.makedev(8, 32), sys_root), "/dev/sdc"
+            )
 
     def test_linux_virtual_and_stacked_sources_fail_closed(self):
         with self.assertRaisesRegex(WriteGateError, "virtual filesystem"):
@@ -301,12 +363,21 @@ class SourceLocationTests(unittest.TestCase):
 
     def test_macos_apfs_volume_resolves_to_physical_store_disks(self):
         infos = {
-            "/dev/disk3s5": {"APFSPhysicalStores": [{"APFSPhysicalStore": "disk0s2"}], "ParentWholeDisk": "disk3"},
+            "/dev/disk3s5": {
+                "APFSPhysicalStores": [{"APFSPhysicalStore": "disk0s2"}],
+                "ParentWholeDisk": "disk3",
+            },
             "disk0s2": {"ParentWholeDisk": "disk0"},
             "/dev/disk4s1": {"ParentWholeDisk": "disk4"},
         }
-        self.assertEqual(writer.macos_whole_disks_for_device("/dev/disk3s5", infos.__getitem__), {"/dev/disk0"})
-        self.assertEqual(writer.macos_whole_disks_for_device("/dev/disk4s1", infos.__getitem__), {"/dev/disk4"})
+        self.assertEqual(
+            writer.macos_whole_disks_for_device("/dev/disk3s5", infos.__getitem__),
+            {"/dev/disk0"},
+        )
+        self.assertEqual(
+            writer.macos_whole_disks_for_device("/dev/disk4s1", infos.__getitem__),
+            {"/dev/disk4"},
+        )
         with self.assertRaises(WriteGateError):
             writer.macos_whole_disks_for_device("map auto_home", infos.__getitem__)
         with self.assertRaises(WriteGateError):
@@ -317,7 +388,10 @@ class SourceLocationTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0 and shutil.which("losetup"),
+    sys.platform.startswith("linux")
+    and hasattr(os, "geteuid")
+    and os.geteuid() == 0
+    and shutil.which("losetup"),
     "needs root and losetup on Linux",
 )
 class LoopDeviceTests(unittest.TestCase):
@@ -328,7 +402,9 @@ class LoopDeviceTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         backing = self.tmp / "disk.img"
         backing.write_bytes(b"\0" * (8 * 1024**2))
-        proc = subprocess.run(["losetup", "-f", "--show", str(backing)], capture_output=True, text=True)
+        proc = subprocess.run(
+            ["losetup", "-f", "--show", str(backing)], capture_output=True, text=True
+        )
         if proc.returncode != 0:
             self.skipTest(f"losetup unavailable: {proc.stderr.strip()}")
         self.loop = proc.stdout.strip()
@@ -338,7 +414,9 @@ class LoopDeviceTests(unittest.TestCase):
         image = self.tmp / "img.bin"
         image.write_bytes(os.urandom(512 * 5000))
         with writer.open_posix_raw_device(self.loop, "linux") as stream:
-            result = writer.write_and_verify(image_path=image, target_stream=stream, byte_cap=image.stat().st_size)
+            result = writer.write_and_verify(
+                image_path=image, target_stream=stream, byte_cap=image.stat().st_size
+            )
         self.assertTrue(result["verification_passed"])
         with open(self.loop, "rb") as raw:
             self.assertEqual(raw.read(image.stat().st_size), image.read_bytes())
@@ -350,7 +428,12 @@ class LoopDeviceTests(unittest.TestCase):
         subprocess.run(mkfs + [self.loop], check=True, capture_output=True)
         mnt = self.tmp / "mnt"
         mnt.mkdir()
-        if subprocess.run(["mount", self.loop, str(mnt)], capture_output=True).returncode != 0:
+        if (
+            subprocess.run(
+                ["mount", self.loop, str(mnt)], capture_output=True
+            ).returncode
+            != 0
+        ):
             self.skipTest("mount not permitted here")
         self.addCleanup(subprocess.run, ["umount", str(mnt)])
         with self.assertRaisesRegex(WriteGateError, "exclusively"):
