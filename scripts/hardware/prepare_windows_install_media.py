@@ -185,7 +185,9 @@ def prepare_media(
         # case-insensitively, then require the recorded file to be exactly the
         # verified split output. Comparing manifest-relative paths (not absolute
         # ones) also avoids POSIX aliases such as /tmp -> /private/tmp.
-        prepared_by_lower = {path.lower(): record for path, record in prepared_files.items()}
+        prepared_by_lower = {
+            path.lower(): record for path, record in prepared_files.items()
+        }
         for segment in segments:
             record = prepared_by_lower.get(f"sources/{segment.name}".lower())
             if record is None or record != {

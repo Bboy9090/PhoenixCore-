@@ -40,7 +40,11 @@ MIN_MB, MAX_MB = 256, 64 * 1024
 CHUNK = 4 * MIB
 FLAVORS = {
     "casper": {"label": "casper-rw", "boot_option": "persistent", "conf": None},
-    "live-boot": {"label": "persistence", "boot_option": "persistence", "conf": "/ union\n"},
+    "live-boot": {
+        "label": "persistence",
+        "boot_option": "persistence",
+        "conf": "/ union\n",
+    },
 }
 
 
@@ -54,6 +58,7 @@ def crc32(data: bytes) -> int:
 
 # ─── ISO inspection ──────────────────────────────────────────────────────────
 
+
 def iso_root_names(iso: Path) -> set[str]:
     """Top-level directory names from the ISO-9660 primary volume (lowercased)."""
     with iso.open("rb") as f:
@@ -62,7 +67,10 @@ def iso_root_names(iso: Path) -> set[str]:
         if pvd[1:6] != b"CD001" or pvd[0] != 1:
             raise PersistenceError("not an ISO-9660 image")
         root = pvd[156:190]
-        extent, length = struct.unpack_from("<I", root, 2)[0], struct.unpack_from("<I", root, 10)[0]
+        extent, length = (
+            struct.unpack_from("<I", root, 2)[0],
+            struct.unpack_from("<I", root, 10)[0],
+        )
         f.seek(extent * 2048)
         data = f.read(min(length, 64 * 2048))
     names, i = set(), 0
@@ -73,7 +81,13 @@ def iso_root_names(iso: Path) -> set[str]:
             continue
         record = data[i : i + size]
         name_len = record[32]
-        name = record[33 : 33 + name_len].decode("ascii", errors="ignore").split(";")[0].rstrip(".").lower()
+        name = (
+            record[33 : 33 + name_len]
+            .decode("ascii", errors="ignore")
+            .split(";")[0]
+            .rstrip(".")
+            .lower()
+        )
         if name and record[25] & 0x02:
             names.add(name)
         i += size
@@ -86,10 +100,13 @@ def detect_flavor(iso: Path) -> str:
         return "casper"
     if "live" in names:
         return "live-boot"
-    raise PersistenceError("this ISO is not a casper (Ubuntu) or live-boot (Debian) live system; persistence is not supported for it")
+    raise PersistenceError(
+        "this ISO is not a casper (Ubuntu) or live-boot (Debian) live system; persistence is not supported for it"
+    )
 
 
 # ─── Partition tables ────────────────────────────────────────────────────────
+
 
 def read_gpt(f, size: int) -> dict[str, Any] | None:
     f.seek(SECTOR)
@@ -103,12 +120,26 @@ def read_gpt(f, size: int) -> dict[str, Any] | None:
     check[16:20] = b"\0\0\0\0"
     if crc32(bytes(check[:hdr_size])) != stored:
         raise PersistenceError("primary GPT header checksum is wrong; refusing to edit")
-    entries_lba, count, entry_size, entries_crc = fields[10], fields[11], fields[12], fields[13]
+    entries_lba, count, entry_size, entries_crc = (
+        fields[10],
+        fields[11],
+        fields[12],
+        fields[13],
+    )
     f.seek(entries_lba * SECTOR)
     entries = f.read(count * entry_size)
     if crc32(entries) != entries_crc:
-        raise PersistenceError("GPT partition entries checksum is wrong; refusing to edit")
-    return {"disk_guid": fields[9], "entries_lba": entries_lba, "count": count, "entry_size": entry_size, "entries": bytearray(entries), "first_usable": fields[7]}
+        raise PersistenceError(
+            "GPT partition entries checksum is wrong; refusing to edit"
+        )
+    return {
+        "disk_guid": fields[9],
+        "entries_lba": entries_lba,
+        "count": count,
+        "entry_size": entry_size,
+        "entries": bytearray(entries),
+        "first_usable": fields[7],
+    }
 
 
 def gpt_last_used(gpt: dict[str, Any]) -> int:
@@ -129,9 +160,23 @@ def write_gpt(f, gpt: dict[str, Any], total_sectors: int) -> None:
     def header(current: int, backup: int, entries_lba: int) -> bytes:
         h = bytearray(SECTOR)
         struct.pack_into(
-            "<8sIIIIQQQQ16sQIII", h, 0, b"EFI PART", 0x00010000, 92, 0, 0, current, backup,
-            gpt["first_usable"], last_lba - entry_sectors - 1, gpt["disk_guid"], entries_lba,
-            gpt["count"], gpt["entry_size"], entries_crc,
+            "<8sIIIIQQQQ16sQIII",
+            h,
+            0,
+            b"EFI PART",
+            0x00010000,
+            92,
+            0,
+            0,
+            current,
+            backup,
+            gpt["first_usable"],
+            last_lba - entry_sectors - 1,
+            gpt["disk_guid"],
+            entries_lba,
+            gpt["count"],
+            gpt["entry_size"],
+            entries_crc,
         )
         struct.pack_into("<I", h, 16, crc32(bytes(h[:92])))
         return bytes(h)
@@ -167,8 +212,13 @@ def validate_gpt_pair(path: Path) -> None:
         entries_lba = struct.unpack_from("<Q", header, 72)[0]
         f.seek(entries_lba * SECTOR)
         entries = f.read(primary["count"] * primary["entry_size"])
-        if entries != bytes(primary["entries"]) or crc32(entries) != struct.unpack_from("<I", header, 88)[0]:
-            raise PersistenceError("backup GPT entries differ from the primary after build")
+        if (
+            entries != bytes(primary["entries"])
+            or crc32(entries) != struct.unpack_from("<I", header, 88)[0]
+        ):
+            raise PersistenceError(
+                "backup GPT entries differ from the primary after build"
+            )
         if gpt_last_used(primary) >= entries_lba:
             raise PersistenceError("a partition overlaps the backup GPT")
 
@@ -179,7 +229,14 @@ def update_protective_mbr(f, total_sectors: int) -> None:
     for slot in range(4):
         base = 446 + slot * 16
         if mbr[base + 4] == 0xEE:
-            struct.pack_into("<I", mbr, base + 12, min(total_sectors - 1, 0xFFFFFFFF) - struct.unpack_from("<I", mbr, base + 8)[0] + 1)
+            struct.pack_into(
+                "<I",
+                mbr,
+                base + 12,
+                min(total_sectors - 1, 0xFFFFFFFF)
+                - struct.unpack_from("<I", mbr, base + 8)[0]
+                + 1,
+            )
     f.seek(0)
     f.write(mbr)
 
@@ -193,8 +250,20 @@ def add_mbr_partition(f, start: int, count: int) -> int:
         base = 446 + slot * 16
         if mbr[base + 4] == 0 and struct.unpack_from("<I", mbr, base + 12)[0] == 0:
             if start + count > 0xFFFFFFFF:
-                raise PersistenceError("persistence partition would end beyond the MBR 2 TiB limit")
-            struct.pack_into("<B3sB3sII", mbr, base, 0x00, b"\xfe\xff\xff", 0x83, b"\xfe\xff\xff", start, count)
+                raise PersistenceError(
+                    "persistence partition would end beyond the MBR 2 TiB limit"
+                )
+            struct.pack_into(
+                "<B3sB3sII",
+                mbr,
+                base,
+                0x00,
+                b"\xfe\xff\xff",
+                0x83,
+                b"\xfe\xff\xff",
+                start,
+                count,
+            )
             f.seek(0)
             f.write(mbr)
             return slot + 1
@@ -202,6 +271,7 @@ def add_mbr_partition(f, start: int, count: int) -> int:
 
 
 # ─── Build ───────────────────────────────────────────────────────────────────
+
 
 def sha256_range(path: Path, start: int, end: int, skip: list[tuple[int, int]]) -> str:
     """Hash bytes [start, end) with the ``skip`` ranges zeroed (partition-table sectors)."""
@@ -222,18 +292,30 @@ def sha256_range(path: Path, start: int, end: int, skip: list[tuple[int, int]]) 
     return h.hexdigest()
 
 
-def build(iso: Path, output: Path, size_mb: int, flavor: str | None = None, mkfs: str | None = None) -> dict[str, Any]:
+def build(
+    iso: Path,
+    output: Path,
+    size_mb: int,
+    flavor: str | None = None,
+    mkfs: str | None = None,
+) -> dict[str, Any]:
     if output.exists() or output.is_symlink():
         raise PersistenceError("output already exists; choose a new file name")
     if str(output).startswith(("/dev/", "\\\\.\\", "\\\\?\\")):
         raise PersistenceError("output must be a regular file, never a device")
     if not iso.is_file():
         raise PersistenceError("source ISO not found")
-    if not MIN_MB <= size_mb <= MAX_MB and not os.environ.get("ARCWYRE_PERSISTENCE_TEST_SMALL"):
-        raise PersistenceError(f"persistence size must be between {MIN_MB} MiB and {MAX_MB // 1024} GiB")
+    if not MIN_MB <= size_mb <= MAX_MB and not os.environ.get(
+        "ARCWYRE_PERSISTENCE_TEST_SMALL"
+    ):
+        raise PersistenceError(
+            f"persistence size must be between {MIN_MB} MiB and {MAX_MB // 1024} GiB"
+        )
     mkfs = mkfs or shutil.which("mkfs.ext4")
     if not mkfs:
-        raise PersistenceError("mkfs.ext4 (e2fsprogs) is required to create the persistence filesystem; run this on Linux")
+        raise PersistenceError(
+            "mkfs.ext4 (e2fsprogs) is required to create the persistence filesystem; run this on Linux"
+        )
     flavor = flavor or detect_flavor(iso)
     if flavor not in FLAVORS:
         raise PersistenceError(f"unknown persistence flavor {flavor!r}")
@@ -245,11 +327,16 @@ def build(iso: Path, output: Path, size_mb: int, flavor: str | None = None, mkfs
         src.seek(0)
         mbr = src.read(SECTOR)
     if mbr[510:512] != b"\x55\xaa":
-        raise PersistenceError("the ISO has no partition table (not a hybrid ISO); a raw copy would not boot from USB")
+        raise PersistenceError(
+            "the ISO has no partition table (not a hybrid ISO); a raw copy would not boot from USB"
+        )
 
     start_lba = ((iso_size + MIB - 1) // MIB) * MIB // SECTOR
     if gpt:
-        start_lba = max(start_lba, ((gpt_last_used(gpt) + 1) * SECTOR + MIB - 1) // MIB * MIB // SECTOR)
+        start_lba = max(
+            start_lba,
+            ((gpt_last_used(gpt) + 1) * SECTOR + MIB - 1) // MIB * MIB // SECTOR,
+        )
     part_sectors = size_mb * MIB // SECTOR
     tail = ((gpt["count"] * gpt["entry_size"] + SECTOR - 1) // SECTOR + 1) if gpt else 0
     total_sectors = start_lba + part_sectors + tail
@@ -259,7 +346,9 @@ def build(iso: Path, output: Path, size_mb: int, flavor: str | None = None, mkfs
 
     source_sha = hashlib.sha256()
     output.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644)
+    fd = os.open(
+        output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644
+    )
     try:
         with os.fdopen(fd, "wb") as out, iso.open("rb") as src:
             for block in iter(lambda: src.read(CHUNK), b""):
@@ -276,14 +365,35 @@ def build(iso: Path, output: Path, size_mb: int, flavor: str | None = None, mkfs
                 if old_backup and old_backup * SECTOR < iso_size:
                     f.seek(old_backup * SECTOR)
                     f.write(b"\0" * SECTOR)  # stale backup header would confuse tools
-                free = next((i for i in range(gpt["count"]) if gpt["entries"][i * gpt["entry_size"] : i * gpt["entry_size"] + 16] == b"\0" * 16), None)
+                free = next(
+                    (
+                        i
+                        for i in range(gpt["count"])
+                        if gpt["entries"][
+                            i * gpt["entry_size"] : i * gpt["entry_size"] + 16
+                        ]
+                        == b"\0" * 16
+                    ),
+                    None,
+                )
                 if free is None:
                     raise PersistenceError("no free GPT entry")
                 entry = bytearray(gpt["entry_size"])
-                struct.pack_into("<16s16sQQQ", entry, 0, LINUX_FS_GUID.bytes_le, uuid.uuid4().bytes_le, start_lba, start_lba + part_sectors - 1, 0)
+                struct.pack_into(
+                    "<16s16sQQQ",
+                    entry,
+                    0,
+                    LINUX_FS_GUID.bytes_le,
+                    uuid.uuid4().bytes_le,
+                    start_lba,
+                    start_lba + part_sectors - 1,
+                    0,
+                )
                 name = spec["label"].encode("utf-16-le")
                 entry[56 : 56 + len(name)] = name
-                gpt["entries"][free * gpt["entry_size"] : (free + 1) * gpt["entry_size"]] = entry
+                gpt["entries"][
+                    free * gpt["entry_size"] : (free + 1) * gpt["entry_size"]
+                ] = entry
                 write_gpt(f, gpt, total_sectors)
                 update_protective_mbr(f, total_sectors)
                 table = "GPT"
@@ -293,7 +403,19 @@ def build(iso: Path, output: Path, size_mb: int, flavor: str | None = None, mkfs
                 table = "MBR"
 
         with tempfile.TemporaryDirectory(prefix="arcwyre-persist-") as tmp:
-            cmd = [mkfs, "-q", "-F", "-t", "ext4", "-b", "4096", "-L", spec["label"], "-E", f"offset={start_lba * SECTOR}"]
+            cmd = [
+                mkfs,
+                "-q",
+                "-F",
+                "-t",
+                "ext4",
+                "-b",
+                "4096",
+                "-L",
+                spec["label"],
+                "-E",
+                f"offset={start_lba * SECTOR}",
+            ]
             if spec["conf"]:
                 root = Path(tmp) / "root"
                 root.mkdir()
@@ -302,7 +424,9 @@ def build(iso: Path, output: Path, size_mb: int, flavor: str | None = None, mkfs
             cmd += [str(output), str(part_sectors * SECTOR // 4096)]
             result = subprocess.run(cmd, capture_output=True, text=True)
             if result.returncode != 0:
-                raise PersistenceError(f"mkfs.ext4 failed: {result.stderr.strip() or result.stdout.strip()}")
+                raise PersistenceError(
+                    f"mkfs.ext4 failed: {result.stderr.strip() or result.stdout.strip()}"
+                )
     except BaseException:
         output.unlink(missing_ok=True)
         raise
@@ -317,13 +441,17 @@ def build(iso: Path, output: Path, size_mb: int, flavor: str | None = None, mkfs
     table_sectors = [(0, SECTOR), (SECTOR, 2 * SECTOR)]
     if gpt:
         es = (gpt["count"] * gpt["entry_size"] + SECTOR - 1) // SECTOR
-        table_sectors.append((gpt["entries_lba"] * SECTOR, (gpt["entries_lba"] + es) * SECTOR))
+        table_sectors.append(
+            (gpt["entries_lba"] * SECTOR, (gpt["entries_lba"] + es) * SECTOR)
+        )
         with iso.open("rb") as src:
             src.seek(SECTOR)
             old_backup = struct.unpack_from("<Q", src.read(92), 32)[0]
         if old_backup * SECTOR < iso_size:
             table_sectors.append((old_backup * SECTOR, (old_backup + 1) * SECTOR))
-    iso_region_unchanged = sha256_range(iso, 0, iso_size, table_sectors) == sha256_range(output, 0, iso_size, table_sectors)
+    iso_region_unchanged = sha256_range(
+        iso, 0, iso_size, table_sectors
+    ) == sha256_range(output, 0, iso_size, table_sectors)
     if not iso_region_unchanged:
         output.unlink(missing_ok=True)
         raise PersistenceError("the ISO content changed while copying")
@@ -348,12 +476,16 @@ def build(iso: Path, output: Path, size_mb: int, flavor: str | None = None, mkfs
         "boot_note": f"Add the '{spec['boot_option']}' boot option (at the boot menu press e, add it to the line starting with linux, then boot). Without it the system starts without persistence.",
         "bootability_claim": "none",
     }
-    receipt["receipt_sha256"] = hashlib.sha256(json.dumps(receipt, sort_keys=True).encode()).hexdigest()
+    receipt["receipt_sha256"] = hashlib.sha256(
+        json.dumps(receipt, sort_keys=True).encode()
+    ).hexdigest()
     return receipt
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--iso", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--size-mb", type=int, required=True)
