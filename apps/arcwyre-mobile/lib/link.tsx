@@ -2,7 +2,7 @@
  * App-wide phone-link state: the stored pairing (in the OS keychain via
  * expo-secure-store), signed requests, and guides saved for offline use.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import { getRandomBytes } from 'expo-crypto';
 import { File, Paths } from 'expo-file-system';
@@ -76,8 +76,20 @@ function writeGuides(guides: SavedGuide[]): boolean {
 export function LinkProvider({ children }: { children: ReactNode }) {
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [guides, setGuides] = useState<SavedGuide[]>([]);
-  const [guidesError, setGuidesError] = useState<string | null>(null);
+  const [guides, setGuidesState] = useState<SavedGuide[]>([]);
+  const [guidesError, setGuidesErrorState] = useState<string | null>(null);
+  // Library changes read and write the latest state through refs, so a save
+  // that finishes after an await can never undo a deletion made meanwhile.
+  const guidesRef = useRef<SavedGuide[]>([]);
+  const guidesErrorRef = useRef<string | null>(null);
+  const setGuides = useCallback((next: SavedGuide[]) => {
+    guidesRef.current = next;
+    setGuidesState(next);
+  }, []);
+  const setGuidesError = useCallback((next: string | null) => {
+    guidesErrorRef.current = next;
+    setGuidesErrorState(next);
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -137,31 +149,33 @@ export function LinkProvider({ children }: { children: ReactNode }) {
   }, [pairing]);
 
   const saveGuide = useCallback(async (guide: any) => {
-    const next = [{ saved_at_unix: nowUnix(), guide }, ...guides.filter((g) => g.guide?.guide_sha256 !== guide?.guide_sha256)].slice(0, 20);
+    const current = guidesRef.current;
+    const next = [{ saved_at_unix: nowUnix(), guide }, ...current.filter((g) => g.guide?.guide_sha256 !== guide?.guide_sha256)].slice(0, 20);
     // While the stored library cannot be read, writing would replace it.
-    const persisted = guidesError ? false : writeGuides(next);
+    const persisted = guidesErrorRef.current ? false : writeGuides(next);
     // A successful write stores the whole list; a failed one leaves only the
     // new guide unsaved (the earlier file still holds the others).
     const marked = next.map((g, i) => (persisted ? { ...g, persisted: true } : i === 0 ? { ...g, persisted: false } : g));
     setGuides(marked);
     return persisted;
-  }, [guides, guidesError]);
+  }, [setGuides]);
 
   const deleteGuide = useCallback(async (index: number) => {
-    const next = guides.filter((_, i) => i !== index);
-    const persisted = guidesError ? false : writeGuides(next);
+    const current = guidesRef.current;
+    const next = current.filter((_, i) => i !== index);
+    const persisted = guidesErrorRef.current ? false : writeGuides(next);
     if (persisted) {
       setGuides(next.map((g) => ({ ...g, persisted: true })));
       return true;
     }
     // The stored file still holds this guide: keep showing it unless it was
     // never stored in the first place.
-    if (guides[index]?.persisted === false) {
+    if (current[index]?.persisted === false) {
       setGuides(next);
       return true;
     }
     return false;
-  }, [guides, guidesError]);
+  }, [setGuides]);
 
   const value = useMemo<LinkState>(() => ({
     pairing,
