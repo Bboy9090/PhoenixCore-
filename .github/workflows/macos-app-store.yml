@@ -5,7 +5,7 @@ on:
     branches:
       - "store-release/phoenix-key-v*"
   pull_request:
-    branches: [main]
+    branches: [main, "feat/arcwyre-drive-**"]
     paths:
       - "apps/phoenix-key/**"
       - ".github/workflows/macos-app-store.yml"

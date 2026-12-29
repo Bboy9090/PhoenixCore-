@@ -60,6 +60,7 @@ jobs:
       - run: npm ci
       - run: npm run check:boundaries
       - run: npm run test:artifact-receipt
+      - run: npm run test:feature-gates
       - run: npm run build
 
   posix-writer:

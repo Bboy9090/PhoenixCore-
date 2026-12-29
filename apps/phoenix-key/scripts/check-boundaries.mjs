@@ -57,9 +57,14 @@ if (!rust.includes("plan_media_build")) failures.push("PhoenixCore dry-run plann
 if (!rust.includes("--plan-write")) failures.push("media planner does not use PhoenixCore dry-run contract");
 if (!rust.includes("prepare_media_write")) failures.push("safe-device write preparation is not wired");
 if (!rust.includes("execute_media_write")) failures.push("safe-device physical writer is not wired");
-const storeSafeStart = rust.indexOf('#[cfg(feature = "store-safe")]\n    let builder = builder.invoke_handler');
-const directStart = rust.indexOf('#[cfg(not(feature = "store-safe"))]\n    let builder = builder.invoke_handler');
-if (storeSafeStart === -1 || directStart === -1 || directStart <= storeSafeStart) {
+// Each build's command surface is one `command_set!` list (it also feeds the
+// registered_commands manifest), and each handler is selected by cfg.
+const storeSafeStart = rust.indexOf('#[cfg(feature = "store-safe")]\ncommand_set! { STORE_SAFE_COMMANDS, store_safe_handler;');
+const directStart = rust.indexOf('#[cfg(not(feature = "store-safe"))]\ncommand_set! { FULL_COMMANDS, full_handler;');
+const handlersSelectedByCfg =
+  rust.includes('#[cfg(feature = "store-safe")]\n    let builder = builder.invoke_handler(store_safe_handler());') &&
+  rust.includes('#[cfg(not(feature = "store-safe"))]\n    let builder = builder.invoke_handler(full_handler());');
+if (storeSafeStart === -1 || directStart === -1 || directStart <= storeSafeStart || !handlersSelectedByCfg) {
   failures.push("store-safe and direct Tauri command surfaces are not separated");
 } else {
   const storeSafeSurface = rust.slice(storeSafeStart, directStart);

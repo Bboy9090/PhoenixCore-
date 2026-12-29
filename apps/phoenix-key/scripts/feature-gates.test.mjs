@@ -1,0 +1,48 @@
+// Feature-gate drift guard: every command the UI gates on must be registered
+// by a backend build, and the store-safe build must be a subset of the full one.
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+const app = join(dirname(fileURLToPath(import.meta.url)), "..");
+const mainRs = readFileSync(join(app, "src-tauri/src/main.rs"), "utf8");
+
+function commandSet(name) {
+  const match = mainRs.match(new RegExp(`command_set!\\s*\\{\\s*${name}\\s*,\\s*\\w+\\s*;([^}]*)\\}`));
+  assert.ok(match, `command_set! ${name} not found in main.rs`);
+  return match[1].split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+const full = commandSet("FULL_COMMANDS");
+const storeSafe = commandSet("STORE_SAFE_COMMANDS");
+
+test("both builds report their own manifest command", () => {
+  assert.ok(full.includes("registered_commands"));
+  assert.ok(storeSafe.includes("registered_commands"));
+});
+
+test("store-safe commands are a subset of the full build and never write", () => {
+  for (const command of storeSafe) assert.ok(full.includes(command), `${command} is store-safe only`);
+  for (const forbidden of ["execute_media_write", "prepare_media_write", "capture_drive_image", "library_start_download", "start_companion_bridge"]) {
+    assert.ok(!storeSafe.includes(forbidden), `${forbidden} leaked into store-safe`);
+  }
+});
+
+test("every gated command in the UI exists in a backend build", () => {
+  const src = join(app, "src");
+  const used = new Set();
+  for (const file of readdirSync(src).filter((f) => /\.(tsx?|jsx?)$/.test(f))) {
+    const text = readFileSync(join(src, file), "utf8");
+    for (const m of text.matchAll(/requiredCommand="([a-z0-9_]+)"/g)) used.add(m[1]);
+    for (const m of text.matchAll(/manifest\.(?:has|state)\("([a-z0-9_]+)"\)/g)) used.add(m[1]);
+  }
+  assert.ok(used.size >= 5, `expected gated commands in the UI, found ${[...used]}`);
+  for (const command of used) assert.ok(full.includes(command), `UI gates on "${command}", which no build registers`);
+});
+
+test("commands are listed once per build", () => {
+  assert.equal(new Set(full).size, full.length);
+  assert.equal(new Set(storeSafe).size, storeSafe.length);
+});
