@@ -123,7 +123,7 @@ pub fn verify_target_data_backup_receipt_sha256(value: &Value) -> bool {
             .is_some_and(|actual| actual.eq_ignore_ascii_case(expected))
 }
 
-fn sha256_file(path: &Path) -> Result<(u64, String), String> {
+pub(crate) fn sha256_file(path: &Path) -> Result<(u64, String), String> {
     let mut file = fs::File::open(path)
         .map_err(|error| format!("cannot open backup artifact {}: {error}", path.display()))?;
     let mut hasher = Sha256::new();
