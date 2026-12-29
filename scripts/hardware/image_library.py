@@ -10,8 +10,16 @@ Media Builder. Nothing here writes to a disk other than the library folder.
 
 Commands (each prints one JSON object as its last line):
   download --library DIR --catalog-entry ID --url URL [--manifest-url URL]
-           [--sha256 HEX] [--board BOARD] [--file-name NAME] [--progress-file F]
-  verify   --library DIR --item ID [--sha256 HEX] [--manifest F] [--board BOARD]
+           [--signature-url URL] [--sha256 HEX] [--board BOARD] [--file-name NAME]
+           [--progress-file F]
+  verify   --library DIR --item ID [--sha256 HEX] [--manifest F] [--signature F]
+           [--board BOARD]
+  trust-key  --library DIR --key FILE --label TEXT --confirm "TRUST <FINGERPRINT>"
+  list-keys  --library DIR
+  remove-key --library DIR --fingerprint FPR
+
+A publisher's signed checksum manifest is checked only against keys trusted
+with trust-key; no key is trusted by default.
   list     --library DIR [--rehash]
   remove   --library DIR --item ID
 """
@@ -274,7 +282,7 @@ def _parse_content_range(value: str | None) -> tuple[int, int, int | None] | Non
     return int(match.group(1)), int(match.group(2)), total
 
 
-def fetch_small(url: str, limit: int = MAX_MANIFEST_BYTES) -> str:
+def fetch_small_bytes(url: str, limit: int = MAX_MANIFEST_BYTES) -> bytes:
     check_url(url)
     with OPENER.open(
         urllib.request.Request(
@@ -285,9 +293,20 @@ def fetch_small(url: str, limit: int = MAX_MANIFEST_BYTES) -> str:
         data = response.read(limit + 1)
     if len(data) > limit:
         raise LibraryError(
-            "manifest_too_large", "The checksum manifest is larger than 1 MiB."
+            "manifest_too_large",
+            "The checksum manifest or signature is larger than 1 MiB.",
         )
-    return data.decode("utf-8", errors="replace")
+    return data
+
+
+def trusted_keys(lib: "Library") -> list[dict[str, Any]]:
+    index = lib.root / "publisher-keys" / "index.json"
+    if not index.exists():
+        return []
+    keys = json.loads(index.read_text(encoding="utf-8"))
+    return [
+        dict(k, key_path=str(lib.contained(lib.root / k["key_file"]))) for k in keys
+    ]
 
 
 def download_to_partial(
@@ -426,8 +445,9 @@ def _verify_item(
     item: dict[str, Any],
     entry: dict[str, Any],
     sha256: str | None,
-    manifest_text: str | None,
+    manifest_text: str | bytes | None,
     board: str | None,
+    signature: bytes | None = None,
 ) -> dict[str, Any]:
     image = lib.contained(lib.root / item["path"])
     before = image.stat()
@@ -438,6 +458,8 @@ def _verify_item(
             sha256=sha256,
             manifest_text=manifest_text,
             board=board,
+            manifest_signature=signature,
+            trusted_keys=trusted_keys(lib),
         )
     except (verify_os_image.VerificationError, OSError, ValueError) as error:
         # OSError covers an unreachable checksum or recovery feed.
@@ -507,8 +529,18 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
 
     manifest_text = None
     manifest_rel = None
+    signature = None
+    signature_rel = None
     if args.manifest_url:
-        manifest_text = fetch_small(args.manifest_url)
+        # Bytes, exactly as published: a detached signature covers them.
+        manifest_text = fetch_small_bytes(args.manifest_url)
+    if args.signature_url:
+        if not args.manifest_url:
+            raise LibraryError(
+                "signature_without_manifest",
+                "A signature URL needs the checksum manifest URL it signs.",
+            )
+        signature = fetch_small_bytes(args.signature_url)
 
     progress.update(force=True, state="verifying", downloaded_bytes=size)
     with lib.lock():
@@ -546,8 +578,12 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
         meta_path.unlink(missing_ok=True)
         if manifest_text is not None:
             manifest_path = lib.manifests / f"{item_id}.txt"
-            manifest_path.write_text(manifest_text, encoding="utf-8")
+            manifest_path.write_bytes(manifest_text)
             manifest_rel = str(manifest_path.relative_to(lib.root))
+        if signature is not None:
+            signature_path = lib.manifests / f"{item_id}.sig"
+            signature_path.write_bytes(signature)
+            signature_rel = str(signature_path.relative_to(lib.root))
         stat = dest.stat()
         item = {
             "id": item_id,
@@ -562,6 +598,8 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
             "final_url": final_url,
             "manifest_url": args.manifest_url,
             "manifest_path": manifest_rel,
+            "signature_url": args.signature_url,
+            "signature_path": signature_rel,
             "downloaded_at": now_iso(),
             # Kept so "Verify again" can check a ChromeOS image for the same board.
             "board": args.board,
@@ -582,10 +620,86 @@ def cmd_download(args: argparse.Namespace) -> dict[str, Any]:
                 except LibraryError:
                     pass
         if not args.no_verify:
-            _verify_item(lib, item, entry, args.sha256, manifest_text, args.board)
+            _verify_item(
+                lib, item, entry, args.sha256, manifest_text, args.board, signature
+            )
             lib.save(data)
     progress.update(force=True, state="done", status=item["status"], item_id=item_id)
     return {"ok": True, "item": item}
+
+
+def cmd_trust_key(args: argparse.Namespace) -> dict[str, Any]:
+    import verify_manifest_signature as vms
+
+    lib = Library(args.library)
+    key_file = Path(args.key)
+    if not key_file.is_file() or key_file.stat().st_size > 256 * 1024:
+        raise LibraryError("bad_key", "Choose a public key file (at most 256 KiB).")
+    try:
+        info = vms.key_fingerprints(key_file)
+    except vms.SignatureError as error:
+        raise LibraryError("bad_key", str(error)) from error
+    if args.confirm.strip() != f"TRUST {info['fingerprint']}":
+        raise LibraryError(
+            "confirmation",
+            f"Type TRUST {info['fingerprint']} to trust this key ({'; '.join(info['user_ids'][:2])}).",
+        )
+    label = args.label.strip()
+    if not label or len(label) > 80 or any(ord(c) < 32 for c in label):
+        raise LibraryError(
+            "bad_label", "Give the key a short name (at most 80 characters)."
+        )
+    folder = lib.root / "publisher-keys"
+    folder.mkdir(exist_ok=True)
+    with lib.lock():
+        index = folder / "index.json"
+        keys = json.loads(index.read_text(encoding="utf-8")) if index.exists() else []
+        if any(k["fingerprint"] == info["fingerprint"] for k in keys):
+            raise LibraryError(
+                "already_trusted", f"Key {info['fingerprint']} is already trusted."
+            )
+        stored = folder / f"{info['fingerprint']}.asc"
+        stored.write_bytes(key_file.read_bytes())
+        entry = {
+            "fingerprint": info["fingerprint"],
+            "subkeys": info["subkeys"],
+            "user_ids": info["user_ids"],
+            "label": label,
+            "key_file": str(stored.relative_to(lib.root)),
+            "trusted_at": now_iso(),
+        }
+        keys.append(entry)
+        tmp = index.with_suffix(".tmp")
+        tmp.write_text(json.dumps(keys, indent=2), encoding="utf-8")
+        os.replace(tmp, index)
+    return {"ok": True, "key": entry}
+
+
+def cmd_list_keys(args: argparse.Namespace) -> dict[str, Any]:
+    lib = Library(args.library)
+    return {
+        "ok": True,
+        "keys": [
+            {k: v for k, v in key.items() if k != "key_path"}
+            for key in trusted_keys(lib)
+        ],
+    }
+
+
+def cmd_remove_key(args: argparse.Namespace) -> dict[str, Any]:
+    lib = Library(args.library)
+    index = lib.root / "publisher-keys" / "index.json"
+    with lib.lock():
+        keys = json.loads(index.read_text(encoding="utf-8")) if index.exists() else []
+        keep = [k for k in keys if k["fingerprint"] != args.fingerprint.upper()]
+        if len(keep) == len(keys):
+            raise LibraryError("not_found", "No such trusted key.")
+        for gone in (k for k in keys if k not in keep):
+            lib.contained(lib.root / gone["key_file"]).unlink(missing_ok=True)
+        tmp = index.with_suffix(".tmp")
+        tmp.write_text(json.dumps(keep, indent=2), encoding="utf-8")
+        os.replace(tmp, index)
+    return {"ok": True, "removed": args.fingerprint.upper()}
 
 
 def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
@@ -596,15 +710,16 @@ def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
         entry = verify_os_image.load_entry(args.catalog, item["catalog_entry_id"])
         manifest_text = None
         if args.manifest:
-            manifest_text = Path(args.manifest).read_text(
-                encoding="utf-8", errors="replace"
-            )
+            manifest_text = Path(args.manifest).read_bytes()
         elif item.get("manifest_path") and not args.sha256:
             # An explicitly supplied SHA-256 replaces the cached checksum list
             # (verify_publisher accepts exactly one of the two).
-            manifest_text = lib.contained(lib.root / item["manifest_path"]).read_text(
-                encoding="utf-8", errors="replace"
-            )
+            manifest_text = lib.contained(lib.root / item["manifest_path"]).read_bytes()
+        signature = None
+        if args.signature:
+            signature = Path(args.signature).read_bytes()
+        elif item.get("signature_path") and not args.manifest:
+            signature = lib.contained(lib.root / item["signature_path"]).read_bytes()
         sha256 = args.sha256
         if not sha256 and manifest_text is None:
             # Re-check against the checksum this image was verified with.
@@ -617,7 +732,7 @@ def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
         board = args.board or item.get("board")
         if args.board:
             item["board"] = args.board
-        _verify_item(lib, item, entry, sha256, manifest_text, board)
+        _verify_item(lib, item, entry, sha256, manifest_text, board, signature)
         # A re-identified item replaces any older record of the same contents;
         # files only the replaced records pointed at are removed with them.
         replaced = [
@@ -627,11 +742,10 @@ def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
             i for i in data["items"] if not any(i is old for old in replaced)
         ]
         lib.save(data)
-        in_use = {
-            i.get(key) for i in data["items"] for key in ("path", "manifest_path")
-        }
+        keys = ("path", "manifest_path", "signature_path")
+        in_use = {i.get(key) for i in data["items"] for key in keys}
         for old in replaced:
-            for key in ("path", "manifest_path"):
+            for key in keys:
                 if old.get(key) and old[key] not in in_use:
                     try:
                         lib.contained(lib.root / old[key]).unlink(missing_ok=True)
@@ -698,9 +812,9 @@ def cmd_remove(args: argparse.Namespace) -> dict[str, Any]:
             i.get(key)
             for i in data["items"]
             if i.get("id") != args.item
-            for key in ("path", "manifest_path")
+            for key in ("path", "manifest_path", "signature_path")
         }
-        for key in ("path", "manifest_path"):
+        for key in ("path", "manifest_path", "signature_path"):
             if item.get(key) and item[key] not in in_use:
                 lib.contained(lib.root / item[key]).unlink(missing_ok=True)
         data["items"] = [i for i in data["items"] if i.get("id") != args.item]
@@ -719,6 +833,10 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--catalog-entry", required=True)
     d.add_argument("--url", required=True)
     d.add_argument("--manifest-url")
+    d.add_argument(
+        "--signature-url",
+        help="publisher's detached signature of the manifest (e.g. SHA256SUMS.gpg)",
+    )
     d.add_argument("--sha256")
     d.add_argument("--board")
     d.add_argument("--file-name")
@@ -730,6 +848,17 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--item", required=True)
     v.add_argument("--sha256")
     v.add_argument("--manifest", type=Path)
+    v.add_argument("--signature", type=Path)
+    tk = sub.add_parser("trust-key")
+    tk.add_argument("--library", type=Path, required=True)
+    tk.add_argument("--key", type=Path, required=True)
+    tk.add_argument("--label", required=True)
+    tk.add_argument("--confirm", required=True)
+    lk = sub.add_parser("list-keys")
+    lk.add_argument("--library", type=Path, required=True)
+    rk = sub.add_parser("remove-key")
+    rk.add_argument("--library", type=Path, required=True)
+    rk.add_argument("--fingerprint", required=True)
     v.add_argument("--board")
     ls = sub.add_parser("list")
     ls.add_argument("--library", type=Path, required=True)
@@ -743,6 +872,9 @@ def main(argv: list[str] | None = None) -> int:
         "verify": cmd_verify,
         "list": cmd_list,
         "remove": cmd_remove,
+        "trust-key": cmd_trust_key,
+        "list-keys": cmd_list_keys,
+        "remove-key": cmd_remove_key,
     }
     try:
         result = handlers[args.command](args)

@@ -163,6 +163,9 @@ const RESTORE_TARGET_BOOT_METADATA_SOURCE: &str =
 #[cfg(not(feature = "store-safe"))]
 const SACRIFICIAL_WRITER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/write_windows_sacrificial_drive.py");
+#[cfg(not(feature = "store-safe"))]
+const MANIFEST_SIGNATURE_SOURCE: &str =
+    include_str!("../../../../scripts/hardware/verify_manifest_signature.py");
 const OS_IMAGE_VERIFIER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/verify_os_image.py");
 const PARTITION_RESTORE_SOURCE: &str =
@@ -417,6 +420,7 @@ const TRUSTED_HELPERS: &[(&str, &str)] = &[
     ("inject_windows_drivers.py", DRIVER_INJECTION_SOURCE),
     ("restore_partition_image.py", PARTITION_RESTORE_SOURCE),
     ("verify_os_image.py", OS_IMAGE_VERIFIER_SOURCE),
+    ("verify_manifest_signature.py", MANIFEST_SIGNATURE_SOURCE),
     ("os_image_catalog.json", os_catalog::EMBEDDED_CATALOG_JSON),
     ("collect_diagnostics.py", diagnostics::COLLECTOR_SOURCE),
 ];
@@ -545,6 +549,8 @@ fn bridge_directory() -> Result<PathBuf, String> {
         .map_err(|error| format!("cannot stage the partition restorer: {error}"))?;
     fs::write(directory.join("verify_os_image.py"), OS_IMAGE_VERIFIER_SOURCE)
         .map_err(|error| format!("cannot stage embedded OS image verifier: {error}"))?;
+    fs::write(directory.join("verify_manifest_signature.py"), MANIFEST_SIGNATURE_SOURCE)
+        .map_err(|error| format!("cannot stage the manifest signature checker: {error}"))?;
     fs::write(
         directory.join("os_image_catalog.json"),
         os_catalog::EMBEDDED_CATALOG_JSON,
@@ -3122,10 +3128,29 @@ fn library_start_download(
     catalog_entry_id: String,
     url: String,
     manifest_url: Option<String>,
+    signature_url: Option<String>,
     sha256: Option<String>,
     board: Option<String>,
 ) -> Result<Value, String> {
-    image_library::start_download(&catalog_entry_id, &url, manifest_url, sha256, board)
+    image_library::start_download(&catalog_entry_id, &url, manifest_url, signature_url, sha256, board)
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn library_trust_publisher_key(key_path: String, label: String, confirmation: String) -> Result<Value, String> {
+    blocking(move || image_library::trust_publisher_key(&key_path, &label, &confirmation)).await
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn library_publisher_keys() -> Result<Value, String> {
+    blocking(image_library::publisher_keys).await
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn library_remove_publisher_key(fingerprint: String) -> Result<Value, String> {
+    blocking(move || image_library::remove_publisher_key(&fingerprint)).await
 }
 
 #[cfg(not(feature = "store-safe"))]
@@ -3698,6 +3723,9 @@ command_set! { FULL_COMMANDS, full_handler;
     execute_partition_restore,
     library_build_multiboot_image,
     library_build_filecopy_image,
+    library_trust_publisher_key,
+    library_publisher_keys,
+    library_remove_publisher_key,
     run_host_diagnostics,
     export_host_diagnostics,
     build_macos_installer_image,
