@@ -38,7 +38,7 @@ def _system_dism() -> Path:
 
 
 def _run_dism(command, transcript, cancelled):
-    with transcript.open("xb") as output:
+    with staging._native(transcript).open("xb") as output:
         process = subprocess.Popen(
             command,
             stdout=output,
@@ -129,9 +129,11 @@ def prepare_media(
             if f["path"].casefold() == "sources/install.wim"
         )
         evidence = workspace.parent / (workspace.name + ".preparation-evidence")
-        evidence.mkdir()
+        # File-system calls use staging._native() (extended-length paths on
+        # Windows, as in capture_media_manifest); DISM arguments stay ordinary.
+        staging._native(evidence).mkdir()
         split = evidence / "split"
-        split.mkdir()
+        staging._native(split).mkdir()
         command = [
             str(tool),
             "/Split-Image",
@@ -144,7 +146,7 @@ def prepare_media(
         _run_dism(command, split / "transcript.log", cancelled)
         if cancelled():
             raise staging.StagingError("Cancelled after DISM split")
-        segments = list(split.glob("install*.swm"))
+        segments = list(staging._native(split).glob("install*.swm"))
         if any(media.SWM_NAME_RE.fullmatch(p.name) is None for p in segments):
             raise staging.StagingError("Unexpected split segment name")
         segments.sort(
@@ -172,8 +174,10 @@ def prepare_media(
         }
         media.verify_media_manifest(source, expected_manifest, cancelled)
         for segment in segments:
-            segment.rename(sources / segment.name)
-        wim.unlink()  # Only the disposable verified copy, after valid split output.
+            segment.rename(staging._native(sources) / segment.name)
+        staging._native(
+            wim
+        ).unlink()  # Only the disposable verified copy, after valid split output.
         prepared_plan = media.plan_media(workspace)
         if not prepared_plan["ready_for_fat32_copy_now"]:
             raise staging.StagingError("Prepared media remains blocked")

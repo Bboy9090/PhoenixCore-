@@ -23,11 +23,20 @@ class StagingError(RuntimeError):
         self.unresolved = partial_directory is not None
 
 
+def _native(path: Path) -> Path:
+    # Same extended-length handling as capture_media_manifest(): on Windows,
+    # file-system calls use a \\?\ path so source or staged paths longer than
+    # MAX_PATH work without the machine-wide long-path policy. Logical paths
+    # are kept for overlap checks, errors and the receipt.
+    return media.native_path(path)
+
+
 def _ancestors(path: Path) -> None:
     # The path itself must never be a symlink/reparse point. Windows also
     # requires the complete native ancestor chain to be reparse-free before
     # staging. POSIX hosts may expose trusted system aliases such as
     # /tmp -> /private/tmp outside the staging tree, so do not reject those.
+    path = _native(path)
     media._checked_lstat(path)
     if os.name == "nt":
         for ancestor in reversed(path.parents):
@@ -73,7 +82,7 @@ def stage_media(
             raise StagingError("Invalid staging directory name")
         _ancestors(source)
         _ancestors(staging_parent)
-        if not staging_parent.is_dir():
+        if not _native(staging_parent).is_dir():
             raise StagingError("Staging parent must be an existing directory")
         proposed = staging_parent / name
         if (
@@ -95,7 +104,8 @@ def stage_media(
             raise StagingError("Source requires preparation or is blocked")
         if cancelled():
             raise StagingError("Cancelled before staging")
-        proposed.mkdir()  # Exclusive; existing outputs are never overwritten.
+        # Exclusive; existing outputs are never overwritten.
+        _native(proposed).mkdir()
         destination = proposed
         verified = 0
         total = manifest["total_bytes"]
@@ -107,7 +117,7 @@ def stage_media(
             original = source / record["path"]
             target = destination / record["path"]
             _ancestors(original)
-            target.parent.mkdir(parents=True, exist_ok=True)
+            _native(target.parent).mkdir(parents=True, exist_ok=True)
             _ancestors(target.parent)
             flags = (
                 os.O_RDONLY
@@ -117,9 +127,9 @@ def stage_media(
             )
             digest = hashlib.sha256()
             copied = 0
-            with os.fdopen(os.open(original, flags), "rb") as input_stream, target.open(
-                "xb"
-            ) as output:
+            with os.fdopen(
+                os.open(_native(original), flags), "rb"
+            ) as input_stream, _native(target).open("xb") as output:
                 if not stat.S_ISREG(os.fstat(input_stream.fileno()).st_mode):
                     raise StagingError(
                         "Source is no longer a regular file", destination
@@ -138,7 +148,7 @@ def stage_media(
                 raise StagingError("Source changed during copy", destination)
             _ancestors(target)
             readback = hashlib.sha256()
-            with os.fdopen(os.open(target, flags), "rb") as stream:
+            with os.fdopen(os.open(_native(target), flags), "rb") as stream:
                 if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                     raise StagingError(
                         "Readback is no longer a regular file", destination

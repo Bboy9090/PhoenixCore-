@@ -387,9 +387,13 @@ def place_signed_chain(tree: Path, chain: dict[str, Any]) -> dict[str, Any]:
 # ─── Legacy BIOS boot (GRUB i386-pc) ────────────────────────────────────────
 
 
+feat/arcwyre-drive-windows-media-legacy-bios-20261226
 def build_grub_bios(
     out: Path, stub_cfg: str = STUB_CFG, extra_modules: tuple[str, ...] = ()
 ) -> str:
+
+def build_grub_bios(out: Path, stub_cfg: str = STUB_CFG) -> str:
+main
     mkimage = shutil.which("grub-mkimage")
     if not mkimage or not (GRUB_PC_DIR / "boot.img").is_file():
         raise MultibootError(

@@ -1,6 +1,8 @@
 """Mocked tool contract tests; not runtime DISM or Windows boot proof."""
 
 import importlib.util
+import os
+import shutil
 import tempfile
 import unittest
 import contextlib
@@ -10,6 +12,10 @@ from pathlib import Path
 from unittest.mock import patch
 from unittest.mock import MagicMock
 from tests.test_fat32_windows_media_plan import make_tree, write_wim
+from tests.test_windows_install_media_staging import (
+    LONG_RELATIVE,
+    add_long_path_file,
+)
 
 SPEC = importlib.util.spec_from_file_location(
     "prepare",
@@ -293,6 +299,29 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertFalse(receipt["complete"])
         self.assertTrue(receipt["cancelled"])
+
+
+@unittest.skipUnless(os.name == "nt", "Extended-length paths are Windows-specific")
+class LongPathPreparationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).absolute()
+        self.addCleanup(shutil.rmtree, prepare.media.native_path(self.root), True)
+        self.source = self.root / "source"
+        self.source.mkdir()
+        write_wim(make_tree(self.source) / "install.wim")
+        add_long_path_file(self.source)
+
+    def test_nonsplit_preparation_handles_paths_beyond_max_path(self):
+        self.assertGreater(len(str(self.root / "prepared" / LONG_RELATIVE)), 260)
+        manifest = prepare.media.capture_media_manifest(self.source)
+        receipt = prepare.prepare_media(self.source, self.root, "prepared", manifest)
+        self.assertFalse(receipt["split_performed"])
+        self.assertEqual(receipt["prepared_manifest"], manifest)
+        self.assertEqual(
+            prepare.media.capture_media_manifest(self.root / "prepared"), manifest
+        )
 
 
 if __name__ == "__main__":

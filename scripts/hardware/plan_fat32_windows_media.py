@@ -95,23 +95,48 @@ def reject_named_data_streams(path: Path):
         close(handle)
 
 
+EXTENDED_PATH_PREFIX = "\\\\?\\"
+
+
+def native_path(path: Path) -> Path:
+    """Return the absolute path to use for file-system calls on this host.
+
+    On Windows this adds the extended-length prefix (``\\\\?\\`` or
+    ``\\\\?\\UNC\\``) so paths longer than MAX_PATH work without changing the
+    machine-wide long-path policy. Device paths (``\\\\.\\``) are rejected. On
+    other hosts the absolute path is returned unchanged.
+    """
+    path = Path(path).absolute()
+    if os.name != "nt":
+        return path
+    value = str(path)
+    if value.startswith("\\\\.\\"):
+        raise MediaPlanError("Device paths are not media directories.")
+    if value.startswith(EXTENDED_PATH_PREFIX):
+        return path
+    return Path(
+        EXTENDED_PATH_PREFIX + "UNC\\" + value[2:]
+        if value.startswith("\\\\")
+        else EXTENDED_PATH_PREFIX + value
+    )
+
+
+def display_path(path: Path) -> str:
+    """Return a path for reports without the Windows extended-length prefix."""
+    value = str(path)
+    if os.name == "nt" and value.startswith(EXTENDED_PATH_PREFIX):
+        rest = value[len(EXTENDED_PATH_PREFIX) :]
+        return "\\\\" + rest[4:] if rest[:4].upper() == "UNC\\" else rest
+    return value
+
+
 def capture_media_manifest(root: Path, cancelled=lambda: False) -> dict[str, Any]:
     """Bind an extracted source to actual bytes; this does not certify provenance."""
     if cancelled():
         raise MediaPlanError("Cancelled before manifest inspection.")
-    root = root.absolute()
     # Extended paths avoid MAX_PATH without changing machine-wide registry policy.
     # Relative manifest entries and all no-follow/identity checks remain unchanged.
-    if os.name == "nt":
-        value = str(root)
-        if value.startswith("\\\\.\\"):
-            raise MediaPlanError("Device paths are not media directories.")
-        if not value.startswith("\\\\?\\"):
-            root = Path(
-                "\\\\?\\UNC\\" + value[2:]
-                if value.startswith("\\\\")
-                else "\\\\?\\" + value
-            )
+    root = native_path(root)
     # Always reject a linked/reparse media root. On Windows, also reject
     # reparse points anywhere in the absolute ancestor chain because native
     # media operations run against that chain. POSIX hosts commonly expose
@@ -391,6 +416,9 @@ def oversized_files(root: Path) -> list[dict[str, Any]]:
 def plan_media(
     root: Path, split_size_mb: int = DEFAULT_SPLIT_SIZE_MB
 ) -> dict[str, Any]:
+    # File-system calls use the extended-length form on Windows (see
+    # native_path); reported paths below drop that prefix again.
+    root = native_path(root)
     root_info = _checked_lstat(root)
     if not stat.S_ISDIR(root_info.st_mode):
         raise MediaPlanError(
@@ -441,8 +469,8 @@ def plan_media(
             split_command = [
                 "Dism",
                 "/Split-Image",
-                f"/ImageFile:{install_wim}",
-                f"/SWMFile:{sources / 'install.swm'}",
+                f"/ImageFile:{display_path(install_wim)}",
+                f"/SWMFile:{display_path(sources / 'install.swm')}",
                 f"/FileSize:{split_size_mb}",
                 "/CheckIntegrity",
             ]
@@ -502,8 +530,8 @@ def plan_media(
 
     return {
         "schema": SCHEMA,
-        "source_root": str(root),
-        "sources_directory": str(sources),
+        "source_root": display_path(root),
+        "sources_directory": display_path(sources),
         "filesystem": "FAT32",
         "uefi_boot_files": uefi_files,
         "uefi_boot_evidence_present": bool(uefi_files),
