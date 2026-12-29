@@ -505,6 +505,7 @@ def build_image(
     label_text: str = "ARCWYRE",
     slack_mb: int = 64,
     expected_manifest: dict[str, Any] | None = None,
+    volume_id: int | None = None,
 ) -> dict[str, Any]:
     if output.exists() or output.is_symlink():
         raise BuildError("output already exists; choose a new file name")
@@ -554,10 +555,11 @@ def build_image(
             nxt = EOC if i == count - 1 else first + i + 1
             struct.pack_into("<I", fat, (first + i) * 4, nxt)
 
-    volume_id = int.from_bytes(
-        hashlib.sha256(str(staged.resolve()).encode() + os.urandom(8)).digest()[:4],
-        "little",
-    )
+    if volume_id is None:
+        volume_id = int.from_bytes(
+            hashlib.sha256(str(staged.resolve()).encode() + os.urandom(8)).digest()[:4],
+            "little",
+        )
     files: list[dict[str, Any]] = []
     output.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(
@@ -654,6 +656,7 @@ def build_image(
         "filesystem": "FAT32",
         "cluster_bytes": cs,
         "volume_label": label_clean,
+        "volume_serial": f"{volume_id >> 16:04X}-{volume_id & 0xFFFF:04X}",
         "file_count": len(files),
         "data_bytes": sum(f["size"] for f in files),
         "uefi_x64_loader": "/efi/boot/bootx64.efi" in lower,
