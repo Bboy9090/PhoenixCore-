@@ -160,6 +160,8 @@ const SACRIFICIAL_WRITER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/write_windows_sacrificial_drive.py");
 const OS_IMAGE_VERIFIER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/verify_os_image.py");
+const DISK_CAPTURE_SOURCE: &str =
+    include_str!("../../../../scripts/hardware/capture_disk_image.py");
 const POSIX_WRITER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/write_posix_sacrificial_drive.py");
 const SMOKE_RECEIPT_ENV: &str = "PHOENIX_KEY_SMOKE_RECEIPT";
@@ -399,6 +401,7 @@ const TRUSTED_HELPERS: &[(&str, &str)] = &[
     ("capture_windows_restore_target_boot_metadata.py", RESTORE_TARGET_BOOT_METADATA_SOURCE),
     ("write_windows_sacrificial_drive.py", SACRIFICIAL_WRITER_SOURCE),
     ("write_posix_sacrificial_drive.py", POSIX_WRITER_SOURCE),
+    ("capture_disk_image.py", DISK_CAPTURE_SOURCE),
     ("verify_os_image.py", OS_IMAGE_VERIFIER_SOURCE),
     ("os_image_catalog.json", os_catalog::EMBEDDED_CATALOG_JSON),
 ];
@@ -517,6 +520,8 @@ fn bridge_directory() -> Result<PathBuf, String> {
         POSIX_WRITER_SOURCE,
     )
     .map_err(|error| format!("cannot stage embedded Linux/macOS physical writer: {error}"))?;
+    fs::write(directory.join("capture_disk_image.py"), DISK_CAPTURE_SOURCE)
+        .map_err(|error| format!("cannot stage the drive capture helper: {error}"))?;
     fs::write(directory.join("verify_os_image.py"), OS_IMAGE_VERIFIER_SOURCE)
         .map_err(|error| format!("cannot stage embedded OS image verifier: {error}"))?;
     fs::write(
@@ -2793,6 +2798,92 @@ async fn library_build_persistent_image(item_id: String, size_mb: u64) -> Result
     blocking(move || image_library::build_persistent_image(&item_id, size_mb)).await
 }
 
+/// The newest interrupted capture (`.img.part` plus `.capture.json`) of this
+/// drive name and identity in the captures folder, if any.
+#[cfg(all(not(feature = "store-safe"), not(windows)))]
+fn pending_capture_output(out_dir: &Path, name: &str, identity: &str) -> Option<PathBuf> {
+    let prefix = format!("capture-{name}-");
+    let suffix = format!("-{}.img.part", identity.get(..12)?);
+    fs::read_dir(out_dir)
+        .ok()?
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let file = entry.file_name().to_string_lossy().to_string();
+            if !(file.starts_with(&prefix) && file.ends_with(&suffix)) {
+                return None;
+            }
+            let image = out_dir.join(file.trim_end_matches(".part"));
+            let sidecar = out_dir.join(format!("{}.capture.json", image.file_name()?.to_string_lossy()));
+            if image.exists() || !sidecar.is_file() {
+                return None;
+            }
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some((modified, image))
+        })
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, image)| image)
+}
+
+/// Read-only capture of a whole drive to an image in the library's captures
+/// folder (Linux/macOS, administrator rights). Writing an image back to a
+/// drive only ever happens through prepare/execute_media_write.
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn capture_drive_image(target_drive: String, verify_source: bool) -> Result<Value, String> {
+    blocking(move || capture_drive_image_blocking(&target_drive, verify_source)).await
+}
+
+#[cfg(all(not(feature = "store-safe"), windows))]
+fn capture_drive_image_blocking(_target_drive: &str, _verify_source: bool) -> Result<Value, String> {
+    Err("Drive capture is available on Linux and macOS; Windows capture is not implemented yet.".to_string())
+}
+
+#[cfg(all(not(feature = "store-safe"), not(windows)))]
+fn capture_drive_image_blocking(target_drive: &str, verify_source: bool) -> Result<Value, String> {
+    let resolution = resolve_target(target_drive)?;
+    let backend = write_backend_for(&resolution)?;
+    let directory = bridge_directory()?;
+    let result = (|| {
+        let evidence = capture_write_evidence(&directory, backend, &resolution.canonical_path, "capture-evidence.json")?;
+        let disk = evidence.get("disk").ok_or_else(|| "drive evidence is missing its disk record".to_string())?;
+        let target = disk.get("target").and_then(Value::as_str).ok_or_else(|| "drive evidence is missing the target".to_string())?.to_string();
+        let identity = disk
+            .get("identity_sha256")
+            .and_then(Value::as_str)
+            .filter(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| "drive evidence has no stable identity; capture refused".to_string())?
+            .to_ascii_lowercase();
+        let out_dir = image_library::library_root()?.join("captures");
+        fs::create_dir_all(&out_dir).map_err(|e| format!("cannot create the captures folder: {e}"))?;
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let name = Path::new(&target).file_name().and_then(|n| n.to_str()).unwrap_or("drive").to_string();
+        // Reuse an interrupted capture of this same drive identity so the helper
+        // resumes it (it re-checks every recorded chunk) instead of starting over.
+        let output = pending_capture_output(&out_dir, &name, &identity)
+            .unwrap_or_else(|| out_dir.join(format!("capture-{name}-{secs}-{}.img", &identity[..12])));
+        let id_of = |flag: &str| -> String {
+            Command::new("id").arg(flag).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+        };
+        let owner = format!("{}:{}", id_of("-u"), id_of("-g"));
+        let output_text = output.to_string_lossy().to_string();
+        let mut args = vec!["--source", target.as_str(), "--output", output_text.as_str(), "--identity-sha256", identity.as_str()];
+        if owner.split(':').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())) {
+            args.push("--chown");
+            args.push(owner.as_str());
+        }
+        if verify_source {
+            args.push("--verify-source");
+        }
+        let value = run_python_json_elevated(&directory.join("capture_disk_image.py"), &args, &[])?;
+        if value.get("ok") != Some(&Value::Bool(true)) {
+            return Err(value.get("error").and_then(Value::as_str).unwrap_or("capture failed").to_string());
+        }
+        Ok(value["receipt"].clone())
+    })();
+    let _ = fs::remove_dir_all(&directory);
+    result
+}
+
 #[cfg(not(feature = "store-safe"))]
 #[tauri::command]
 async fn library_image_path(item_id: String) -> Result<String, String> {
@@ -3036,6 +3127,7 @@ fn main() {
         library_image_path,
         build_windows_media_image,
         library_build_persistent_image,
+        capture_drive_image,
         plan_os_studio_workflow,
         plan_bootitback_recovery,
         evaluate_installit_verification,
@@ -3113,6 +3205,29 @@ mod tests {
         validate_drive_operation_id,
     };
     use serde_json::json;
+
+    #[cfg(all(not(feature = "store-safe"), not(windows)))]
+    #[test]
+    fn interrupted_capture_of_the_same_drive_is_reused() {
+        let dir = std::env::temp_dir().join(format!("arcwyre-pending-capture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let identity = "ab".repeat(32);
+        assert!(super::pending_capture_output(&dir, "sdb", &identity).is_none());
+        let image = dir.join(format!("capture-sdb-100-{}.img", &identity[..12]));
+        std::fs::write(dir.join(format!("capture-sdb-100-{}.img.part", &identity[..12])), b"x").unwrap();
+        // Without its sidecar a partial file is not resumable.
+        assert!(super::pending_capture_output(&dir, "sdb", &identity).is_none());
+        std::fs::write(dir.join(format!("capture-sdb-100-{}.img.capture.json", &identity[..12])), b"{}").unwrap();
+        assert_eq!(super::pending_capture_output(&dir, "sdb", &identity), Some(image.clone()));
+        // Another drive identity or name never picks it up.
+        assert!(super::pending_capture_output(&dir, "sdb", &"cd".repeat(32)).is_none());
+        assert!(super::pending_capture_output(&dir, "sdc", &identity).is_none());
+        // A finished image with that name means the capture is done, not pending.
+        std::fs::write(&image, b"done").unwrap();
+        assert!(super::pending_capture_output(&dir, "sdb", &identity).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[cfg(not(feature = "store-safe"))]
     #[test]
