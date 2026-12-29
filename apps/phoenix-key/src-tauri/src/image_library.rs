@@ -452,8 +452,9 @@ pub fn build_multiboot_image(items: &[(String, String)], legacy_bios: bool, secu
 }
 
 /// Copy a verified (non-hybrid) ISO's files onto a new GPT + FAT32 image for
-/// the guarded writer. Nothing is written to a drive.
-pub fn build_filecopy_image(item_id: &str) -> Result<Value, String> {
+/// the guarded writer. Nothing is written to a drive. `legacy_bios` adds
+/// GRUB for legacy BIOS PCs that opens the ISO's own GRUB menu (grub-pc-bin).
+pub fn build_filecopy_image(item_id: &str, legacy_bios: bool) -> Result<Value, String> {
     let iso = verified_image_path(item_id)?;
     let out_dir = library_root()?.join("built-media");
     fs::create_dir_all(&out_dir).map_err(|e| format!("cannot create built-media folder: {e}"))?;
@@ -476,6 +477,9 @@ pub fn build_filecopy_image(item_id: &str) -> Result<Value, String> {
             command.arg("-3");
         }
         command.arg(staging.join("build_iso_filecopy_image.py")).arg("--iso").arg(&iso).arg("--output").arg(&output);
+        if legacy_bios {
+            command.arg("--legacy-bios");
+        }
         let run = command.output().map_err(|e| format!("cannot run the file-copy builder: {e}"))?;
         let value = last_json_line(&String::from_utf8_lossy(&run.stdout))
             .map_err(|e| format!("{e} {}", String::from_utf8_lossy(&run.stderr).trim()))?;

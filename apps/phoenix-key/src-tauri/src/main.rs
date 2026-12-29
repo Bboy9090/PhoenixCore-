@@ -3372,8 +3372,8 @@ fn capture_drive_image_blocking(target_drive: &str, verify_source: bool, compres
 
 #[cfg(not(feature = "store-safe"))]
 #[tauri::command]
-async fn library_build_filecopy_image(item_id: String) -> Result<Value, String> {
-    blocking(move || image_library::build_filecopy_image(&item_id)).await
+async fn library_build_filecopy_image(item_id: String, legacy_bios: Option<bool>) -> Result<Value, String> {
+    blocking(move || image_library::build_filecopy_image(&item_id, legacy_bios.unwrap_or(false))).await
 }
 
 #[cfg(not(feature = "store-safe"))]

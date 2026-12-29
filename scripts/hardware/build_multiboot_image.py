@@ -76,7 +76,7 @@ SIGNED_MOK_MANAGER = (
 STUB_CFG = "search --no-floppy --file --set=root /boot/grub/arcwyre-multiboot.cfg\nconfigfile ($root)/boot/grub/arcwyre-multiboot.cfg\n"
 BIOS_BOOT_GUID = uuid.UUID("21686148-6449-6E6F-744E-656564454649")
 GRUB_PC_DIR = Path("/usr/lib/grub/i386-pc")
-GRUB_PC_MODULES = "biosdisk part_gpt part_msdos fat ext2 iso9660 loopback linux normal configfile echo test search search_fs_file search_fs_uuid regexp all_video halt reboot serial terminal"
+GRUB_PC_MODULES = "biosdisk part_gpt part_msdos fat ext2 iso9660 loopback linux linux16 normal configfile echo test search search_fs_file search_fs_uuid search_label regexp all_video gfxterm font gzio ls cat sleep true halt reboot serial terminal"
 
 
 class MultibootError(RuntimeError):
@@ -387,7 +387,7 @@ def place_signed_chain(tree: Path, chain: dict[str, Any]) -> dict[str, Any]:
 # ─── Legacy BIOS boot (GRUB i386-pc) ────────────────────────────────────────
 
 
-def build_grub_bios(out: Path) -> str:
+def build_grub_bios(out: Path, stub_cfg: str = STUB_CFG) -> str:
     mkimage = shutil.which("grub-mkimage")
     if not mkimage or not (GRUB_PC_DIR / "boot.img").is_file():
         raise MultibootError(
@@ -395,10 +395,7 @@ def build_grub_bios(out: Path) -> str:
         )
     with tempfile.TemporaryDirectory(prefix="arcwyre-grub-pc-") as tmp:
         stub = Path(tmp) / "stub.cfg"
-        stub.write_text(
-            "search --no-floppy --file --set=root /boot/grub/arcwyre-multiboot.cfg\nconfigfile ($root)/boot/grub/arcwyre-multiboot.cfg\n",
-            encoding="ascii",
-        )
+        stub.write_text(stub_cfg, encoding="ascii")
         result = subprocess.run(
             [
                 mkimage,
