@@ -1,0 +1,18 @@
+{
+  "schema": "arcwyre-drive.recipe.v1",
+  "id": "arcwyre.add-windows-drivers",
+  "version": "1.0.0",
+  "title": "Add drivers to a Windows image",
+  "description": "Check a driver package (every catalog must be validly signed), then add it to a copy of install.wim or boot.wim with DISM. The original image is never changed. Windows only.",
+  "author": "ARCWYRE Drive",
+  "capabilities": ["read", "build_image"],
+  "inputs": [
+    {"name": "folder", "kind": "folder", "label": "Driver package folder (contains .inf and .cat files)"},
+    {"name": "wim", "kind": "file", "label": "Windows image (install.wim or boot.wim)"},
+    {"name": "index", "kind": "int", "label": "Image index (install.wim: the edition number; boot.wim: 2 is Windows Setup)"}
+  ],
+  "steps": [
+    {"action": "drivers.inspect", "params": {"folder": "${inputs.folder}"}},
+    {"action": "drivers.inject", "params": {"wim": "${inputs.wim}", "index": "${inputs.index}", "folder": "${inputs.folder}"}}
+  ]
+}

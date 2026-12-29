@@ -165,6 +165,8 @@ const SACRIFICIAL_WRITER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/write_windows_sacrificial_drive.py");
 const OS_IMAGE_VERIFIER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/verify_os_image.py");
+const DRIVER_INJECTION_SOURCE: &str =
+    include_str!("../../../../scripts/hardware/inject_windows_drivers.py");
 const MACOS_INSTALLER_SOURCE: &str =
     include_str!("../../../../scripts/hardware/build_macos_installer_image.py");
 const DISK_CAPTURE_SOURCE: &str =
@@ -410,6 +412,7 @@ const TRUSTED_HELPERS: &[(&str, &str)] = &[
     ("write_posix_sacrificial_drive.py", POSIX_WRITER_SOURCE),
     ("capture_disk_image.py", DISK_CAPTURE_SOURCE),
     ("build_macos_installer_image.py", MACOS_INSTALLER_SOURCE),
+    ("inject_windows_drivers.py", DRIVER_INJECTION_SOURCE),
     ("verify_os_image.py", OS_IMAGE_VERIFIER_SOURCE),
     ("os_image_catalog.json", os_catalog::EMBEDDED_CATALOG_JSON),
     ("collect_diagnostics.py", diagnostics::COLLECTOR_SOURCE),
@@ -533,6 +536,8 @@ fn bridge_directory() -> Result<PathBuf, String> {
         .map_err(|error| format!("cannot stage the drive capture helper: {error}"))?;
     fs::write(directory.join("build_macos_installer_image.py"), MACOS_INSTALLER_SOURCE)
         .map_err(|error| format!("cannot stage the macOS installer builder: {error}"))?;
+    fs::write(directory.join("inject_windows_drivers.py"), DRIVER_INJECTION_SOURCE)
+        .map_err(|error| format!("cannot stage the driver injector: {error}"))?;
     fs::write(directory.join("verify_os_image.py"), OS_IMAGE_VERIFIER_SOURCE)
         .map_err(|error| format!("cannot stage embedded OS image verifier: {error}"))?;
     fs::write(
@@ -574,10 +579,17 @@ fn run_python_json(
                     )
                 });
             }
-            Ok(output) => failures.push(format!(
-                "{candidate}: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            )),
+            Ok(output) => {
+                // The helper ran and reported its own failure: pass that on
+                // rather than calling Python unavailable.
+                if let Some(error) = helper_error_envelope(&output.stdout) {
+                    return Err(error);
+                }
+                failures.push(format!(
+                    "{candidate}: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ))
+            }
             Err(error) => failures.push(format!("{candidate}: {error}")),
         }
     }
@@ -585,6 +597,22 @@ fn run_python_json(
         "ARCWYRE Drive Python helper unavailable: {}",
         failures.join(" | ")
     ))
+}
+
+/// The `{"ok": false, "error": ...}` line a helper printed before exiting
+/// with an error status, if any.
+fn helper_error_envelope(stdout: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stdout);
+    let line = text.lines().rev().find(|line| line.trim_start().starts_with('{'))?;
+    let value: Value = serde_json::from_str(line).ok()?;
+    if value.get("ok") != Some(&Value::Bool(false)) {
+        return None;
+    }
+    let error = value.get("error").and_then(Value::as_str)?;
+    Some(match value.get("detail").and_then(Value::as_str) {
+        Some(detail) if !detail.is_empty() => format!("{error}: {detail}"),
+        _ => error.to_string(),
+    })
 }
 
 #[cfg_attr(windows, allow(dead_code))]
@@ -2759,6 +2787,64 @@ async fn inspect_fastboot_factory(folder: String, compute_hashes: bool) -> Resul
         .map_err(|e| format!("background task failed: {e}"))?
 }
 
+/// Read-only check of a driver package folder: INF catalogs, Authenticode
+/// (Windows), optional approved manifest.
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn inspect_driver_folder(folder: String, manifest_path: Option<String>) -> Result<Value, String> {
+    blocking(move || {
+        let directory = bridge_directory()?;
+        let mut args = vec!["--inspect-only", "--drivers", folder.as_str()];
+        if let Some(manifest) = manifest_path.as_deref() {
+            args.push("--manifest");
+            args.push(manifest);
+        }
+        let result = run_python_json(&directory.join("inject_windows_drivers.py"), &args, &[]);
+        let _ = fs::remove_dir_all(&directory);
+        let value = result?;
+        if value.get("ok") != Some(&Value::Bool(true)) {
+            return Err(value.get("error").and_then(Value::as_str).unwrap_or("driver inspection failed").to_string());
+        }
+        Ok(value["result"].clone())
+    })
+    .await
+}
+
+/// Windows only: add approved, signed drivers to a copy of a WIM with DISM.
+/// The source image is never changed and no disk is touched.
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn inject_windows_drivers(wim_path: String, index: u32, drivers_folder: String, manifest_path: Option<String>) -> Result<Value, String> {
+    blocking(move || {
+        if !cfg!(windows) {
+            return Err("Adding drivers to a Windows image needs Windows (DISM).".to_string());
+        }
+        let out_dir = image_library::library_root()?.join("built-media");
+        fs::create_dir_all(&out_dir).map_err(|e| format!("cannot create built-media folder: {e}"))?;
+        let stem: String = Path::new(&wim_path).file_stem().and_then(|n| n.to_str()).unwrap_or("image").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let output = out_dir.join(format!("{stem}-drivers-{secs}.wim"));
+        let directory = bridge_directory()?;
+        let result = (|| {
+            let index_text = index.to_string();
+            let output_text = output.to_string_lossy().to_string();
+            let mut args = vec!["--wim", wim_path.as_str(), "--index", index_text.as_str(), "--drivers", drivers_folder.as_str(), "--output", output_text.as_str()];
+            if let Some(manifest) = manifest_path.as_deref() {
+                args.push("--manifest");
+                args.push(manifest);
+            }
+            let value = run_python_json(&directory.join("inject_windows_drivers.py"), &args, &[])?;
+            if value.get("ok") != Some(&Value::Bool(true)) {
+                return Err(value.get("error").and_then(Value::as_str).unwrap_or("driver injection failed").to_string());
+            }
+            Ok(value["result"].clone())
+        })();
+        let _ = fs::remove_dir_all(&directory);
+        result
+    })
+    .await
+}
+
 // ARCWYRE Drive recipes: built-in and signed recipe packs (data only). Full build only.
 #[cfg(not(feature = "store-safe"))]
 fn recipe_dir() -> Result<PathBuf, String> {
@@ -3485,6 +3571,8 @@ command_set! { FULL_COMMANDS, full_handler;
     trust_recipe_key,
     remove_recipe_key,
     record_recipe_run,
+    inspect_driver_folder,
+    inject_windows_drivers,
     library_build_multiboot_image,
     run_host_diagnostics,
     export_host_diagnostics,
@@ -3581,6 +3669,14 @@ mod tests {
         validate_drive_operation_id,
     };
     use serde_json::json;
+
+    #[test]
+    fn helper_error_envelopes_are_passed_on() {
+        assert_eq!(super::helper_error_envelope(b"noise\n{\"ok\": false, \"error\": \"bad index\"}\n").as_deref(), Some("bad index"));
+        assert_eq!(super::helper_error_envelope(b"{\"ok\": false, \"error\": \"x\", \"detail\": \"y\"}").as_deref(), Some("x: y"));
+        assert_eq!(super::helper_error_envelope(b"{\"ok\": true}"), None);
+        assert_eq!(super::helper_error_envelope(b"Traceback"), None);
+    }
 
     #[cfg(not(feature = "store-safe"))]
     #[test]

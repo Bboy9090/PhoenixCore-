@@ -4,7 +4,7 @@ import { open } from "@tauri-apps/api/dialog";
 import type { CommandManifest } from "./featureGates";
 
 interface StepPlan { index: number; action: string; command: string; capability: string; summary: string; params: Record<string, unknown> }
-interface RecipeInput { name: string; kind: "library_item" | "folder" | "int" | "bool" | "string"; label?: string }
+interface RecipeInput { name: string; kind: "library_item" | "folder" | "file" | "int" | "bool" | "string"; label?: string }
 interface RecipeReport {
   valid: boolean;
   runnable: boolean;
@@ -151,6 +151,12 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
       }
       case "firmware.samsung": return inspected(await invoke<{ valid: boolean; errors: string[]; warnings: string[] }>("inspect_samsung_firmware", { paths: [p.folder], verifyMd5: bool(p.verify_md5) }));
       case "firmware.fastboot": return inspected(await invoke<{ valid: boolean; errors: string[]; warnings: string[] }>("inspect_fastboot_factory", { folder: p.folder, computeHashes: bool(p.compute_hashes) }));
+      case "drivers.inspect": {
+        const report = await invoke<{ approved: boolean; problems: string[] }>("inspect_driver_folder", { folder: p.folder, manifestPath: null });
+        if (!report.approved) throw new Error(`drivers not approved: ${report.problems.slice(0, 3).join("; ")}`);
+        return report;
+      }
+      case "drivers.inject": return invoke("inject_windows_drivers", { wimPath: p.wim, index: num(p.index), driversFolder: p.folder, manifestPath: null });
       case "media.propose_write": {
         const path = String(p.image_from_step);
         // Boot instructions from the step that built this image travel with it,
@@ -186,6 +192,11 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
         const diskNotes = (Array.isArray(disks) ? disks : [])
           .filter((d) => d.verdict === "failing" || d.verdict === "attention")
           .map((d) => `${d.model ?? d.device}: ${d.verdict}${d.verdict_reasons?.length ? ` (${d.verdict_reasons.join(", ")})` : ""}`);
+        // Files a step produced are named in its detail and the run receipt,
+        // so they can be found without searching the app's storage folder.
+        const produced = (["output_wim", "image_path"] as const)
+          .map((key) => outputField(result, key))
+          .filter((v): v is string => typeof v === "string" && v.length > 0);
         const notes = [
           ...bootRequirements(result).map((r) => `to start this image: ${r}`),
           ...(wipes_userdata ? ["this firmware set erases the phone's data"] : []),
@@ -194,7 +205,8 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
           ...(Array.isArray(tools_missing) ? tools_missing.map((t) => `not available: ${String(t)}`) : []),
           ...(Array.isArray(warnings) ? warnings.map(String) : []),
         ];
-        const detail = notes.length ? `done; warnings: ${notes.join("; ")}` : "done";
+        const saved = produced.length ? `; saved ${produced.join(", ")}` : "";
+        const detail = `done${saved}${notes.length ? `; warnings: ${notes.join("; ")}` : ""}`;
         done.push({ index: step.index, action: step.action, status: "ok", detail, result });
       } catch (e) {
         done.push({ index: step.index, action: step.action, status: "failed", detail: String(e) });
@@ -248,6 +260,8 @@ export default function RecipesDesk({ manifest, onProposeImage }: { manifest: Co
         {selected.inputs.map((input) => <label className="path-field" key={input.name}><span>{input.label ?? input.name}</span>
           {input.kind === "library_item"
             ? <select value={inputs[input.name] ?? ""} onChange={(e) => setInputs({ ...inputs, [input.name]: e.target.value })}><option value="">Choose a verified image…</option>{library.map((i) => <option key={i.id} value={i.id}>{i.catalog_entry_name ?? i.file_name}</option>)}</select>
+            : input.kind === "file"
+              ? <span><input value={inputs[input.name] ?? ""} onChange={(e) => setInputs({ ...inputs, [input.name]: e.target.value })} /><button className="suite-secondary" onClick={async () => { const f = await open({ multiple: false }); if (typeof f === "string") setInputs({ ...inputs, [input.name]: f }); }}>Choose…</button></span>
             : input.kind === "folder"
               ? <span><input value={inputs[input.name] ?? ""} onChange={(e) => setInputs({ ...inputs, [input.name]: e.target.value })} /><button className="suite-secondary" onClick={async () => { const f = await open({ directory: true, multiple: false }); if (typeof f === "string") setInputs({ ...inputs, [input.name]: f }); }}>Choose…</button></span>
               : <input value={inputs[input.name] ?? ""} inputMode={input.kind === "int" ? "numeric" : undefined} onChange={(e) => setInputs({ ...inputs, [input.name]: e.target.value })} />}
