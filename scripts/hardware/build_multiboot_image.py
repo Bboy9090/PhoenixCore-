@@ -19,6 +19,11 @@ kernel and initrd paths read from the ISO's directory tree (never guessed):
   dracut (Fedora)      iso-scan/filename= + root=live:CDLABEL=<volume label>
   archiso (Arch)       img_dev=/dev/disk/by-uuid/<FAT serial> img_loop=
 Other ISOs are refused.
+With --legacy-bios the image also starts on PCs booting in legacy BIOS (CSM)
+mode: GRUB's i386-pc boot code goes in the MBR boot area (partition table
+kept) and its core image in a small GPT "BIOS boot" partition before the
+first data partition, laid out as grub-bios-setup would for a hard disk.
+Needs grub-pc-bin (i386-pc modules); both boot sectors are read back.
 GRUB built here is unsigned: PCs with Secure Boot enabled will refuse it.
 The image is written to a USB drive only by ARCWYRE Drive's guarded writer.
 """
@@ -44,7 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_fat32_media_image as fat  # noqa: E402
 
 SCHEMA = "bws.multiboot-image/v1"
-GRUB_MODULES = "part_gpt part_msdos fat ext2 iso9660 loopback linux normal configfile echo test search search_fs_file regexp all_video gfxterm halt"
+GRUB_MODULES = "part_gpt part_msdos fat ext2 iso9660 loopback linux normal configfile echo test search search_fs_file regexp all_video gfxterm halt reboot"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,120}\.iso$")
 CFG_SAFE = re.compile(r"^[A-Za-z0-9._+/=:-]*$")
 PROBE_MARKER = "PHOENIX_KEY_UEFI_BOOT_OK"
@@ -53,6 +58,9 @@ MIB = 1024 * 1024
 LINUX_FS_GUID = uuid.UUID("0FC63DAF-8483-4772-8E79-3D69D8477DE4")
 ISO_FS_LABEL = "ARCWYREISO"
 ISO_FS_PLACEHOLDER = "@ISO_FS_ID@"
+BIOS_BOOT_GUID = uuid.UUID("21686148-6449-6E6F-744E-656564454649")
+GRUB_PC_DIR = Path("/usr/lib/grub/i386-pc")
+GRUB_PC_MODULES = "biosdisk part_gpt part_msdos fat ext2 iso9660 loopback linux normal configfile echo test search search_fs_file search_fs_uuid regexp all_video halt reboot serial terminal"
 
 
 class MultibootError(RuntimeError):
@@ -235,6 +243,11 @@ def render_menu(
 
     if probe:
         lines[1] = "set timeout=0"
+        # BIOS GRUB draws on the VGA screen only; copy it to the serial port for the test.
+        lines += [
+            'if [ "$grub_platform" = "pc" ]; then serial --unit=0 --speed=115200; terminal_output --append serial; fi',
+            "",
+        ]
         lines += ['menuentry "ARCWYRE self-check" {']
         for e in entries:
             lines += [
@@ -265,6 +278,157 @@ def render_menu(
         ]
     lines += ['menuentry "Reboot" { reboot }', 'menuentry "Power off" { halt }', ""]
     return "\n".join(lines)
+
+
+# ─── Legacy BIOS boot (GRUB i386-pc) ────────────────────────────────────────
+
+
+def build_grub_bios(out: Path) -> str:
+    mkimage = shutil.which("grub-mkimage")
+    if not mkimage or not (GRUB_PC_DIR / "boot.img").is_file():
+        raise MultibootError(
+            "legacy BIOS boot needs grub-mkimage and the i386-pc modules (install grub-pc-bin)"
+        )
+    with tempfile.TemporaryDirectory(prefix="arcwyre-grub-pc-") as tmp:
+        stub = Path(tmp) / "stub.cfg"
+        stub.write_text(
+            "search --no-floppy --file --set=root /boot/grub/arcwyre-multiboot.cfg\nconfigfile ($root)/boot/grub/arcwyre-multiboot.cfg\n",
+            encoding="ascii",
+        )
+        result = subprocess.run(
+            [
+                mkimage,
+                "-O",
+                "i386-pc",
+                "-d",
+                str(GRUB_PC_DIR),
+                "-o",
+                str(out),
+                "-p",
+                "/boot/grub",
+                "-c",
+                str(stub),
+                *GRUB_PC_MODULES.split(),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            raise MultibootError(
+                f"grub-mkimage (i386-pc) failed: {result.stderr.strip()}"
+            )
+    return fat.sha256_file(out)
+
+
+def _rewrite_gpt_entries(f, mutate) -> None:
+    """Apply mutate(entries) to the GPT entry array and rewrite both copies."""
+    f.seek(SECTOR)
+    hdr = bytearray(f.read(SECTOR))
+    fields = struct.unpack_from("<8sIIIIQQQQ16sQIII", hdr)
+    if fields[0] != b"EFI PART":
+        raise MultibootError("internal error: image has no GPT")
+    backup_lba, entries_lba, count, entry_size = (
+        fields[6],
+        fields[10],
+        fields[11],
+        fields[12],
+    )
+    f.seek(entries_lba * SECTOR)
+    entries = bytearray(f.read(count * entry_size))
+    mutate(entries, count, entry_size)
+    entries_crc = fat.crc32(bytes(entries))
+    backup_entries = backup_lba - (count * entry_size + SECTOR - 1) // SECTOR
+
+    def header(current: int, other: int, at: int) -> bytes:
+        h = bytearray(hdr[:SECTOR])
+        struct.pack_into("<QQ", h, 24, current, other)
+        struct.pack_into("<Q", h, 72, at)
+        struct.pack_into("<I", h, 88, entries_crc)
+        struct.pack_into("<I", h, 16, 0)
+        struct.pack_into("<I", h, 16, fat.crc32(bytes(h[:92])))
+        return bytes(h)
+
+    for lba, data in (
+        (1, header(1, backup_lba, entries_lba)),
+        (entries_lba, bytes(entries)),
+        (backup_entries, bytes(entries)),
+        (backup_lba, header(backup_lba, 1, backup_entries)),
+    ):
+        f.seek(lba * SECTOR)
+        f.write(data)
+
+
+def install_bios_boot(image: Path, core_path: Path) -> dict[str, Any]:
+    """MBR boot code + core image in a GPT BIOS boot partition, as grub-bios-setup does for a hard disk."""
+    core = bytearray(core_path.read_bytes())
+    boot = (GRUB_PC_DIR / "boot.img").read_bytes()
+    if len(boot) != SECTOR or boot[510:512] != b"\x55\xaa":
+        raise MultibootError("unexpected GRUB boot.img")
+    sectors = -(-len(core) // SECTOR)
+    start = 34  # first LBA after the primary GPT entry array (128 x 128 bytes)
+    placed: dict[str, int] = {}
+
+    def add_entry(entries: bytearray, count: int, size: int) -> None:
+        used = [
+            i for i in range(count) if entries[i * size : i * size + 16] != b"\0" * 16
+        ]
+        first = min(struct.unpack_from("<Q", entries, i * size + 32)[0] for i in used)
+        if start + sectors > first:
+            raise MultibootError(
+                f"GRUB core image ({sectors} sectors) does not fit before the first partition"
+            )
+        free = next((i for i in range(count) if i not in used), None)
+        if free is None:
+            raise MultibootError("no free GPT entry for the BIOS boot partition")
+        entry = bytearray(size)
+        struct.pack_into(
+            "<16s16sQQQ",
+            entry,
+            0,
+            BIOS_BOOT_GUID.bytes_le,
+            uuid.uuid4().bytes_le,
+            start,
+            first - 1,
+            0,
+        )
+        name = "BIOS boot".encode("utf-16-le")
+        entry[56 : 56 + len(name)] = name
+        entries[free * size : (free + 1) * size] = entry
+        placed.update(number=free + 1, last=first - 1)
+
+    # diskboot.img's blocklist (end of the core's first sector) names the rest of the core.
+    struct.pack_into("<QH", core, SECTOR - 12, start + 1, sectors - 1)
+    core += b"\0" * (sectors * SECTOR - len(core))
+    with image.open("r+b") as f:
+        _rewrite_gpt_entries(f, add_entry)
+        f.seek(start * SECTOR)
+        f.write(core)
+        f.seek(0)
+        mbr = f.read(SECTOR)
+        new = (
+            bytearray(boot[:0x1B8]) + mbr[0x1B8:0x1FE] + b"\x55\xaa"
+        )  # keep disk signature and partition table
+        struct.pack_into("<Q", new, 0x5C, start)  # where boot.img loads the core from
+        new[0x66:0x68] = (
+            b"\x90\x90"  # hard-disk install: skip the floppy drive-number check, as grub-bios-setup does
+        )
+        f.seek(0)
+        f.write(new)
+        f.flush()
+        os.fsync(f.fileno())
+    with image.open("rb") as f:
+        mbr_back = f.read(SECTOR)
+        f.seek(start * SECTOR)
+        core_back = f.read(sectors * SECTOR)
+    if mbr_back != bytes(new) or core_back != bytes(core):
+        raise MultibootError("BIOS boot code did not read back as written")
+    return {
+        "bios_boot_partition_number": placed["number"],
+        "core_start_lba": start,
+        "core_sectors": sectors,
+        "mbr_boot_code_sha256": hashlib.sha256(bytes(new[:0x1B8])).hexdigest(),
+        "core_image_sha256": hashlib.sha256(bytes(core)).hexdigest(),
+    }
 
 
 # ─── Second partition (ext4) for ISOs FAT32 cannot hold ─────────────────────
@@ -487,6 +651,7 @@ def build(
     output: Path,
     probe: bool = False,
     iso_store: str = "auto",
+    legacy_bios: bool = False,
 ) -> dict[str, Any]:
     if not isos:
         raise MultibootError("choose at least one ISO")
@@ -520,6 +685,12 @@ def build(
     on_ext4 = [item for item in planned if item[1]["store"] == "ext4"]
     if on_ext4:
         e2fs_tools()  # fail before any copying
+    if legacy_bios and not (
+        shutil.which("grub-mkimage") and (GRUB_PC_DIR / "boot.img").is_file()
+    ):
+        raise MultibootError(
+            "legacy BIOS boot needs grub-mkimage and the i386-pc modules (install grub-pc-bin)"
+        )
     iso_fs_uuid = str(uuid.uuid4()) if on_ext4 else None
 
     volume_id = int.from_bytes(os.urandom(4), "little")
@@ -535,6 +706,8 @@ def build(
         (tree / "iso").mkdir()
         (ext4_root / "iso").mkdir(parents=True)
         grub_version = build_grub_efi(tree / "EFI" / "BOOT" / "BOOTX64.EFI")
+        bios_core = Path(tmp) / "core.img"
+        bios_core_sha = build_grub_bios(bios_core) if legacy_bios else None
         entries = []
         for path, entry in planned:
             dest = (
@@ -560,6 +733,8 @@ def build(
             "menu_sha256": hashlib.sha256(menu.encode()).hexdigest(),
             "fat_serial": fat_serial,
             "iso_partition_uuid": iso_fs_uuid,
+            "legacy_bios": legacy_bios,
+            "grub_bios_core_sha256": bios_core_sha,
             "entries": [
                 {
                     k: e[k]
@@ -620,19 +795,37 @@ def build(
                     "readback_verified": True,
                 }
             )
+        bios_boot = None
+        if legacy_bios:
+            try:
+                fat_before = fat.read_fat32_files(output, fat.PART_START_LBA * SECTOR)
+                bios_boot = install_bios_boot(output, bios_core)
+                if (
+                    fat.read_fat32_files(output, fat.PART_START_LBA * SECTOR)
+                    != fat_before
+                ):
+                    raise MultibootError(
+                        "the FAT32 partition changed while adding BIOS boot code"
+                    )
+            except BaseException:
+                output.unlink(missing_ok=True)
+                raise
     receipt = {
         "schema": SCHEMA,
         "built_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "image_path": image["image_path"],
         "image_size_bytes": output.stat().st_size,
         "image_sha256": (
-            fat.sha256_file(output) if iso_partition else image["image_sha256"]
+            fat.sha256_file(output)
+            if (iso_partition or bios_boot)
+            else image["image_sha256"]
         ),
         "manifest": manifest,
         "manifest_sha256": hashlib.sha256(
             json.dumps(manifest, sort_keys=True).encode()
         ).hexdigest(),
         "iso_partition": iso_partition,
+        "legacy_bios_boot": bios_boot,
         "self_check_entry": probe,
         "secure_boot": "unsigned GRUB: disable Secure Boot to start this media",
         "bootability_claim": "none",
@@ -657,6 +850,11 @@ def main(argv: list[str] | None = None) -> int:
         help="test only: default entry opens every ISO and powers off",
     )
     parser.add_argument(
+        "--legacy-bios",
+        action="store_true",
+        help="also install GRUB for PCs booting in legacy BIOS mode",
+    )
+    parser.add_argument(
         "--iso-store",
         choices=("auto", "ext4"),
         default="auto",
@@ -668,7 +866,9 @@ def main(argv: list[str] | None = None) -> int:
         path, _, title = item.partition("=")
         isos.append((Path(path), title or Path(path).stem))
     try:
-        receipt = build(isos, args.output, args.self_check, args.iso_store)
+        receipt = build(
+            isos, args.output, args.self_check, args.iso_store, args.legacy_bios
+        )
     except (MultibootError, fat.BuildError, OSError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))
         return 2
