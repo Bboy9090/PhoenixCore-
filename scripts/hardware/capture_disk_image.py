@@ -455,6 +455,138 @@ def assert_output_not_on_source(
     return disks
 
 
+# ─── Partition listing (read-only) ──────────────────────────────────────────
+
+
+def list_partitions(
+    disk: str, run: Callable[..., Any] = subprocess.run, platform: str | None = None
+) -> list[dict[str, Any]]:
+    """Partitions on `disk` with the path to capture each, size, description and mount state."""
+    platform = platform or sys.platform
+    if platform == "win32":
+        m = WIN_DISK.match(disk)
+        if not m:
+            raise CaptureError("list partitions of a \\\\.\\PHYSICALDRIVEn disk")
+        number = int(m.group(1))
+        rows = _as_list(
+            _powershell_json(
+                f"@(Get-Partition -DiskNumber {number} -ErrorAction Stop | Select-Object PartitionNumber,Size,Offset,Type,DriveLetter,AccessPaths) | ConvertTo-Json -Depth 3 -Compress",
+                run,
+            )
+        )
+        out = []
+        for row in rows:
+            if not isinstance(row, dict) or not row.get("PartitionNumber"):
+                continue
+            points = windows_mount_points(row)
+            out.append(
+                {
+                    "path": f"\\\\?\\GLOBALROOT\\Device\\Harddisk{number}\\Partition{int(row['PartitionNumber'])}",
+                    "number": int(row["PartitionNumber"]),
+                    "size_bytes": int(row.get("Size") or 0),
+                    "description": str(row.get("Type") or "partition"),
+                    "mounted": bool(points),
+                    "mount_points": points,
+                }
+            )
+        return out
+    if platform == "darwin":
+        import plistlib
+
+        if not MAC_DEV.match(disk) or MAC_DEV.match(disk).group(2):
+            raise CaptureError("list partitions of a whole disk such as /dev/disk4")
+        proc = run(
+            ["diskutil", "list", "-plist", disk.replace("/dev/rdisk", "/dev/disk")],
+            capture_output=True,
+            timeout=30,
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            err = proc.stderr or b""
+            detail = (
+                err.decode("utf-8", "replace") if isinstance(err, bytes) else err
+            ).strip()
+            raise CaptureError(
+                f"cannot list the partitions of {disk}: diskutil exited {proc.returncode}"
+                + (f" ({detail[-300:]})" if detail else "")
+            )
+        try:
+            data = plistlib.loads(proc.stdout)
+        except (plistlib.InvalidFileException, ValueError) as error:
+            raise CaptureError(
+                f"diskutil returned an unreadable partition list: {error}"
+            ) from error
+        entries = (data.get("AllDisksAndPartitions") or [{}])[0].get("Partitions") or []
+        out = []
+        for index, part in enumerate(entries, start=1):
+            ident = part.get("DeviceIdentifier")
+            if not ident:
+                continue
+            mount = part.get("MountPoint")
+            content = part.get("Content") or "partition"
+            label = part.get("VolumeName")
+            out.append(
+                {
+                    "path": f"/dev/{ident}",
+                    "number": index,
+                    "size_bytes": int(part.get("Size") or 0),
+                    "description": f"{content}{' · ' + label if label else ''}"
+                    + (
+                        " · APFS volumes are checked at capture time"
+                        if content == "Apple_APFS"
+                        else ""
+                    ),
+                    "mounted": bool(mount),
+                    "mount_points": [mount] if mount else [],
+                }
+            )
+        return out
+    proc = run(
+        [
+            "lsblk",
+            "-J",
+            "-b",
+            "-o",
+            "NAME,PATH,SIZE,FSTYPE,LABEL,MOUNTPOINT,TYPE",
+            disk,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        raise CaptureError(f"lsblk failed: {(proc.stderr or '').strip()[:200]}")
+    devices = json.loads(proc.stdout or "{}").get("blockdevices") or []
+    out = []
+
+    def mounts_below(node: dict[str, Any]) -> list[str]:
+        found = [node["mountpoint"]] if node.get("mountpoint") else []
+        for child in node.get("children") or []:
+            found += mounts_below(child)
+        return found
+
+    for device in devices:
+        for index, child in enumerate(
+            [c for c in device.get("children") or [] if c.get("type") == "part"],
+            start=1,
+        ):
+            points = mounts_below(child)
+            desc = (
+                " · ".join(x for x in (child.get("fstype"), child.get("label")) if x)
+                or "partition"
+            )
+            out.append(
+                {
+                    "path": child.get("path") or f"/dev/{child['name']}",
+                    "number": index,
+                    "size_bytes": int(child.get("size") or 0),
+                    "description": desc,
+                    "mounted": bool(points),
+                    "mount_points": points,
+                }
+            )
+    return out
+
+
 # ─── Capture ─────────────────────────────────────────────────────────────────
 
 
@@ -830,7 +962,7 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--source")
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
     parser.add_argument(
         "--compress",
         choices=sorted(COMPRESSORS),
@@ -850,6 +982,15 @@ def main(argv: list[str] | None = None) -> int:
         "--expected-sha256", help="with --expand: the receipt's image_sha256"
     )
     parser.add_argument(
+        "--list-partitions",
+        metavar="DISK",
+        help="print the partitions of DISK as JSON and exit",
+    )
+    parser.add_argument(
+        "--parent-disk",
+        help="refuse unless --source is on this whole disk (binds a partition to the scanned drive)",
+    )
+    parser.add_argument(
         "--identity-sha256", help="stable identity from the live drive evidence receipt"
     )
     parser.add_argument("--chunk-mb", type=int, default=64)
@@ -859,6 +1000,24 @@ def main(argv: list[str] | None = None) -> int:
         help="UID:GID to own the finished image (when run with administrator rights)",
     )
     args = parser.parse_args(argv)
+    if args.list_partitions:
+        try:
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "disk": args.list_partitions,
+                        "partitions": list_partitions(args.list_partitions),
+                    }
+                )
+            )
+            return 0
+        except (CaptureError, OSError, ValueError) as error:
+            print(json.dumps({"ok": False, "error": str(error)}))
+            return 2
+    if args.output is None:
+        print(json.dumps({"ok": False, "error": "--output is required"}))
+        return 2
     if args.expand:
         try:
             receipt = expand_image(
@@ -879,6 +1038,27 @@ def main(argv: list[str] | None = None) -> int:
     if not args.source:
         print(json.dumps({"ok": False, "error": "--source is required"}))
         return 2
+    if args.parent_disk:
+
+        def norm(path: str) -> str:
+            return (
+                path.upper()
+                if path.startswith("\\\\")
+                else path.replace("/dev/rdisk", "/dev/disk")
+            )
+
+        if norm(source_whole_disk(args.source)) != norm(
+            source_whole_disk(args.parent_disk)
+        ):
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error": f"{args.source} is not on {args.parent_disk}; capture refused",
+                    }
+                )
+            )
+            return 2
     if args.identity_sha256 and (
         len(args.identity_sha256) != 64
         or any(c not in "0123456789abcdef" for c in args.identity_sha256)

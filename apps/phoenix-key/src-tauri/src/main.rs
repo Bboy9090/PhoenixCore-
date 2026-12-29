@@ -2838,7 +2838,10 @@ fn pending_capture_output(out_dir: &Path, name: &str, identity: &str) -> Option<
         .filter_map(|entry| entry.ok())
         .filter_map(|entry| {
             let file = entry.file_name().to_string_lossy().to_string();
-            if !(file.starts_with(&prefix) && file.ends_with(&suffix)) {
+            // capture-<name>-<seconds>-<identity12>.img.part: the middle must be the
+            // timestamp alone, so "sdb" never picks up a capture of partition "sdb1".
+            let middle = file.strip_prefix(&prefix)?.strip_suffix(&suffix)?;
+            if middle.is_empty() || !middle.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
             let image = out_dir.join(file.trim_end_matches(".part"));
@@ -2858,8 +2861,27 @@ fn pending_capture_output(out_dir: &Path, name: &str, identity: &str) -> Option<
 /// drive only ever happens through prepare/execute_media_write.
 #[cfg(not(feature = "store-safe"))]
 #[tauri::command]
-async fn capture_drive_image(target_drive: String, verify_source: bool, compress: Option<String>) -> Result<Value, String> {
-    blocking(move || capture_drive_image_blocking(&target_drive, verify_source, compress.as_deref())).await
+async fn capture_drive_image(target_drive: String, verify_source: bool, compress: Option<String>, partition: Option<String>) -> Result<Value, String> {
+    blocking(move || capture_drive_image_blocking(&target_drive, verify_source, compress.as_deref(), partition.as_deref())).await
+}
+
+/// Read-only list of a scanned drive's partitions (path to capture, size, mount state).
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
+async fn list_drive_partitions(target_drive: String) -> Result<Value, String> {
+    blocking(move || {
+        let resolution = resolve_target(&target_drive)?;
+        write_backend_for(&resolution)?;
+        let directory = bridge_directory()?;
+        let result = run_python_json(&directory.join("capture_disk_image.py"), &["--list-partitions", resolution.canonical_path.as_str()], &[]);
+        let _ = fs::remove_dir_all(&directory);
+        let value = result?;
+        if value.get("ok") != Some(&Value::Bool(true)) {
+            return Err(value.get("error").and_then(Value::as_str).unwrap_or("partition listing failed").to_string());
+        }
+        Ok(value)
+    })
+    .await
 }
 
 /// Turn a compressed capture (.img.gz / .img.xz) back into a raw image for the
@@ -2899,7 +2921,14 @@ async fn expand_capture_image(image_path: String, expected_sha256: String) -> Re
 }
 
 #[cfg(not(feature = "store-safe"))]
-fn capture_drive_image_blocking(target_drive: &str, verify_source: bool, compress: Option<&str>) -> Result<Value, String> {
+fn capture_drive_image_blocking(target_drive: &str, verify_source: bool, compress: Option<&str>, partition: Option<&str>) -> Result<Value, String> {
+    if let Some(part) = partition {
+        let ok = part.len() < 128 && (part.starts_with("/dev/") || part.to_ascii_uppercase().starts_with("\\\\?\\GLOBALROOT\\DEVICE\\HARDDISK"))
+            && part.chars().all(|c| c.is_ascii_alphanumeric() || "/\\?._-".contains(c));
+        if !ok {
+            return Err("partition must be a path from the partition list".to_string());
+        }
+    }
     if let Some(format) = compress {
         if format != "gz" && format != "xz" {
             return Err("compression must be gz or xz".to_string());
@@ -2924,12 +2953,22 @@ fn capture_drive_image_blocking(target_drive: &str, verify_source: bool, compres
         // \\.\PHYSICALDRIVE2 -> PHYSICALDRIVE2, /dev/sdb -> sdb (device paths are not file names).
         let name: String = target.rsplit(['\\', '/']).next().unwrap_or("drive").chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         let name = if name.is_empty() { "drive".to_string() } else { name };
-        // Reuse an interrupted capture of this same drive identity so the helper
-        // resumes it (it re-checks every recorded chunk) instead of starting over.
-        let output = pending_capture_output(&out_dir, &name, &identity)
-            .unwrap_or_else(|| out_dir.join(format!("capture-{name}-{secs}-{}.img", &identity[..12])));
+        let part_suffix: String = partition.map(|p| p.rsplit(['\\', '/']).next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric()).collect()).unwrap_or_default();
+        let base = if part_suffix.is_empty() { name.clone() } else { format!("{name}-{part_suffix}") };
+        // Reuse an interrupted capture of this same drive (or partition) and identity
+        // so the helper resumes it (it re-checks every recorded chunk) instead of
+        // starting over.
+        let output = pending_capture_output(&out_dir, &base, &identity)
+            .unwrap_or_else(|| out_dir.join(format!("capture-{base}-{secs}-{}.img", &identity[..12])));
         let output_text = output.to_string_lossy().to_string();
-        let mut args = vec!["--source", target.as_str(), "--output", output_text.as_str(), "--identity-sha256", identity.as_str()];
+        // A partition is captured only with --parent-disk: the helper refuses one that
+        // is not on the drive whose identity was just captured.
+        let source = partition.unwrap_or(target.as_str());
+        let mut args = vec!["--source", source, "--output", output_text.as_str(), "--identity-sha256", identity.as_str()];
+        if partition.is_some() {
+            args.push("--parent-disk");
+            args.push(target.as_str());
+        }
         if verify_source {
             args.push("--verify-source");
         }
@@ -3297,6 +3336,7 @@ command_set! { FULL_COMMANDS, full_handler;
     library_build_persistent_image,
     capture_drive_image,
     expand_capture_image,
+    list_drive_partitions,
     library_build_multiboot_image,
     run_host_diagnostics,
     export_host_diagnostics,
@@ -3408,6 +3448,11 @@ mod tests {
         assert!(super::pending_capture_output(&dir, "sdb", &identity).is_none());
         std::fs::write(dir.join(format!("capture-sdb-100-{}.img.capture.json", &identity[..12])), b"{}").unwrap();
         assert_eq!(super::pending_capture_output(&dir, "sdb", &identity), Some(image.clone()));
+        // A partition capture of the same drive is a different capture.
+        std::fs::write(dir.join(format!("capture-sdb-sdb1-200-{}.img.part", &identity[..12])), b"x").unwrap();
+        std::fs::write(dir.join(format!("capture-sdb-sdb1-200-{}.img.capture.json", &identity[..12])), b"{}").unwrap();
+        assert_eq!(super::pending_capture_output(&dir, "sdb", &identity), Some(image.clone()));
+        assert_eq!(super::pending_capture_output(&dir, "sdb-sdb1", &identity), Some(dir.join(format!("capture-sdb-sdb1-200-{}.img", &identity[..12]))));
         // Another drive identity or name never picks it up.
         assert!(super::pending_capture_output(&dir, "sdb", &"cd".repeat(32)).is_none());
         assert!(super::pending_capture_output(&dir, "sdc", &identity).is_none());
