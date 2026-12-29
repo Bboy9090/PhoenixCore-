@@ -1,7 +1,7 @@
 import React, {useEffect,useRef,useState} from "react";
-type View = "overview" | "devices" | "media" | "recovery" | "inspection" | "opencore" | "portable" | "phone" | "library";
-type Props = {busy:boolean; current:View; navigate:(v:View)=>void; hardwareAvailable:boolean; mediaAvailable:boolean};
-export default function StudioPalette({busy,current,navigate,hardwareAvailable,mediaAvailable}:Props) {
+type View = "overview" | "devices" | "media" | "recovery" | "inspection" | "opencore" | "portable" | "phone" | "library" | "diagnostics";
+type Props = {busy:boolean; current:View; navigate:(v:View)=>void; hardwareAvailable:boolean; mediaAvailable:boolean; diagnosticsAvailable:boolean};
+export default function StudioPalette({busy,current,navigate,hardwareAvailable,mediaAvailable,diagnosticsAvailable}:Props) {
  const dialog=useRef<HTMLDialogElement>(null);
  const trigger=useRef<HTMLButtonElement>(null);
  const search=useRef<HTMLInputElement>(null);
@@ -24,6 +24,7 @@ export default function StudioPalette({busy,current,navigate,hardwareAvailable,m
   {id:"recovery",label:"Recovery Center",detail:"Backup and recovery evidence",allowed:true},
   {id:"phone",label:"Phone Link",detail:"Pair ARCWYRE Drive Mobile (read and propose only)",allowed:true},
   {id:"library",label:"Image Library",detail:"Download and verify OS images",allowed:mediaAvailable},
+  {id:"diagnostics",label:"Diagnostics",detail:"Hardware profile, drive health and battery",allowed:diagnosticsAvailable},
   {id:"opencore",label:"OpenCore Studio",detail:"Mac compatibility and EFI inspection",allowed:hardwareAvailable},
   {id:"portable",label:"Portable Windows",detail:"Offline boot structure inspection",allowed:hardwareAvailable},
  ];

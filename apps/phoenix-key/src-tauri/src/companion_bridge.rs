@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -54,6 +54,7 @@ pub struct BridgeProviders {
     pub status: fn() -> Value,
     pub media_targets: fn() -> Result<Value, String>,
     pub peripherals: fn() -> Result<Value, String>,
+    pub diagnostics: fn() -> Result<Value, String>,
     pub catalog: fn() -> Result<Value, String>,
     pub guide: fn(&Value) -> Result<Value, String>,
 }
@@ -228,6 +229,7 @@ fn scope_for(method: &str, path: &str) -> Option<&'static str> {
         ("GET", "/v1/status")
         | ("GET", "/v1/media-targets")
         | ("GET", "/v1/peripherals")
+        | ("GET", "/v1/diagnostics")
         | ("GET", "/v1/catalog") => Some("plan:read"),
         ("POST", "/v1/guide") => Some("guide:offline_read"),
         ("POST", "/v1/proposals") => Some("plan:propose"),
@@ -454,7 +456,7 @@ fn handle_request(
         return reject(&mut session, 410, "pairing_expired", "This phone link has expired. Start a new pairing on the desktop.");
     }
     let Some(scope) = scope_for(method, path) else {
-        let known = ["/v1/status", "/v1/media-targets", "/v1/peripherals", "/v1/catalog", "/v1/guide", "/v1/proposals"];
+        let known = ["/v1/status", "/v1/media-targets", "/v1/peripherals", "/v1/diagnostics", "/v1/catalog", "/v1/guide", "/v1/proposals"];
         return if known.contains(&path) {
             reject(&mut session, 405, "method_not_allowed", "Method not allowed for this endpoint.")
         } else {
@@ -515,7 +517,7 @@ fn handle_request(
     // desktop's own status polling; the lock is taken again to record and sign.
     let expires_at_unix = session.expires_at_unix;
     let provided: Option<Result<(u16, Value), (u16, String, String)>> =
-        if matches!(path, "/v1/status" | "/v1/media-targets" | "/v1/peripherals" | "/v1/catalog" | "/v1/guide") {
+        if matches!(path, "/v1/status" | "/v1/media-targets" | "/v1/peripherals" | "/v1/diagnostics" | "/v1/catalog" | "/v1/guide") {
             drop(session);
             let outcome = match path {
                 "/v1/status" => {
@@ -530,6 +532,9 @@ fn handle_request(
                     .map(|v| (200, v))
                     .map_err(|e| (500, "provider_failed".to_string(), e)),
                 "/v1/peripherals" => (providers.peripherals)()
+                    .map(|v| (200, v))
+                    .map_err(|e| (500, "provider_failed".to_string(), e)),
+                "/v1/diagnostics" => (providers.diagnostics)()
                     .map(|v| (200, v))
                     .map_err(|e| (500, "provider_failed".to_string(), e)),
                 "/v1/catalog" => (providers.catalog)()
@@ -726,12 +731,24 @@ pub fn inactive_status() -> BridgeStatus {
     }
 }
 
+/// Requests the bridge handles at once; more are refused with 503.
+const MAX_WORKERS: usize = 4;
+
+struct WorkerSlot(Arc<AtomicUsize>);
+
+impl Drop for WorkerSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 fn serve(
     listener: TcpListener,
     session: Arc<Mutex<Session>>,
     stop: Arc<AtomicBool>,
     providers: BridgeProviders,
 ) {
+    let active = Arc::new(AtomicUsize::new(0));
     loop {
         if stop.load(Ordering::SeqCst) {
             break;
@@ -745,7 +762,28 @@ fn serve(
             break;
         }
         match listener.accept() {
-            Ok((stream, _)) => handle_connection(stream, &session, &providers),
+            Ok((stream, _)) => {
+                // Each request runs on its own worker so a slow provider (a
+                // diagnostics scan can take minutes) never stops the bridge
+                // from answering the phone's other requests. Workers are
+                // bounded; past the bound the phone is told to retry.
+                if active.fetch_add(1, Ordering::SeqCst) >= MAX_WORKERS {
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                    let busy = HttpResponse { status: 503, body: error_body("busy", "the desktop is answering other requests; try again"), signature: None };
+                    let _ = write_response(&stream, &busy);
+                    continue;
+                }
+                // The guard moves into the worker; if the thread cannot start,
+                // dropping the unrun closure still releases the slot.
+                let slot = WorkerSlot(Arc::clone(&active));
+                let (session, providers) = (Arc::clone(&session), providers.clone());
+                let _ = thread::Builder::new().name("arcwyre-bridge-request".into()).spawn(move || {
+                    let _slot = slot;
+                    handle_connection(stream, &session, &providers);
+                });
+            }
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(100));
             }
@@ -774,6 +812,7 @@ mod tests {
             status: || json!({ "product": "ARCWYRE Drive", "version": "test" }),
             media_targets: || Ok(json!({ "devices": [{ "drive_path": "/dev/sdz" }] })),
             peripherals: || Ok(json!([])),
+            diagnostics: || Ok(json!({ "schema": "bws.host-diagnostics/v1", "disks": [] })),
             catalog: || Ok(json!({ "entries": [] })),
             guide: |body| {
                 if body.get("catalog_entry_id").is_some() {
@@ -819,6 +858,15 @@ mod tests {
 
     fn body(response: &HttpResponse) -> Value {
         serde_json::from_slice(&response.body).unwrap()
+    }
+
+    #[test]
+    fn diagnostics_endpoint_is_read_scope() {
+        let now = 1_000_000;
+        let s = session(now);
+        let response = handle_request(&s, &providers(), &signed("GET", "/v1/diagnostics", "", now, "nonce-diag-00000001"), now);
+        assert_eq!(response.status, 200);
+        assert_eq!(body(&response)["data"]["schema"], "bws.host-diagnostics/v1");
     }
 
     #[test]

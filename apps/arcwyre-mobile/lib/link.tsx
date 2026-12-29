@@ -26,7 +26,8 @@ interface LinkState {
   loaded: boolean;
   pair: (code: string) => Promise<void>;
   forget: () => Promise<void>;
-  request: <T>(method: 'GET' | 'POST', path: string, payload?: unknown) => Promise<T>;
+  /** timeoutMs: for slow desktop work (default 8 s). */
+  request: <T>(method: 'GET' | 'POST', path: string, payload?: unknown, options?: { timeoutMs?: number }) => Promise<T>;
   guides: SavedGuide[];
   /** Set when the saved guides exist but could not be read; nothing is
    *  written to the guides file while it is set. */
@@ -124,10 +125,10 @@ export function LinkProvider({ children }: { children: ReactNode }) {
     setPairing(null);
   }, []);
 
-  const request = useCallback(async <T,>(method: 'GET' | 'POST', path: string, payload?: unknown) => {
+  const request = useCallback(async <T,>(method: 'GET' | 'POST', path: string, payload?: unknown, options?: { timeoutMs?: number }) => {
     if (!pairing) throw new LinkError('not_paired', 'Pair with ARCWYRE Drive on your computer first.');
     try {
-      return await linkRequest<T>(pairing, method, path, payload, deps);
+      return await linkRequest<T>(pairing, method, path, payload, options?.timeoutMs ? { ...deps, timeoutMs: options.timeoutMs } : deps);
     } catch (error) {
       if (error instanceof LinkError && ['pairing_expired', 'unknown_session', 'bad_signature'].includes(error.code)) {
         // Only forget the pairing this request was made with: a late failure
