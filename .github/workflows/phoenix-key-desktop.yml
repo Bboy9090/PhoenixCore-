@@ -93,7 +93,7 @@ jobs:
         run: python -m unittest tests.test_image_library -v
       - name: FAT32 tools for independent media-image checks
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mtools dosfstools xorriso isolinux gdisk fdisk e2fsprogs grub-efi-amd64-bin grub-pc-bin grub-common qemu-system-x86 ovmf clang lld
+        run: sudo apt-get update && sudo apt-get install -y mtools dosfstools xorriso isolinux gdisk fdisk e2fsprogs grub-efi-amd64-bin grub-pc-bin grub-efi-amd64-signed shim-signed grub-common qemu-system-x86 ovmf clang lld
       - name: FAT32 media image builder tests
         run: python -m unittest tests.test_fat32_media_image -v
       - name: Diagnostics collector tests

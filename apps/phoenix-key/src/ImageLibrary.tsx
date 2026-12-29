@@ -128,6 +128,7 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
   }
 
   const [legacyBios, setLegacyBios] = useState(false);
+  const [secureBoot, setSecureBoot] = useState(false);
 
   async function buildMultiboot() {
     const chosen = items.filter((item) => multiSelect[item.id] && item.status === "verified");
@@ -136,7 +137,7 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
     setMultiboot(null);
     setMessage("Building a multiboot USB image: GRUB plus the selected ISOs, unchanged, on a FAT32 partition (ISOs of 4 GiB or more go on a second ext4 partition).");
     try {
-      const receipt = await invoke<NonNullable<typeof multiboot>>("library_build_multiboot_image", { items: chosen.map((item) => [item.id, item.catalog_entry_name ?? item.file_name]), legacyBios });
+      const receipt = await invoke<NonNullable<typeof multiboot>>("library_build_multiboot_image", { items: chosen.map((item) => [item.id, item.catalog_entry_name ?? item.file_name]), legacyBios, secureBoot });
       setMultiboot(receipt);
       setMessage(`Multiboot image ready with ${receipt.manifest.entries.length} systems${receipt.manifest.legacy_bios ? ", for UEFI and legacy BIOS" : ", for UEFI"}. ${receipt.secure_boot}.`);
     } catch (error) {
@@ -236,8 +237,9 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
       <div className="detail-body">
         {items.some((item) => item.status === "verified" && catalog.find((e) => e.id === item.catalog_entry_id)?.family === "linux") && <div className="recommendation">
           <strong>Multiboot USB</strong>
-          <p>Tick the Linux images below to put them on one USB with a boot menu. ISOs of 4 GB or more go on a second (ext4) partition, which needs a Linux computer to build. Secure Boot must be off on the PC.</p>
+          <p>Tick the Linux images below to put them on one USB with a boot menu. ISOs of 4 GB or more go on a second (ext4) partition, which needs a Linux computer to build. Secure Boot must be off on the PC unless you choose the signed loaders below.</p>
           <label className="acknowledgement"><input type="checkbox" checked={legacyBios} onChange={(e) => setLegacyBios(e.target.checked)} /><span>Also start on older PCs in legacy BIOS mode (needs a Linux computer with GRUB's BIOS files, grub-pc-bin)</span></label>
+          <label className="acknowledgement"><input type="checkbox" checked={secureBoot} onChange={(e) => setSecureBoot(e.target.checked)} /><span>Work with Secure Boot on, using the distribution's signed loaders (needs a Linux computer with shim-signed and grub-efi-amd64-signed; with Ubuntu's loaders only Ubuntu starts with Secure Boot on)</span></label>
           <button className="suite-secondary" disabled={busy || !items.some((item) => multiSelect[item.id])} onClick={buildMultiboot}>Build Multiboot USB Image</button>
           {multiboot && <>
             <p>{multiboot.manifest.entries.map((e) => `${e.title} (${e.flavor}${e.store === "ext4" ? ", ext4 partition" : ""})`).join(" · ")} · {gb(multiboot.image_size_bytes)}</p>

@@ -397,8 +397,10 @@ pub fn build_persistent_image(item_id: &str, size_mb: u64) -> Result<Value, Stri
 /// GRUB multiboot image from several verified library ISOs. Needs
 /// grub-mkstandalone with x86_64-efi modules on the host (Linux); ISOs of
 /// 4 GiB or more also need e2fsprogs for the second (ext4) partition, and
-/// legacy BIOS boot needs GRUB's i386-pc modules (grub-pc-bin).
-pub fn build_multiboot_image(items: &[(String, String)], legacy_bios: bool) -> Result<Value, String> {
+/// legacy BIOS boot needs GRUB's i386-pc modules (grub-pc-bin). Secure Boot
+/// media copies the host's signed shim and GRUB (shim-signed,
+/// grub-efi-amd64-signed) unchanged.
+pub fn build_multiboot_image(items: &[(String, String)], legacy_bios: bool, secure_boot: bool) -> Result<Value, String> {
     if items.is_empty() || items.len() > 16 {
         return Err("choose between 1 and 16 verified images".to_string());
     }
@@ -430,6 +432,9 @@ pub fn build_multiboot_image(items: &[(String, String)], legacy_bios: bool) -> R
         command.arg(staging.join("build_multiboot_image.py")).arg("--output").arg(&output);
         if legacy_bios {
             command.arg("--legacy-bios");
+        }
+        if secure_boot {
+            command.arg("--secure-boot");
         }
         for iso in &iso_args {
             command.arg("--iso").arg(iso);
