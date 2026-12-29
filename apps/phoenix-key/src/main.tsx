@@ -385,7 +385,7 @@ function App() {
         ) : view === "opencore" || view === "portable" ? (
           <BootStudio key={view} mode={view} available={isDesktopRuntime() && distributionProfile?.hardware_scan === true} />
         ) : view === "library" ? (
-          <ImageLibrary />
+          <ImageLibrary onUseImage={(path) => { setImagePath(path); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); setView("media"); setMessage("Image loaded from the library. Scan media targets, pick the USB drive, generate the plan and authorize the write."); }} />
         ) : view === "phone" ? (
           <PhoneLink onUseProposal={(proposal) => {
             setPhoneProposal(proposal);
