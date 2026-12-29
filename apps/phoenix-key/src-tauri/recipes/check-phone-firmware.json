@@ -1,0 +1,15 @@
+{
+  "schema": "arcwyre-drive.recipe.v1",
+  "id": "arcwyre.check-phone-firmware",
+  "version": "1.0.0",
+  "title": "Check a Samsung firmware download",
+  "description": "Verify every MD5 in an extracted Samsung firmware folder and report slot, model and data-wipe warnings. Nothing is sent to a phone.",
+  "author": "ARCWYRE Drive",
+  "capabilities": ["read"],
+  "inputs": [
+    {"name": "folder", "kind": "folder", "label": "Extracted Samsung firmware folder"}
+  ],
+  "steps": [
+    {"action": "firmware.samsung", "params": {"folder": "${inputs.folder}", "verify_md5": true}}
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "schema": "arcwyre-drive.recipe.v1",
+  "id": "test.python-signed",
+  "version": "1.0.0",
+  "title": "Python-signed fixture (test key only)",
+  "description": "Signed with the published test seed 00..1f; never trust this key.",
+  "capabilities": [
+    "read"
+  ],
+  "inputs": [
+    {
+      "name": "folder",
+      "kind": "folder",
+      "label": "Folder ü"
+    }
+  ],
+  "steps": [
+    {
+      "action": "firmware.fastboot",
+      "params": {
+        "folder": "${inputs.folder}",
+        "compute_hashes": false
+      }
+    }
+  ],
+  "signature": {
+    "key_id": "56475aa75463474c",
+    "ed25519": "2475b21c0056737dfc2087369cc44b176ecae048a92f962b802596c37fc831ad3c02e1eb8748ac77476a67474428bd80233a59e939da301c91b41a293c7e6a07"
+  }
+}

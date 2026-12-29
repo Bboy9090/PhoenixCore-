@@ -46,3 +46,10 @@ test("commands are listed once per build", () => {
   assert.equal(new Set(full).size, full.length);
   assert.equal(new Set(storeSafe).size, storeSafe.length);
 });
+
+test("every recipe action maps to a command the full build registers", () => {
+  const recipes = readFileSync(join(app, "src-tauri/src/recipes.rs"), "utf8");
+  const commands = [...recipes.matchAll(/Action \{[^}]*?command: "([a-z0-9_]*)"/gs)].map((m) => m[1]).filter(Boolean);
+  assert.ok(commands.length >= 7, `expected recipe actions, found ${commands}`);
+  for (const command of commands) assert.ok(full.includes(command), `recipe action uses "${command}", which no build registers`);
+});

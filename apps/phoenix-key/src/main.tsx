@@ -6,6 +6,7 @@ import PhoneLink, { type PhoneProposal } from "./PhoneLink";
 import ImageLibrary, { type LibraryItem } from "./ImageLibrary";
 import FeatureGate from "./FeatureGate";
 import PartitionPicker from "./PartitionPicker";
+import RecipesDesk from "./RecipesDesk";
 import FirmwareInspector from "./FirmwareInspector";
 import { useCommandManifest } from "./featureGates";
 import MacInstallerBuilder from "./MacInstallerBuilder";
@@ -17,7 +18,7 @@ import "./unified-shell.css";
 import StudioPalette from "./StudioPalette";
 import "./obsidian-studio.css";
 
-type View = "overview" | "devices" | "media" | "recovery" | "inspection" | "opencore" | "portable" | "phone" | "library" | "diagnostics";
+type View = "overview" | "devices" | "media" | "recovery" | "inspection" | "opencore" | "portable" | "phone" | "library" | "diagnostics" | "recipes";
 type DeviceMode = "Normal" | "Recovery" | "Dfu" | "Bootloader" | "Fastboot" | "Adb" | "MassStorage" | "Unknown";
 
 interface DeviceInfo {
@@ -370,6 +371,8 @@ function App() {
       ? { eyebrow: "IMAGE LIBRARY", title: "Download once. Verify before it is used." }
     : view === "diagnostics"
       ? { eyebrow: "DIAGNOSTICS", title: "Know the machine before you fix it." }
+    : view === "recipes"
+      ? { eyebrow: "RECIPES", title: "Chain trusted steps. Authorize every write yourself." }
       : { eyebrow: "WINDOWS RECOVERY FORGE", title: "Understand the backup before recovery changes anything." };
 
   return (
@@ -385,6 +388,7 @@ function App() {
           <button className={`nav-item ${view === "media" ? "active" : ""}`} onClick={() => setView("media")} disabled={busy || (isDesktopRuntime() && distributionProfile?.media_planning !== true)}><span>◇</span> Media Builder</button>
           {(!manifest.desktop || manifest.has("library_list")) && <button className={`nav-item ${view === "library" ? "active" : ""}`} onClick={() => setView("library")} disabled={busy}><span>▤</span> Image Library</button>}
           {(!manifest.desktop || manifest.has("run_host_diagnostics") || manifest.has("inspect_samsung_firmware")) && <button className={`nav-item ${view === "diagnostics" ? "active" : ""}`} onClick={() => setView("diagnostics")} disabled={busy}><span>♥</span> Diagnostics</button>}
+          {(!manifest.desktop || manifest.has("recipe_catalog")) && <button className={`nav-item ${view === "recipes" ? "active" : ""}`} onClick={() => setView("recipes")} disabled={busy}><span>☰</span> Recipes</button>}
           <button className={`nav-item ${view === "recovery" ? "active" : ""}`} onClick={() => setView("recovery")} disabled={busy}><span>↻</span> Recovery Center</button>
           {(!manifest.desktop || manifest.has("start_companion_bridge")) && <button className={`nav-item ${view === "phone" ? "active" : ""}`} onClick={() => setView("phone")} disabled={busy}><span>◫</span> Phone Link</button>}
           <p className="nav-section-label nav-roadmap-label">BOOT SPECIALISTS</p>
@@ -434,6 +438,10 @@ function App() {
           <CommandCenter navigate={setView} hardwareAvailable={distributionProfile?.hardware_scan === true || !isDesktopRuntime()} mediaAvailable={distributionProfile?.media_planning === true || !isDesktopRuntime()} />
         ) : view === "opencore" || view === "portable" ? (
           <BootStudio key={view} mode={view} available={isDesktopRuntime() && distributionProfile?.hardware_scan === true} />
+        ) : view === "recipes" ? (
+          <FeatureGate manifest={manifest} requiredCommand="recipe_catalog" feature="Recipes">
+            <RecipesDesk manifest={manifest} onProposeImage={(path, note) => { setImagePath(path); setPlan(null); setWritePreparation(null); setAuthorization(""); setDestructiveAcknowledgement(false); setWriteReceipt(null); setView("media"); setMessage(note); }} />
+          </FeatureGate>
         ) : view === "diagnostics" ? (
           <>
             <FeatureGate manifest={manifest} requiredCommand="run_host_diagnostics" feature="Host diagnostics" unavailableMessage="Drive health and host checks need system tools that this edition does not run. Firmware checks below still work.">

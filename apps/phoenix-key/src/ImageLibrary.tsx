@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/tauri";
 
 export interface LibraryItem {
@@ -23,6 +23,7 @@ interface PersistenceReceipt { image_path: string; image_size_bytes: number; fla
 interface DownloadStatus {
   active: boolean;
   finished?: boolean;
+  job_id?: string;
   url?: string;
   progress?: { state?: string; downloaded_bytes?: number; total_bytes?: number | null; error?: string; file_name?: string } | null;
   result?: { ok: boolean; detail?: string; item?: LibraryItem };
@@ -66,6 +67,7 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
     invoke<{ entries: CatalogEntry[] }>("load_os_image_catalog").then((c) => setCatalog(c.entries)).catch(() => undefined);
   }, [refresh]);
 
+  const handledJob = useRef<string | null>(null);
   useEffect(() => {
     if (!isDesktopRuntime()) return;
     const timer = window.setInterval(async () => {
@@ -73,6 +75,10 @@ export default function ImageLibrary({ onUseImage }: { onUseImage?: (imagePath: 
         const status = await invoke<DownloadStatus>("library_download_status");
         if (status.active) setDownload(status);
         else if (status.finished) {
+          // A finished outcome stays readable until the next download starts;
+          // report each one once.
+          if (status.job_id && handledJob.current === status.job_id) return;
+          handledJob.current = status.job_id ?? null;
           setDownload(status);
           setMessage(status.result?.ok
             ? `${status.result.item?.file_name}: ${STATUS_LABEL[status.result.item!.status]}.${status.result.item?.status === "verified" ? "" : " Add the publisher's SHA-256 or checksum list and verify again."}`
