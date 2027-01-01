@@ -1,0 +1,35 @@
+name: shimboot-flex-nissa
+on:
+  push:
+    branches: [shimboot-flex-nissa]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune -af || true
+          df -h /
+      - name: Build (board nissa)
+        env:
+          BOARD: nissa
+        run: |
+          ARC_PASSWD="$(openssl rand -base64 12)"
+          sudo env ARC_PASSWD="$ARC_PASSWD" WORK="$PWD/work" bash os/phoenix-os/shimboot/build-shimboot.sh "$BOARD"
+      - name: Checksums
+        run: |
+          cd work/shimboot/data
+          ls -la
+          sha256sum shimboot_nissa.bin* | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arcwyre-flex-shimboot-nissa
+          path: |
+            work/shimboot/data/shimboot_nissa.bin*
+            work/shimboot/data/SHA256SUMS
+          compression-level: 0
+          retention-days: 7
