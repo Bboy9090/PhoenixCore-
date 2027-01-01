@@ -3,6 +3,11 @@ on:
   push:
     branches: [shimboot-flex-nissa]
   workflow_dispatch:
+    inputs:
+      board:
+        description: "ChromeOS board name (craask/craaskbowl Spin 511 -> nissa)"
+        required: false
+        default: "nissa"
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -17,23 +22,31 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq debootstrap pcregrep cpio binwalk cgpt kmod pv lz4 cryptsetup zip unzip wget fdisk e2fsprogs
-      - name: Build (board nissa)
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            debootstrap pcregrep cpio binwalk cgpt kmod pv lz4 cryptsetup zip unzip wget curl fdisk e2fsprogs
+      - name: Build shimboot image
         env:
-          BOARD: nissa
+          BOARD: ${{ inputs.board || 'nissa' }}
+          ARC_PASSWD: ${{ secrets.ARC_PASSWD || 'arc' }}
         run: |
-          ARC_PASSWD="$(openssl rand -base64 12)"
-          sudo env ARC_PASSWD="$ARC_PASSWD" WORK="$PWD/work" bash os/phoenix-os/shimboot/build-shimboot.sh "$BOARD"
-      - name: Checksums
+          sudo env ARC_PASSWD="$ARC_PASSWD" WORK="$PWD/work" \
+            bash os/phoenix-os/shimboot/build-shimboot.sh "$BOARD"
+      - name: Prepare artifacts and SHA-256 checksums
+        env:
+          BOARD: ${{ inputs.board || 'nissa' }}
         run: |
+          sudo rm -f "work/shimboot/data/reco_${BOARD}.bin" "work/shimboot/data/shim_${BOARD}.bin"
+          sudo chown -R "$USER:$USER" work/shimboot/data
           cd work/shimboot/data
-          ls -la
-          sha256sum shimboot_nissa.bin* | tee SHA256SUMS
+          ls -lh
+          sha256sum "shimboot_${BOARD}.bin" "shimboot_${BOARD}.zip" | tee SHA256SUMS
+          rm -f "shimboot_${BOARD}.bin"
+          df -h /
       - uses: actions/upload-artifact@v4
         with:
-          name: arcwyre-flex-shimboot-nissa
+          name: arcwyre-flex-shimboot-${{ inputs.board || 'nissa' }}
           path: |
-            work/shimboot/data/shimboot_nissa.bin*
+            work/shimboot/data/shimboot_*.zip
             work/shimboot/data/SHA256SUMS
           compression-level: 0
-          retention-days: 7
+          retention-days: 14
