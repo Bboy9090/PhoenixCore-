@@ -2,14 +2,33 @@ name: shimboot-flex-nissa
 on:
   push:
     branches: [shimboot-flex-nissa]
+    paths:
+      - "os/phoenix-os/shimboot/**"
   workflow_dispatch:
     inputs:
+      mode:
+        description: "Workflow mode: build or publish_existing_run"
+        required: false
+        default: "build"
+        type: choice
+        options:
+          - build
+          - publish_existing_run
       board:
         description: "ChromeOS board name (craask/craaskbowl Spin 511 -> nissa)"
         required: false
         default: "nissa"
+      existing_run_id:
+        description: "Existing Actions run ID to publish from (when mode=publish_existing_run)"
+        required: false
+        default: "53108159983"
+      release_tag:
+        description: "Optional GitHub Release tag to publish (e.g. shimboot-flex-nissa-v0.1.0)"
+        required: false
+        default: ""
 jobs:
   build:
+    if: github.event_name == 'push' || inputs.mode != 'publish_existing_run'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -50,3 +69,79 @@ jobs:
             work/shimboot/data/SHA256SUMS
           compression-level: 0
           retention-days: 14
+
+  publish-release:
+    needs: [build]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BOARD: ${{ inputs.board || 'nissa' }}
+          MODE: ${{ inputs.mode || 'build' }}
+          EXISTING_RUN_ID: ${{ inputs.existing_run_id || '53108159983' }}
+        run: |
+          mkdir -p release-assets
+          cd release-assets
+          RUN_ID="$EXISTING_RUN_ID"
+          if [[ "$MODE" != "publish_existing_run" ]]; then
+            RUN_ID="${{ github.run_id }}"
+          fi
+          gh run download "$RUN_ID" -R "${{ github.repository }}" -n "arcwyre-flex-shimboot-${BOARD}"
+          ls -lh
+          cat SHA256SUMS
+          sha256sum -c --ignore-missing SHA256SUMS
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BOARD: ${{ inputs.board || 'nissa' }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          cat > release-notes.md <<'EOF'
+          ## ARCWYRE Flex + BluePhoenix Shimboot Live USB (`nissa` / Acer Chromebook Spin 511 `craaskbowl-gskt`)
+
+          Bootable ChromeOS RMA shim USB image running **Debian 12 (`bookworm`, `amd64`) XFCE** overlaid with **ARCWYRE Flex** (`recovery-center`, `web-app-center`, XFCE layout) and **BluePhoenix / PhoenixCore** artwork & apps (`blue-horizon.png`, `Arcwyre Control Center`, `phoenix-gamemode`, `/opt/phoenix-apps`, `/opt/zenith-apps`).
+
+          ### Target Hardware & Verification Status
+          - **Board**: `nissa` (verified via ChromiumDash for `craask`, `craaskana`, `craaskbowl` / `craaskbowl-gskt`, `craaskino`, `craaskvin`; recovery baseline `chromeos_16868.39.0_nissa_recovery_stable-channel_NissaMPKeys-v76.bin.zip`).
+          - **GPT Partition Verification (`cgpt show`)**:
+            - Partition 2: `ChromeOS kernel` (`priority=10 tries=5 successful=1`)
+            - Partition 3: `ChromeOS rootfs` (20 MiB shimboot `pivot_root` bootloader)
+            - Partition 4: `shimboot_rootfs:debian` (~4.56 GiB ARCWYRE Flex + BluePhoenix rootfs)
+          - **Qualification Note**: Artifact hashes and GPT layout are software-verified; live physical hardware boot on `craaskbowl-gskt` must be validated on device. Upstream shimboot uses the ChromeOS RMA shim kernel (onboard audio and suspend/resume may have limitations without a USB audio adapter).
+
+          ### Flashing & First-Boot Instructions
+          1. **Verify checksum**: `sha256sum -c --ignore-missing SHA256SUMS`
+          2. **Flash to an 8 GB+ USB drive**:
+             - **Chromebook Recovery Utility**: Click the gear icon (`⚙️`) → **Use local image** → select `shimboot_nissa.zip` directly.
+             - **ARCWYRE Drive / BootforgeUSB / Balena Etcher / `dd`**: Verify the removable target device carefully; if using `dd`, unzip `shimboot_nissa.bin` first.
+          3. **Default Login**: Boots straight into XFCE via LightDM autologin as `arc` (default `sudo`/console password: `arc` — run `passwd` on first boot to change it).
+          4. **Expand USB Storage**: After first boot, run `sudo expand_rootfs` in a terminal to expand Partition 4 to fill your USB drive.
+
+          ### SHA-256 Checksums
+          EOF
+          echo '```text' >> release-notes.md
+          cat release-assets/SHA256SUMS >> release-notes.md
+          echo '```' >> release-notes.md
+          sed -i 's/^          //' release-notes.md
+
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "${{ github.repository }}" --clobber \
+              "release-assets/shimboot_${BOARD}.zip" \
+              "release-assets/SHA256SUMS"
+          else
+            gh release create "$TAG" \
+              -R "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --title "ARCWYRE Flex + BluePhoenix Shimboot Live USB — Acer Spin 511 (${BOARD} / craaskbowl)" \
+              --latest=false \
+              -F release-notes.md \
+              "release-assets/shimboot_${BOARD}.zip" \
+              "release-assets/SHA256SUMS"
+          fi
