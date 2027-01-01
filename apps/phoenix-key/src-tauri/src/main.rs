@@ -3379,6 +3379,13 @@ async fn library_build_filecopy_image(item_id: String, legacy_bios: Option<bool>
 
 #[cfg(not(feature = "store-safe"))]
 #[tauri::command]
+async fn linux_media_tools() -> Result<Value, String> {
+    image_library::require_linux_host("Checking Linux image tools")?;
+    Ok(image_library::linux_media_tools())
+}
+
+#[cfg(not(feature = "store-safe"))]
+#[tauri::command]
 async fn library_build_multiboot_image(items: Vec<(String, String)>, legacy_bios: Option<bool>, secure_boot: Option<bool>) -> Result<Value, String> {
     blocking(move || image_library::build_multiboot_image(&items, legacy_bios.unwrap_or(false), secure_boot.unwrap_or(false))).await
 }
@@ -3653,12 +3660,26 @@ macro_rules! command_set {
 
 /// Commands this build registers. The UI gates features on this list
 /// (`useCommandManifest` / `FeatureGate`) instead of guessing from the edition.
+/// Image builders that need Linux-only tools (GRUB, e2fsprogs). Mac and Windows
+/// builds leave them out of the reported manifest, so the UI hides them, and
+/// each refuses to run when the host is not Linux.
+pub(crate) const LINUX_HOST_ONLY_COMMANDS: &[&str] = &[
+    "library_build_multiboot_image",
+    "library_build_persistent_image",
+    "linux_media_tools",
+];
+
+fn reported_commands(all: &[&'static str], linux_host: bool) -> Vec<&'static str> {
+    all.iter().copied().filter(|c| linux_host || !LINUX_HOST_ONLY_COMMANDS.contains(c)).collect()
+}
+
 #[tauri::command]
 fn registered_commands() -> Vec<&'static str> {
     #[cfg(feature = "store-safe")]
-    return STORE_SAFE_COMMANDS.to_vec();
+    let all = STORE_SAFE_COMMANDS;
     #[cfg(not(feature = "store-safe"))]
-    return FULL_COMMANDS.to_vec();
+    let all = FULL_COMMANDS;
+    reported_commands(all, cfg!(target_os = "linux"))
 }
 
 #[cfg(feature = "store-safe")]
@@ -3724,6 +3745,7 @@ command_set! { FULL_COMMANDS, full_handler;
     execute_partition_restore,
     library_build_multiboot_image,
     library_build_filecopy_image,
+    linux_media_tools,
     library_trust_publisher_key,
     library_publisher_keys,
     library_remove_publisher_key,
@@ -3822,6 +3844,25 @@ mod tests {
         validate_drive_operation_id,
     };
     use serde_json::json;
+
+    #[test]
+    fn linux_only_builders_are_left_out_of_the_manifest_off_linux() {
+        let all: &[&'static str] = &["registered_commands", "library_build_multiboot_image", "library_build_persistent_image", "linux_media_tools", "library_build_filecopy_image"];
+        assert_eq!(super::reported_commands(all, false), vec!["registered_commands", "library_build_filecopy_image"]);
+        assert_eq!(super::reported_commands(all, true), all.to_vec());
+    }
+
+    #[cfg(not(feature = "store-safe"))]
+    #[test]
+    fn this_host_reports_linux_builders_only_on_linux() {
+        let reported = super::registered_commands();
+        for command in super::LINUX_HOST_ONLY_COMMANDS {
+            assert!(super::FULL_COMMANDS.contains(command), "{command} is not registered");
+            assert_eq!(reported.contains(command), cfg!(target_os = "linux"), "{command}");
+        }
+        assert!(reported.contains(&"library_build_filecopy_image"));
+        assert_eq!(super::image_library::require_linux_host("test").is_ok(), cfg!(target_os = "linux"));
+    }
 
     #[test]
     fn helper_error_envelopes_are_passed_on() {
@@ -3953,7 +3994,8 @@ mod tests {
         for expected in ["registered_commands", "execute_media_write", "inspect_samsung_firmware", "run_host_diagnostics", "library_list", "start_companion_bridge"] {
             assert!(names.contains(&expected), "{expected} missing from the full build");
         }
-        assert_eq!(super::registered_commands(), names.to_vec());
+        // Off Linux the manifest leaves out the Linux-only image builders.
+        assert_eq!(super::registered_commands(), super::reported_commands(names, cfg!(target_os = "linux")));
     }
 
     #[cfg(feature = "store-safe")]

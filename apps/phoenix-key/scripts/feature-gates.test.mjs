@@ -54,6 +54,24 @@ test("every recipe action maps to a command the full build registers", () => {
   for (const command of commands) assert.ok(full.includes(command), `recipe action uses "${command}", which no build registers`);
 });
 
+test("Linux-only image builders are hidden on Mac and Windows and gated in the UI", () => {
+  const block = mainRs.match(/LINUX_HOST_ONLY_COMMANDS: &\[&str\] = &\[([^\]]*)\]/);
+  assert.ok(block, "LINUX_HOST_ONLY_COMMANDS not found in main.rs");
+  const linuxOnly = [...block[1].matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1]);
+  for (const name of ["library_build_multiboot_image", "library_build_persistent_image", "linux_media_tools"]) {
+    assert.ok(linuxOnly.includes(name), `${name} must be Linux-host-only`);
+  }
+  for (const name of linuxOnly) {
+    assert.ok(full.includes(name), `${name} is not registered by the full build`);
+    assert.ok(!storeSafe.includes(name), `${name} must not be in store-safe`);
+  }
+  assert.match(mainRs, /reported_commands\(all, cfg!\(target_os = "linux"\)\)/, "registered_commands must filter by host OS");
+  const library = readFileSync(join(app, "src/ImageLibrary.tsx"), "utf8");
+  for (const name of linuxOnly) assert.ok(library.includes(`manifest.has("${name}")`), `ImageLibrary does not gate on ${name}`);
+  const recovery = readFileSync(join(app, "src/RecoveryCenter.tsx"), "utf8");
+  assert.ok(recovery.includes('.has("linux_media_tools")'), "Windows media BIOS option must be gated on linux_media_tools");
+});
+
 test("partition restore phrase is identical in Rust and Python", () => {
   const python = readFileSync(join(app, "../../scripts/hardware/restore_partition_image.py"), "utf8");
   const py = python.match(/return f"(I AUTHORIZE OVERWRITING PARTITION [^"]+)"/)[1].replace(/\{[^}]+\}/g, "{}");
