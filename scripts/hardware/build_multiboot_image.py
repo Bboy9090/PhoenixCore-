@@ -387,7 +387,9 @@ def place_signed_chain(tree: Path, chain: dict[str, Any]) -> dict[str, Any]:
 # ─── Legacy BIOS boot (GRUB i386-pc) ────────────────────────────────────────
 
 
-def build_grub_bios(out: Path, stub_cfg: str = STUB_CFG) -> str:
+def build_grub_bios(
+    out: Path, stub_cfg: str = STUB_CFG, extra_modules: tuple[str, ...] = ()
+) -> str:
     mkimage = shutil.which("grub-mkimage")
     if not mkimage or not (GRUB_PC_DIR / "boot.img").is_file():
         raise MultibootError(
@@ -410,6 +412,7 @@ def build_grub_bios(out: Path, stub_cfg: str = STUB_CFG) -> str:
                 "-c",
                 str(stub),
                 *GRUB_PC_MODULES.split(),
+                *extra_modules,
             ],
             capture_output=True,
             text=True,
@@ -473,6 +476,10 @@ def install_bios_boot(image: Path, core_path: Path) -> dict[str, Any]:
         used = [
             i for i in range(count) if entries[i * size : i * size + 16] != b"\0" * 16
         ]
+        if any(
+            entries[i * size : i * size + 16] == BIOS_BOOT_GUID.bytes_le for i in used
+        ):
+            raise MultibootError("this image already has a BIOS boot partition")
         first = min(struct.unpack_from("<Q", entries, i * size + 32)[0] for i in used)
         if start + sectors > first:
             raise MultibootError(

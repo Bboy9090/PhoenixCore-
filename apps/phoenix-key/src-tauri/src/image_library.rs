@@ -21,6 +21,7 @@ const MEDIA_BUILDER_SOURCE: &str = include_str!("../../../../scripts/hardware/bu
 const MULTIBOOT_SOURCE: &str = include_str!("../../../../scripts/hardware/build_multiboot_image.py");
 const PERSISTENCE_SOURCE: &str = include_str!("../../../../scripts/hardware/add_linux_persistence.py");
 const FILECOPY_SOURCE: &str = include_str!("../../../../scripts/hardware/build_iso_filecopy_image.py");
+const WINDOWS_BIOS_SOURCE: &str = include_str!("../../../../scripts/hardware/add_windows_bios_boot.py");
 const MEDIA_PLAN_SOURCE: &str = include_str!("../../../../scripts/hardware/plan_fat32_windows_media.py");
 
 struct DownloadJob {
@@ -297,7 +298,7 @@ pub fn verified_image_path(item_id: &str) -> Result<String, String> {
 /// Lay prepared Windows (or other UEFI) media out as a GPT + FAT32 image in the
 /// library's built-media folder. The image is written to a USB drive only by
 /// Media Builder's guarded writer, after its own scan and authorization.
-pub fn build_media_image(staging_directory: &str, prepared_manifest_json: &str) -> Result<Value, String> {
+pub fn build_media_image(staging_directory: &str, prepared_manifest_json: &str, legacy_bios: bool) -> Result<Value, String> {
     let staged = PathBuf::from(staging_directory.trim());
     if !staged.is_dir() {
         return Err("prepared media folder not found".to_string());
@@ -345,7 +346,36 @@ pub fn build_media_image(staging_directory: &str, prepared_manifest_json: &str) 
         if value.get("ok") != Some(&Value::Bool(true)) {
             return Err(value.get("error").and_then(Value::as_str).unwrap_or("media image build failed").to_string());
         }
-        Ok(value["receipt"].clone())
+        let mut receipt = value["receipt"].clone();
+        if legacy_bios {
+            // BIOS boot code goes outside the FAT32 files, so the manifest binding holds.
+            fs::write(staging.join("build_multiboot_image.py"), MULTIBOOT_SOURCE).map_err(|e| e.to_string())?;
+            fs::write(staging.join("add_windows_bios_boot.py"), WINDOWS_BIOS_SOURCE).map_err(|e| e.to_string())?;
+            let mut bios = Command::new(python);
+            if *python == "py" {
+                bios.arg("-3");
+            }
+            let media_receipt = staging.join("media-receipt.json");
+            fs::write(&media_receipt, serde_json::to_vec(&receipt).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let run = bios.arg(staging.join("add_windows_bios_boot.py")).arg("--image").arg(&output)
+                .arg("--media-receipt").arg(&media_receipt).output()
+                .map_err(|e| format!("cannot run the BIOS boot step: {e}"))?;
+            let bios_value = last_json_line(&String::from_utf8_lossy(&run.stdout))
+                .map_err(|e| format!("{e} {}", String::from_utf8_lossy(&run.stderr).trim()))?;
+            if bios_value.get("ok") != Some(&Value::Bool(true)) {
+                let _ = fs::remove_file(&output);
+                return Err(format!("legacy BIOS boot could not be added, so the image was deleted: {}",
+                    bios_value.get("error").and_then(Value::as_str).unwrap_or("unknown error")));
+            }
+            // The helper returns the media receipt with the BIOS step added and
+            // receipt_sha256 recomputed over all of it.
+            if !bios_value["media_receipt"].is_object() {
+                let _ = fs::remove_file(&output);
+                return Err("the BIOS boot step returned no combined receipt, so the image was deleted".to_string());
+            }
+            receipt = bios_value["media_receipt"].clone();
+        }
+        Ok(receipt)
     })();
     let _ = fs::remove_dir_all(&staging);
     result
