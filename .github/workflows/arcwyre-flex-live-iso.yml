@@ -64,7 +64,9 @@ jobs:
             -m 2048 \
             -smp 2 \
             -bios /usr/share/ovmf/OVMF.fd \
-            -drive file=out/arcwyre-flex-0.1.iso,format=raw,media=disk,readonly=on \
+            -snapshot \
+            -drive file=out/arcwyre-flex-0.1.iso,format=raw,if=virtio \
+            -nic none \
             -vga std \
             -display none \
             -serial file:out/qemu-uefi-boot.log \
