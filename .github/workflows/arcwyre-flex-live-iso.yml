@@ -1,0 +1,160 @@
+name: arcwyre-flex-live-iso
+on:
+  push:
+    branches: [shimboot-flex-nissa]
+    paths:
+      - "os/phoenix-os/profiles/arc-flex/**"
+      - ".github/workflows/arcwyre-flex-live-iso.yml"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag to publish (leave empty to skip release)"
+        required: false
+        default: "arcwyre-flex-live-v0.1.0"
+
+jobs:
+  build-verify-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune -af || true
+          df -h /
+
+      - name: Install ISO build & QEMU UEFI verification dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            debootstrap squashfs-tools xorriso mtools \
+            grub-common grub-pc-bin grub-efi-amd64-bin \
+            qemu-system-x86 ovmf curl wget git
+
+      - name: Build ARCWYRE Flex + BluePhoenix Hybrid UEFI/BIOS Live ISO
+        env:
+          ARC_PASSWD: ${{ secrets.ARC_PASSWD || 'arc' }}
+        run: |
+          chmod +x os/phoenix-os/profiles/arc-flex/hooks/build-iso.sh
+          os/phoenix-os/profiles/arc-flex/hooks/build-iso.sh --audit-only
+          mkdir -p "$PWD/out"
+          sudo env \
+            ARC_PASSWD="$ARC_PASSWD" \
+            WORK="$PWD/iso-work" \
+            BUILD_DIR="$PWD/out" \
+            ISO_OUT="$PWD/out/arcwyre-flex-0.1.iso" \
+            bash os/phoenix-os/profiles/arc-flex/hooks/build-iso.sh
+          sudo rm -rf "$PWD/iso-work"
+          sudo chown -R "$USER:$USER" "$PWD/out"
+          ls -lh "$PWD/out"
+
+      - name: Boot-verify Hybrid ISO as raw USB disk in QEMU OVMF (UEFI x86_64)
+        run: |
+          if [[ -e /dev/kvm ]]; then
+            sudo chmod 666 /dev/kvm || true
+          fi
+          rm -f out/qemu-uefi-boot.log
+          qemu-system-x86_64 \
+            -accel kvm -accel tcg \
+            -cpu max \
+            -m 2048 \
+            -smp 2 \
+            -bios /usr/share/ovmf/OVMF.fd \
+            -drive file=out/arcwyre-flex-0.1.iso,format=raw,media=disk,readonly=on \
+            -vga std \
+            -display none \
+            -serial file:out/qemu-uefi-boot.log \
+            -no-reboot &
+          QEMU_PID=$!
+
+          BOOT_OK=0
+          for i in $(seq 1 180); do
+            if grep -q "\[ARCWYRE_LIVE_BOOT_OK\]" out/qemu-uefi-boot.log 2>/dev/null; then
+              BOOT_OK=1
+              break
+            fi
+            if ! kill -0 "$QEMU_PID" 2>/dev/null; then
+              echo "[WARN] QEMU exited early before boot marker"
+              break
+            fi
+            sleep 1
+          done
+
+          kill "$QEMU_PID" 2>/dev/null || true
+          wait "$QEMU_PID" 2>/dev/null || true
+
+          echo "=== QEMU UEFI Serial Boot Tail ==="
+          tail -n 60 out/qemu-uefi-boot.log || true
+
+          if [[ "$BOOT_OK" -ne 1 ]]; then
+            echo "[FAIL] Did not observe [ARCWYRE_LIVE_BOOT_OK] in QEMU OVMF UEFI boot test."
+            exit 1
+          fi
+          grep "\[ARCWYRE_LIVE_BOOT_OK\]" out/qemu-uefi-boot.log
+
+      - name: Compute SHA256SUMS
+        run: |
+          cd out
+          sha256sum arcwyre-flex-0.1.iso | tee SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arcwyre-flex-live-amd64
+          path: |
+            out/arcwyre-flex-0.1.iso
+            out/SHA256SUMS
+            out/qemu-uefi-boot.log
+          compression-level: 0
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag || 'arcwyre-flex-live-v0.1.0' }}
+        if: ${{ github.event_name == 'push' || inputs.release_tag != '' }}
+        run: |
+          BOOT_LINE="$(grep '\[ARCWYRE_LIVE_BOOT_OK\]' out/qemu-uefi-boot.log | tail -n1)"
+          cat > release-notes.md <<EOF
+          ## ARCWYRE Flex + BluePhoenix Hybrid UEFI/BIOS Live USB (\`arcwyre-flex-0.1.iso\`, \`x86_64\`)
+
+          Standard hybrid **UEFI (GPT ESP) + Legacy BIOS (El Torito / MBR)** bootable live USB/ISO running **Debian 12 (\`bookworm\`, \`amd64\`, mainline Linux 6.1) XFCE** overlaid with **ARCWYRE Flex** (\`recovery-center\`, \`web-app-center\`, XFCE panel layout), **BluePhoenix / PhoenixCore** artwork & apps (\`blue-horizon.png\`, \`Arcwyre Control Center\`, \`phoenix-gamemode\`), diagnostic tools (\`gparted\`, \`testdisk\`, \`smartmontools\`, \`inxi\`), and **ChromeOS SOF ALSA UCM audio profiles** (\`alsa-ucm-conf-cros\`).
+
+          ### Verification Evidence
+          - **Hybrid Boot Structure (\`xorriso\`)**: El Torito BIOS (\`/boot/grub/i386-pc/eltorito.img\`) + El Torito UEFI & GPT EFI System Partition (\`/efi.img\`).
+          - **Automated UEFI Raw-Disk Boot Test (QEMU + OVMF \`x86_64\`)**: Booted as a raw USB disk via OVMF UEFI into Debian \`live-boot\` squashfs userspace (\`${BOOT_LINE}\`).
+          - **Qualification Boundary**: Automated QEMU OVMF UEFI boot is verified in CI; bare-metal Wi-Fi, audio, and suspend/resume remain subject to target hardware validation.
+
+          ### Hardware Compatibility
+          - **x86_64 UEFI & Legacy BIOS PCs / Laptops / VMs**: Boots directly from flashed USB (ARCWYRE Drive Media Builder, BalenaEtcher, Rufus, Ventoy, or \`dd\`).
+          - **Chromebooks (such as Acer Spin 511 \`craaskbowl-gskt\` / \`nissa\`)**: Requires a **legitimately unenrolled** device in Developer Mode with **MrChromebox \`RW_LEGACY\` (\`edk2\` UEFI)** or Full ROM UEFI installed (\`Ctrl + L\` at boot). Does **not** boot via ChromeOS Verified Recovery Mode and does **not** bypass enterprise enrollment or MDM policy locks.
+
+          ### Live Session Defaults
+          - **Autologin User**: \`arc\` (passwordless \`sudo\` enabled for live session; default password: \`arc\`).
+
+          ### SHA-256 Checksums
+          \`\`\`text
+          $(cat out/SHA256SUMS)
+          \`\`\`
+          EOF
+          sed -i 's/^          //' release-notes.md
+
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "${{ github.repository }}" --clobber \
+              out/arcwyre-flex-0.1.iso \
+              out/SHA256SUMS
+            gh release edit "$TAG" -R "${{ github.repository }}" --notes-file release-notes.md
+          else
+            gh release create "$TAG" \
+              -R "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --title "ARCWYRE Flex + BluePhoenix Hybrid UEFI/BIOS Live ISO v0.1.0 (x86_64)" \
+              --latest=false \
+              -F release-notes.md \
+              out/arcwyre-flex-0.1.iso \
+              out/SHA256SUMS
+          fi
